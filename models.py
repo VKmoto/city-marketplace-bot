@@ -1,0 +1,621 @@
+"""Функции работы с БД. Все запросы параметризованы (защита от SQL-инъекций)."""
+import logging
+from typing import Optional
+from datetime import datetime, timedelta
+from database import db_cursor
+from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
+
+logger = logging.getLogger("bot.models")
+
+
+# ==================== Пользователи ====================
+
+def upsert_user(user_id: int, username: Optional[str] = None) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, username) VALUES (%s, %s)
+            ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username
+            """,
+            (user_id, username),
+        )
+
+
+def get_user(user_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
+        return cur.fetchone()
+
+
+def set_user_role(user_id: int, role: str) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE users SET role = %s WHERE user_id = %s", (role, user_id))
+
+
+def is_admin(user_id: int) -> bool:
+    user = get_user(user_id)
+    return bool(user and user["role"] == "admin")
+
+
+def is_moderator_of(user_id: int, channel_id: int) -> bool:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM moderators WHERE user_id = %s AND channel_id = %s",
+            (user_id, channel_id),
+        )
+        return cur.fetchone() is not None
+
+
+# ==================== Каналы ====================
+
+def add_channel(channel_id: int, title: str, city: str, owner_user_id: Optional[int] = None) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO channels (channel_id, title, city, owner_user_id)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (channel_id) DO UPDATE
+                SET title = EXCLUDED.title, city = EXCLUDED.city
+            """,
+            (channel_id, title, city, owner_user_id),
+        )
+
+
+def get_active_channels() -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM channels WHERE is_active = TRUE ORDER BY city")
+        return cur.fetchall()
+
+
+def get_channel(channel_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM channels WHERE channel_id = %s", (channel_id,))
+        return cur.fetchone()
+
+
+def set_channel_paused(channel_id: int, paused: bool, reason: Optional[str] = None) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET is_paused = %s, pause_reason = %s WHERE channel_id = %s",
+            (paused, reason, channel_id),
+        )
+
+
+def end_channel_cooperation(channel_id: int, by_user_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE channels
+            SET is_active = FALSE,
+                cooperation_ended_at = NOW(),
+                cooperation_ended_by = %s
+            WHERE channel_id = %s
+            """,
+            (by_user_id, channel_id),
+        )
+
+
+# ==================== Модераторы ====================
+
+def assign_moderator(user_id: int, channel_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO moderators (user_id, channel_id) VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (user_id, channel_id),
+        )
+
+
+def remove_moderator(user_id: int, channel_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM moderators WHERE user_id = %s AND channel_id = %s",
+            (user_id, channel_id),
+        )
+
+
+def list_moderators() -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT m.user_id, u.username, m.channel_id, c.title AS channel_title
+            FROM moderators m
+            LEFT JOIN users u ON u.user_id = m.user_id
+            LEFT JOIN channels c ON c.channel_id = m.channel_id
+            ORDER BY m.assigned_at DESC
+            """
+        )
+        return cur.fetchall()
+
+
+# ==================== Категории ====================
+
+def get_root_categories() -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM categories WHERE parent_id IS NULL ORDER BY sort_order, category_id"
+        )
+        return cur.fetchall()
+
+
+def get_subcategories(parent_id: int) -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM categories WHERE parent_id = %s ORDER BY sort_order, category_id",
+            (parent_id,),
+        )
+        return cur.fetchall()
+
+
+def add_category(name: str, emoji: Optional[str] = None, parent_id: Optional[int] = None) -> int:
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO categories (name, emoji, parent_id) VALUES (%s, %s, %s) RETURNING category_id",
+            (name, emoji, parent_id),
+        )
+        return cur.fetchone()["category_id"]
+
+
+def rename_category(category_id: int, new_name: str) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE categories SET name = %s WHERE category_id = %s", (new_name, category_id))
+
+
+def category_has_listings(category_id: int) -> bool:
+    with db_cursor() as cur:
+        cur.execute("SELECT 1 FROM listings WHERE category_id = %s LIMIT 1", (category_id,))
+        return cur.fetchone() is not None
+
+
+def delete_category(category_id: int) -> bool:
+    """Удаляет категорию, только если в ней нет объявлений."""
+    if category_has_listings(category_id):
+        return False
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM categories WHERE category_id = %s", (category_id,))
+        return True
+
+
+# ==================== Объявления ====================
+
+def count_active_listings(seller_id: int) -> int:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS c FROM listings WHERE seller_id = %s AND status NOT IN ('deleted', 'sold', 'rejected')",
+            (seller_id,),
+        )
+        return cur.fetchone()["c"]
+
+
+def can_create_listing(seller_id: int) -> bool:
+    return count_active_listings(seller_id) < MAX_LISTINGS_PER_SELLER
+
+
+def create_listing(
+    seller_id: int,
+    category_id: int,
+    title: str,
+    description: Optional[str],
+    price: Optional[float],
+    contact_info: str,
+) -> int:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO listings (seller_id, category_id, title, description, price, contact_info, status)
+            VALUES (%s, %s, %s, %s, %s, %s, 'pending')
+            RETURNING listing_id
+            """,
+            (seller_id, category_id, title, description, price, contact_info),
+        )
+        return cur.fetchone()["listing_id"]
+
+
+def attach_listing_to_channel(listing_id: int, channel_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO listing_channels (listing_id, channel_id, status)
+            VALUES (%s, %s, 'pending')
+            ON CONFLICT (listing_id, channel_id) DO NOTHING
+            """,
+            (listing_id, channel_id),
+        )
+
+
+def add_listing_photo(listing_id: int, file_id: str, sort_order: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO listing_photos (listing_id, file_id, sort_order) VALUES (%s, %s, %s)",
+            (listing_id, file_id, sort_order),
+        )
+
+
+def get_listing_photos(listing_id: int) -> list[str]:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT file_id FROM listing_photos WHERE listing_id = %s ORDER BY sort_order",
+            (listing_id,),
+        )
+        return [r["file_id"] for r in cur.fetchall()]
+
+
+def get_listing(listing_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM listings WHERE listing_id = %s", (listing_id,))
+        return cur.fetchone()
+
+
+def set_listing_message_id(listing_id: int, channel_id: int, message_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE listing_channels SET message_id = %s WHERE listing_id = %s AND channel_id = %s",
+            (message_id, listing_id, channel_id),
+        )
+
+
+def approve_listing_in_channel(listing_id: int, channel_id: int, moderator_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'active'
+            WHERE listing_id = %s AND channel_id = %s
+            """,
+            (listing_id, channel_id),
+        )
+        cur.execute(
+            """
+            UPDATE listings SET status = 'active', moderated_at = NOW(), moderated_by = %s
+            WHERE listing_id = %s AND status = 'pending'
+            """,
+            (moderator_id, listing_id),
+        )
+
+
+def reject_listing_in_channel(listing_id: int, channel_id: int, reason: str, moderator_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'rejected', rejection_reason = %s
+            WHERE listing_id = %s AND channel_id = %s
+            """,
+            (reason, listing_id, channel_id),
+        )
+        cur.execute(
+            """
+            UPDATE listings SET status = 'rejected', moderated_at = NOW(), moderated_by = %s
+            WHERE listing_id = %s
+            """,
+            (moderator_id, listing_id),
+        )
+
+
+def mark_listing_sold(listing_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE listings SET status = 'sold' WHERE listing_id = %s", (listing_id,))
+        cur.execute("UPDATE listing_channels SET status = 'sold' WHERE listing_id = %s", (listing_id,))
+
+
+def delete_listing(listing_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE listings SET status = 'deleted' WHERE listing_id = %s", (listing_id,))
+        cur.execute("UPDATE listing_channels SET status = 'deleted' WHERE listing_id = %s", (listing_id,))
+
+
+def get_seller_listings(seller_id: int) -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM listings WHERE seller_id = %s AND status != 'deleted' ORDER BY created_at DESC",
+            (seller_id,),
+        )
+        return cur.fetchall()
+
+
+def get_listings_for_moderation(channel_id: int, limit: int = 1) -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT l.*, lc.channel_id, lc.message_id
+            FROM listings l
+            JOIN listing_channels lc ON lc.listing_id = l.listing_id
+            WHERE lc.channel_id = %s AND lc.status = 'pending'
+            ORDER BY l.created_at ASC
+            LIMIT %s
+            """,
+            (channel_id, limit),
+        )
+        return cur.fetchall()
+
+
+def get_pending_listings_count(channel_id: int) -> int:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS c FROM listing_channels WHERE channel_id = %s AND status = 'pending'",
+            (channel_id,),
+        )
+        return cur.fetchone()["c"]
+
+
+def search_listings_in_channel(
+    channel_id: int,
+    category_id: Optional[int] = None,
+    search_words: Optional[list[str]] = None,
+    exclude_words: Optional[list[str]] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """
+    Поиск активных объявлений в канале с поддержкой include/exclude слов.
+    Все параметры параметризованы.
+    """
+    query = """
+        SELECT DISTINCT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
+        FROM listings l
+        JOIN listing_channels lc ON lc.listing_id = l.listing_id
+        WHERE lc.channel_id = %s AND lc.status = 'active'
+    """
+    params: list = [channel_id]
+
+    if category_id is not None:
+        query += " AND l.category_id = %s"
+        params.append(category_id)
+
+    if search_words:
+        for word in search_words:
+            query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
+            params.extend([f"%{word}%", f"%{word}%"])
+
+    if exclude_words:
+        for word in exclude_words:
+            query += " AND l.title NOT ILIKE %s"
+            params.append(f"%{word}%")
+
+    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    params.extend([limit, offset])
+
+    with db_cursor() as cur:
+        cur.execute(query, params)
+        return cur.fetchall()
+
+
+def count_search_listings(
+    channel_id: int,
+    category_id: Optional[int] = None,
+    search_words: Optional[list[str]] = None,
+    exclude_words: Optional[list[str]] = None,
+) -> int:
+    query = """
+        SELECT COUNT(DISTINCT l.listing_id) AS c
+        FROM listings l
+        JOIN listing_channels lc ON lc.listing_id = l.listing_id
+        WHERE lc.channel_id = %s AND lc.status = 'active'
+    """
+    params: list = [channel_id]
+    if category_id is not None:
+        query += " AND l.category_id = %s"
+        params.append(category_id)
+    if search_words:
+        for word in search_words:
+            query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
+            params.extend([f"%{word}%", f"%{word}%"])
+    if exclude_words:
+        for word in exclude_words:
+            query += " AND l.title NOT ILIKE %s"
+            params.append(f"%{word}%")
+
+    with db_cursor() as cur:
+        cur.execute(query, params)
+        return cur.fetchone()["c"]
+
+
+def autodelete_old_listings() -> int:
+    """Удаляет (помечает deleted) объявления старше LISTING_AUTODELETE_DAYS дней."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listings SET status = 'deleted'
+            WHERE status IN ('active', 'sold')
+              AND created_at < NOW() - INTERVAL '%s days'
+            RETURNING listing_id
+            """,
+            (LISTING_AUTODELETE_DAYS,),
+        )
+        deleted = cur.fetchall()
+        if deleted:
+            cur.execute(
+                "UPDATE listing_channels SET status = 'deleted' WHERE listing_id = ANY(%s)",
+                ([r["listing_id"] for r in deleted],),
+            )
+        return len(deleted)
+
+
+# ==================== Диалоги (ретрасляция) ====================
+
+def get_or_create_dialog(listing_id: int, buyer_id: int, seller_id: int) -> int:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT dialog_id FROM dialogs
+            WHERE listing_id = %s AND buyer_id = %s AND seller_id = %s AND is_active = TRUE
+            """,
+            (listing_id, buyer_id, seller_id),
+        )
+        row = cur.fetchone()
+        if row:
+            return row["dialog_id"]
+        cur.execute(
+            """
+            INSERT INTO dialogs (listing_id, buyer_id, seller_id)
+            VALUES (%s, %s, %s) RETURNING dialog_id
+            """,
+            (listing_id, buyer_id, seller_id),
+        )
+        return cur.fetchone()["dialog_id"]
+
+
+def save_message(dialog_id: int, sender_id: int, text: str) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO messages (dialog_id, sender_id, text) VALUES (%s, %s, %s)",
+            (dialog_id, sender_id, text),
+        )
+        cur.execute(
+            "UPDATE dialogs SET last_message_at = NOW() WHERE dialog_id = %s",
+            (dialog_id,),
+        )
+
+
+def get_dialog(dialog_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM dialogs WHERE dialog_id = %s", (dialog_id,))
+        return cur.fetchone()
+
+
+def get_active_dialog_for_seller(seller_id: int) -> Optional[dict]:
+    """Последний активный диалог, где продавец отвечает."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM dialogs
+            WHERE seller_id = %s AND is_active = TRUE
+            ORDER BY last_message_at DESC LIMIT 1
+            """,
+            (seller_id,),
+        )
+        return cur.fetchone()
+
+
+def get_active_dialog_for_buyer(buyer_id: int, listing_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM dialogs
+            WHERE buyer_id = %s AND listing_id = %s AND is_active = TRUE
+            ORDER BY last_message_at DESC LIMIT 1
+            """,
+            (buyer_id, listing_id),
+        )
+        return cur.fetchone()
+# ==================== Модерация (доп.) ====================
+
+def get_any_pending_listing() -> Optional[dict]:
+    """Возвращает любое pending-объявление (для админа)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT l.*, lc.channel_id, lc.message_id
+            FROM listings l
+            JOIN listing_channels lc ON lc.listing_id = l.listing_id
+            WHERE lc.status = 'pending'
+            ORDER BY l.created_at ASC
+            LIMIT 1
+            """
+        )
+        return cur.fetchone()
+
+
+def get_pending_count_all() -> int:
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS c FROM listing_channels WHERE status = 'pending'")
+        return cur.fetchone()["c"]
+
+
+def get_moderator_channels(user_id: int) -> list[dict]:
+    """Все каналы, за которые отвечает модератор."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT c.* FROM channels c
+            JOIN moderators m ON m.channel_id = c.channel_id
+            WHERE m.user_id = %s AND c.is_active = TRUE
+            ORDER BY c.city
+            """,
+            (user_id,),
+        )
+        return cur.fetchall()
+
+
+def get_stats_for_channel(channel_id: int) -> dict:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE lc.status = 'pending') AS pending,
+                COUNT(*) FILTER (WHERE lc.status = 'active')  AS active,
+                COUNT(*) FILTER (WHERE lc.status = 'sold')    AS sold,
+                COUNT(*) FILTER (WHERE lc.status = 'rejected') AS rejected
+            FROM listing_channels lc
+            WHERE lc.channel_id = %s
+            """,
+            (channel_id,),
+        )
+        return dict(cur.fetchone())
+
+
+def get_stats_global() -> dict:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE status = 'pending')  AS pending,
+                COUNT(*) FILTER (WHERE status = 'active')   AS active,
+                COUNT(*) FILTER (WHERE status = 'sold')     AS sold,
+                COUNT(*) FILTER (WHERE status = 'rejected') AS rejected,
+                COUNT(*) FILTER (WHERE status = 'deleted')  AS deleted
+            FROM listings
+            """
+        )
+        row = dict(cur.fetchone())
+        cur.execute("SELECT COUNT(*) AS c FROM channels WHERE is_active = TRUE")
+        row["channels"] = cur.fetchone()["c"]
+        cur.execute("SELECT COUNT(*) AS c FROM users")
+        row["users"] = cur.fetchone()["c"]
+        return row
+
+
+def get_all_channels_for_admin() -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM channels ORDER BY city")
+        return cur.fetchall()
+
+
+def update_channel_title(channel_id: int, new_title: str) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE channels SET title = %s WHERE channel_id = %s", (new_title, channel_id))
+
+
+def deactivate_channel(channel_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE channels SET is_active = FALSE WHERE channel_id = %s", (channel_id,))
+
+
+def mark_channel_messages_deleted(channel_id: int) -> None:
+    """Помечает все объявления канала как deleted (при отказе от сотрудничества)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE listing_channels SET status = 'deleted' WHERE channel_id = %s",
+            (channel_id,),
+        )
+        cur.execute(
+            """
+            UPDATE listings SET status = 'deleted'
+            WHERE listing_id IN (
+                SELECT listing_id FROM listing_channels WHERE channel_id = %s
+            ) AND status NOT IN ('deleted', 'sold')
+            """,
+            (channel_id,),
+        )
+
+
+def find_channel_by_city(city: str) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM channels WHERE LOWER(city) = LOWER(%s) LIMIT 1", (city.strip(),))
+        return cur.fetchone()
+
+def user_is_moderator(user_id: int) -> bool:
+    """Проверка: есть ли у пользователя хотя бы один канал."""
+    with db_cursor() as cur:
+        cur.execute("SELECT 1 FROM moderators WHERE user_id = %s LIMIT 1", (user_id,))
+        return cur.fetchone() is not None
