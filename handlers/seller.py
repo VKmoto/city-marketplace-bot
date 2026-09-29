@@ -14,6 +14,7 @@ from models import (
     get_active_channels,
     get_root_categories,
     get_subcategories,
+    get_channel,
     get_listing,
     get_listing_photos,
     get_seller_listings,
@@ -24,6 +25,7 @@ from models import (
     mark_listing_sold,
     delete_listing,
     set_listing_message_id,
+    get_channel_message_ids,
 )
 from keyboards import (
     kb_cities_toggle,
@@ -38,13 +40,20 @@ from keyboards import (
 )
 from utils import fsm
 from utils.fsm import S
+from utils.common import (
+    extract_message_id,
+    fmt_price,
+    listing_card_text,
+    photos_to_attachments,
+    send_new,
+    edit,
+)
 
 logger = logging.getLogger("bot.seller")
 
 
-# ==================== Утилиты ====================
-
-def _extract_source_chat_id(callback: dict) -> int | None:
+def _extract_source_chat_id(callback: dict) -> Optional[int]:
+    """chat_id канала, если нажатие было из канала."""
     message = callback.get("message") or {}
     chat = message.get("chat") or {}
     raw = chat.get("chat_id")
@@ -55,105 +64,48 @@ def _extract_source_chat_id(callback: dict) -> int | None:
     except (TypeError, ValueError):
         return None
 
-def _extract_message_id(resp: Optional[dict]) -> Optional[int]:
-    if not isinstance(resp, dict):
-        return None
-    msg = resp.get("message")
-    if isinstance(msg, dict):
-        raw = msg.get("message_id")
-    else:
-        raw = resp.get("message_id")
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
-
-
-def _photos_to_attachments(photo_ids: list[str]) -> list[dict]:
-    return [{"type": "image", "payload": {"photo_id": p}} for p in photo_ids]
-
-
-def _fmt_price(price) -> str:
-    if price in (0, None):
-        return "Бесплатно"
-    try:
-        return f"{int(price)} ₽" if float(price).is_integer() else f"{price} ₽"
-    except (TypeError, ValueError):
-        return str(price)
-
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
-    text = (
-        f"📦 {listing['title']}\n"
-        f"💰 {_fmt_price(listing.get('price'))}\n"
-    )
-    if listing.get("description"):
-        text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}\n"
-    if photos_count:
-        text += f"📷 Фото: {photos_count}"
-    return text
-
-
-async def _send_new(user_id: int, api: MaxAPI, text: str, keyboard: Optional[dict] = None) -> Optional[int]:
-    att = [keyboard] if keyboard else None
-    resp = await api.send_message(user_id=user_id, text=text, attachments=att)
-    return _extract_message_id(resp)
-
-
-async def _edit(msg_id: Optional[int], api: MaxAPI, text: str, keyboard: Optional[dict] = None) -> None:
-    if msg_id is None:
-        return
-    att = [keyboard] if keyboard else None
-    await api.update_message(msg_id, text, attachments=att)
+    return listing_card_text(listing, photos_count)
 
 
 # ==================== Экраны продавца ====================
 
-async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    state, data, _ = fsm.get_state(user_id)
-    cities = get_active_channels()
-    # Фильтруем те, что на паузе
-    cities = [c for c in cities if c["is_active"] and not c["is_paused"]]
+async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    _, data, _ = fsm.get_state(user_id)
+    cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
     selected = data.get("selected_cities", [])
     text = (
         "Привет! Я помогу подать объявление.\n"
         f"Выбери город (можно несколько, максимум {MAX_CITIES_PER_LISTING}):"
     )
     kb = kb_cities_toggle(cities, selected)
-    await _edit(msg_id, api, text, kb)
+    await edit(msg_id, api, text, kb)
 
 
-async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
+async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cats = get_root_categories()
     if not cats:
-        await _edit(msg_id, api, "⚠️  Категории ещё не настроены администратором.", kb_back())
+        await edit(msg_id, api, "⚠️  Категории ещё не настроены администратором.", kb_back())
         return
     kb = kb_categories(cats, prefix="seller_cat")
-    await _edit(msg_id, api, "Выбери категорию:", kb)
+    await edit(msg_id, api, "Выбери категорию:", kb)
 
 
-async def _render_subcategory_screen(user_id: int, api: MaxAPI, msg_id: Optional[int], parent_id: int) -> None:
+async def _render_subcategory_screen(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], parent_id: int
+) -> None:
     subs = get_subcategories(parent_id)
     if not subs:
         # Если подкатегорий нет — сразу идём к названию
         fsm.set_state(user_id, S.SELLER_TITLE)
-        await _edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
+        await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
         return
     kb = kb_categories(subs, prefix="seller_subcat")
-    await _edit(msg_id, api, "Выбери подкатегорию:", kb)
+    await edit(msg_id, api, "Выбери подкатегорию:", kb)
 
 
-# ==================== Точки входа ====================
-
-async def on_command(command: str, message: dict, api: MaxAPI) -> None:
-    """Текстовые команды (например, «Мои объявления»)."""
-    user_id = (message.get("sender") or {}).get("user_id")
-    if command == "my_listings":
-        await _show_my_listings(user_id, api)
-
+# ==================== Обработка callback ====================
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
     """Обработка callback-кнопок продавца."""
@@ -163,23 +115,19 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     if not user_id:
         return
 
+    state, data, fsm_msg_id = fsm.get_state(user_id)
+
     # ID сообщения, к которому привязана кнопка (для редактирования)
     cb_message = callback.get("message") or {}
-    cb_msg_id = cb_message.get("message_id")
-    try:
-        cb_msg_id = int(cb_msg_id) if cb_msg_id else None
-    except (TypeError, ValueError):
-        cb_msg_id = None
-
-    state, data, fsm_msg_id = fsm.get_state(user_id)
+    cb_msg_id = extract_message_id({"message": cb_message})
 
     # ---------- ВХОД ИЗ КАНАЛА ----------
     if payload == "seller_start":
         if not can_create_listing(user_id):
-            await _send_new(
-            user_id, api,
-            f"❌ Достигнут лимит: {MAX_LISTINGS_PER_SELLER} активных объявлений.\n"
-            f"Удали одно из существующих через «📋 Мои объявления».",
+            await send_new(
+                user_id, api,
+                f"❌ Достигнут лимит: {MAX_LISTINGS_PER_SELLER} активных объявлений.\n"
+                f"Удали одно из существующих через «📋 Мои объявления».",
             )
             return
 
@@ -187,17 +135,17 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
         # Определяем исходный канал из callback
         source_chat_id = _extract_source_chat_id(callback)
-        initial_cities: list[int] = []
+        initial_cities: list = []
         if source_chat_id:
-            from models import get_channel
             ch = get_channel(source_chat_id)
             if ch and ch["is_active"] and not ch["is_paused"]:
                 initial_cities = [source_chat_id]
 
         fsm.set_state(user_id, S.SELLER_CITY, selected_cities=initial_cities)
-        msg_id = await _send_new(user_id, api, "Загружаю…")
+        msg_id = await send_new(user_id, api, "Загружаю…")
         if msg_id is None:
             logger.error("Не удалось получить message_id PM для user=%s", user_id)
+            fsm.clear(user_id)
             return
         fsm.set_msg_id(user_id, msg_id)
         await _render_city_screen(user_id, api, msg_id)
@@ -217,8 +165,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             selected.remove(channel_id)
         else:
             if len(selected) >= MAX_CITIES_PER_LISTING:
-                # Мягко сообщаем об ошибке — редактируем текст того же сообщения
-                await _edit(
+                await edit(
                     msg_id, api,
                     f"⚠️  Можно выбрать не более {MAX_CITIES_PER_LISTING} городов.",
                     kb_cities_toggle(get_active_channels(), selected),
@@ -238,7 +185,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     if payload == "cancel":
         fsm.clear(user_id)
-        await _edit(msg_id, api, "❌ Подача объявления отменена.")
+        await edit(msg_id, api, "❌ Подача объявления отменена.")
         return
 
     # ---------- ЭКРАН КАТЕГОРИИ ----------
@@ -260,17 +207,15 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.update_data(user_id, subcategory_id=sub_id)
         fsm.set_state(user_id, S.SELLER_TITLE)
-        await _edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
+        await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
         return
 
     # ---------- ВОЗВРАТ НАЗАД ----------
     if payload == "back":
-        # Универсальная кнопка «назад» — ведёт на предыдущий экран по state
         if state == S.SELLER_SUBCATEGORY:
             fsm.set_state(user_id, S.SELLER_CATEGORY)
             await _render_category_screen(user_id, api, msg_id)
         elif state == S.SELLER_TITLE:
-            # Возврат на подкатегорию
             parent = data.get("category_id")
             if parent:
                 fsm.set_state(user_id, S.SELLER_SUBCATEGORY)
@@ -280,39 +225,38 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 await _render_category_screen(user_id, api, msg_id)
         elif state == S.SELLER_PRICE:
             fsm.set_state(user_id, S.SELLER_TITLE)
-            await _edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
+            await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
         elif state == S.SELLER_DESCRIPTION:
             fsm.set_state(user_id, S.SELLER_PRICE)
-            await _edit(
+            await edit(
                 msg_id, api,
                 "Укажи цену (только число, в рублях) или выбери «Бесплатно»:",
                 kb_price(),
             )
         elif state == S.SELLER_CONTACT:
             fsm.set_state(user_id, S.SELLER_DESCRIPTION)
-            await _edit(
+            await edit(
                 msg_id, api, "Добавь описание (или пропусти):",
                 kb_skip_back(),
             )
         elif state == S.SELLER_PHOTOS:
             fsm.set_state(user_id, S.SELLER_CONTACT)
-            await _edit(msg_id, api, "Напиши контакт для связи:", kb_back())
+            await edit(msg_id, api, "Напиши контакт для связи:", kb_back())
         return
 
     # ---------- ЭКРАН ЦЕНЫ ----------
     if payload == "price_free":
         fsm.update_data(user_id, price=0)
         fsm.set_state(user_id, S.SELLER_DESCRIPTION)
-        await _edit(msg_id, api, "Добавь описание (или пропусти):", kb_skip_back())
+        await edit(msg_id, api, "Добавь описание (или пропусти):", kb_skip_back())
         return
 
     # ---------- ПРОПУСК ----------
     if payload == "skip":
-        # Работает на экране описания
         if state == S.SELLER_DESCRIPTION:
             fsm.update_data(user_id, description=None)
             fsm.set_state(user_id, S.SELLER_CONTACT)
-            await _edit(msg_id, api, "Напиши контакт для связи:", kb_back())
+            await edit(msg_id, api, "Напиши контакт для связи:", kb_back())
         return
 
     # ---------- ЭКРАН ФОТО ----------
@@ -334,11 +278,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     if payload == "listing_cancel":
         fsm.clear(user_id)
-        await _edit(msg_id, api, "❌ Подача объявления отменена.")
+        await edit(msg_id, api, "❌ Подача объявления отменена.")
         return
 
     if payload == "listing_edit":
-        # Возврат на категорию
         fsm.set_state(user_id, S.SELLER_CATEGORY)
         await _render_category_screen(user_id, api, msg_id)
         return
@@ -363,6 +306,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         listing = get_listing(lid)
         if listing and listing["seller_id"] == user_id:
+            await _hide_channel_posts(api, lid)
             delete_listing(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
@@ -374,13 +318,19 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         listing = get_listing(lid)
         if listing and listing["seller_id"] == user_id:
+            await _hide_channel_posts(api, lid)
             mark_listing_sold(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
 
-    if payload == "back_to_list":
-        await _show_my_listings(user_id, api, edit_msg_id=msg_id)
-        return
+
+async def _hide_channel_posts(api: MaxAPI, listing_id: int) -> None:
+    """Best-effort удаление постов объявления из каналов (по сохранённым message_id)."""
+    for mid in get_channel_message_ids(listing_id):
+        try:
+            await api.delete_message(mid)
+        except Exception:
+            logger.warning("Не удалось удалить пост %s объявления %s", mid, listing_id)
 
 
 # ==================== Обработка текстов и фото ====================
@@ -395,13 +345,12 @@ async def on_message(message: dict, api: MaxAPI) -> None:
     state, data, msg_id = fsm.get_state(user_id)
     body = message.get("body") or {}
     text = (body.get("text") or "").strip()
-    attachments = message.get("attachments") or []
+    attachments = body.get("attachments") or []
 
     # ---------- НАЗВАНИЕ ----------
     if state == S.SELLER_TITLE:
         if len(text) < 3 or len(text) > 100:
-            # Невалидно — подсказка в том же сообщении
-            await _edit(
+            await edit(
                 msg_id, api,
                 f"❌ Название должно быть 3–100 символов. Ты ввёл: {len(text)}.\nПопробуй снова:",
                 kb_back(),
@@ -409,7 +358,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             return
         fsm.update_data(user_id, title=text)
         fsm.set_state(user_id, S.SELLER_PRICE)
-        await _edit(
+        await edit(
             msg_id, api,
             "Укажи цену (только число, в рублях) или выбери «Бесплатно»:",
             kb_price(),
@@ -423,7 +372,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             if price < 0:
                 raise ValueError
         except (TypeError, ValueError):
-            await _edit(
+            await edit(
                 msg_id, api,
                 "❌ Не похоже на число. Введи цену цифрами (например, 1500) или нажми «Бесплатно»:",
                 kb_price(),
@@ -431,20 +380,20 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             return
         fsm.update_data(user_id, price=price)
         fsm.set_state(user_id, S.SELLER_DESCRIPTION)
-        await _edit(msg_id, api, "Добавь описание (или пропусти):", kb_skip_back())
+        await edit(msg_id, api, "Добавь описание (или пропусти):", kb_skip_back())
         return
 
     # ---------- ОПИСАНИЕ ----------
     if state == S.SELLER_DESCRIPTION:
         fsm.update_data(user_id, description=text or None)
         fsm.set_state(user_id, S.SELLER_CONTACT)
-        await _edit(msg_id, api, "Напиши контакт для связи (например, @username или телефон):", kb_back())
+        await edit(msg_id, api, "Напиши контакт для связи (например, @username или телефон):", kb_back())
         return
 
     # ---------- КОНТАКТ ----------
     if state == S.SELLER_CONTACT:
         if len(text) < 3:
-            await _edit(
+            await edit(
                 msg_id, api,
                 "❌ Контакт слишком короткий. Напиши ещё раз (минимум 3 символа):",
                 kb_back(),
@@ -452,7 +401,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             return
         fsm.update_data(user_id, contact_info=text)
         fsm.set_state(user_id, S.SELLER_PHOTOS, photos=[])
-        await _edit(
+        await edit(
             msg_id, api,
             f"Пришли до {MAX_PHOTOS_PER_LISTING} фото (или пропусти).\nЗагружено: 0/{MAX_PHOTOS_PER_LISTING}",
             kb_photos(),
@@ -461,20 +410,18 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- ФОТО ----------
     if state == S.SELLER_PHOTOS:
-        # Извлекаем новые фото из attachments
+        # Payload вложений сохраняем как есть — API принимает то, что сам отдал
         new_photos = []
         for att in attachments:
             if att.get("type") == "image":
-                payload = att.get("payload") or {}
-                file_id = payload.get("photo_id") or payload.get("file_id") or payload.get("url")
-                if file_id:
-                    new_photos.append(str(file_id))
+                payload_obj = att.get("payload")
+                if isinstance(payload_obj, dict) and payload_obj:
+                    new_photos.append(payload_obj)
         if not new_photos:
-            # Если текст, а не фото — подсказка
             if text:
-                await _edit(
+                await edit(
                     msg_id, api,
-                    f"Пришли фото или нажми «Пропустить»/«Готово».\n"
+                    "Пришли фото или нажми «Пропустить»/«Готово».\n"
                     f"Загружено: {len(data.get('photos', []))}/{MAX_PHOTOS_PER_LISTING}",
                     kb_photos(),
                 )
@@ -491,14 +438,14 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             + ("\nМожно добавить ещё или нажать «Готово»." if len(current) < MAX_PHOTOS_PER_LISTING
                else "\nЛимит достигнут. Нажми «Готово».")
         )
-        await _edit(msg_id, api, text_out, kb_photos())
+        await edit(msg_id, api, text_out, kb_photos())
         return
 
 
 # ==================== Экраны предпросмотра и управления ====================
 
-async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    state, data, _ = fsm.get_state(user_id)
+async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    _, data, _ = fsm.get_state(user_id)
     title = data.get("title", "")
     price = data.get("price")
     description = data.get("description")
@@ -506,14 +453,13 @@ async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> N
     photos = data.get("photos", []) or []
     cities_ids = data.get("selected_cities", []) or []
 
-    # Названия городов
     all_channels = {c["channel_id"]: c["city"] for c in get_active_channels()}
     city_names = ", ".join(all_channels.get(cid, str(cid)) for cid in cities_ids)
 
     text = (
         "Проверь объявление:\n\n"
         f"📦 {title}\n"
-        f"💰 {_fmt_price(price)}\n"
+        f"💰 {fmt_price(price)}\n"
     )
     if description:
         text += f"📝  {description}\n"
@@ -521,21 +467,19 @@ async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> N
     text += f"📷 Фото: {len(photos)}\n"
     text += f"🌍 Города: {city_names}"
 
-    attachments = _photos_to_attachments(photos) + [kb_listing_preview()]
-    await _edit(msg_id, api, text, keyboard=None)
-    # Отдельно: из-за особенности API прикрепляем фото + клавиатуру
-    if msg_id:
-        await api.update_message(msg_id, text, attachments=attachments)
+    # Один вызов: фото + клавиатура вместе
+    attachments = photos_to_attachments(photos) + [kb_listing_preview()]
+    await api.update_message(msg_id, text, attachments=attachments)
 
 
-async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    state, data, _ = fsm.get_state(user_id)
+async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    _, data, _ = fsm.get_state(user_id)
     if not data.get("selected_cities") or not data.get("title"):
-        await _edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())
+        await edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())
         fsm.clear(user_id)
         return
     if not can_create_listing(user_id):
-        await _edit(msg_id, api, f"❌ Лимит {MAX_LISTINGS_PER_SELLER} активных объявлений.", kb_back())
+        await edit(msg_id, api, f"❌ Лимит {MAX_LISTINGS_PER_SELLER} активных объявлений.", kb_back())
         fsm.clear(user_id)
         return
 
@@ -550,27 +494,27 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> 
     )
     for ch_id in data["selected_cities"]:
         attach_listing_to_channel(listing_id, ch_id)
-    for i, photo_id in enumerate(data.get("photos", []) or []):
-        add_listing_photo(listing_id, photo_id, i)
+    for i, photo_payload in enumerate(data.get("photos", []) or []):
+        add_listing_photo(listing_id, photo_payload, i)
 
     fsm.clear(user_id)
-    await _edit(
+    await edit(
         msg_id, api,
         "✅ Объявление отправлено на модерацию.\n"
         "Ты получишь уведомление после проверки модератором.",
     )
 
 
-async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[int] = None) -> None:
+async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str] = None) -> None:
     listings = get_seller_listings(user_id)
     if not listings:
         text = "У тебя пока нет объявлений."
         if edit_msg_id:
-            await _edit(edit_msg_id, api, text)
+            await edit(edit_msg_id, api, text)
         else:
-            await _send_new(user_id, api, text)
+            await send_new(user_id, api, text)
         return
-    rows: list[list[tuple[str, str]]] = []
+    rows: list = []
     for l in listings[:10]:
         status_mark = {
             "active": "🟢 ", "pending": "🟡 ", "sold": "🔴 ", "rejected": "⚫",
@@ -580,20 +524,20 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[int
     text = f"Твои объявления ({len(listings)}):"
     kb = inline_kb(rows)
     if edit_msg_id:
-        await _edit(edit_msg_id, api, text, kb)
+        await edit(edit_msg_id, api, text, kb)
     else:
-        await _send_new(user_id, api, text, kb)
+        await send_new(user_id, api, text, kb)
 
 
-async def _render_listing_manage(user_id: int, api: MaxAPI, msg_id: Optional[int], listing_id: int) -> None:
+async def _render_listing_manage(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["seller_id"] != user_id:
-        await _edit(msg_id, api, "⚠️  Объявление не найдено.", kb_back())
+        await edit(msg_id, api, "⚠️  Объявление не найдено.", kb_back())
         return
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
     text += f"\n📊  Статус: {listing['status']}"
     kb = kb_listing_manage(listing_id)
-    attachments = _photos_to_attachments(photos) + [kb]
+    attachments = photos_to_attachments(photos) + [kb]
     if msg_id:
         await api.update_message(msg_id, text, attachments=attachments)

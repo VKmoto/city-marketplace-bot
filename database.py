@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS listings (
 CREATE TABLE IF NOT EXISTS listing_channels (
     listing_id INT REFERENCES listings(listing_id) ON DELETE CASCADE,
     channel_id BIGINT REFERENCES channels(channel_id),
-    message_id BIGINT,
+    message_id TEXT,
     status VARCHAR(20) DEFAULT 'pending',
     rejection_reason TEXT,
     PRIMARY KEY (listing_id, channel_id)
@@ -120,6 +120,25 @@ def init_db() -> None:
     try:
         with conn.cursor() as cur:
             cur.execute(SCHEMA_SQL)
+            # Миграция: в MAX Bot API message_id — строка (Message.body.mid),
+            # поэтому в старых БД колонку BIGINT переводим в TEXT.
+            cur.execute(
+                """
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'listing_channels'
+                          AND column_name = 'message_id'
+                          AND data_type IN ('bigint', 'integer', 'smallint', 'numeric')
+                    ) THEN
+                        ALTER TABLE listing_channels
+                            ALTER COLUMN message_id TYPE TEXT
+                            USING message_id::text;
+                    END IF;
+                END $$;
+                """
+            )
         conn.commit()
         logger.info("Схема БД инициализирована")
     finally:

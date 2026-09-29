@@ -4,4 +4,4 @@ __pycache__/
 .venv/
 .idea/
 .vscode/
-.env.example
+.pytest_cache/

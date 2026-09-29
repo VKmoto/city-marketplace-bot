@@ -94,31 +94,26 @@ async def _periodic_cleanup() -> None:
 async def _hourly_summary(api: MaxAPI, admin_id: int) -> None:
     """Раз в час присылает админу сводку по очереди модерации."""
     from models import get_pending_count_all, get_active_channels, get_pending_listings_count
+    from keyboards import inline_kb
     while True:
         try:
             await asyncio.sleep(60 * 60)
-            channels = get_active_channels()
-            lines = ["📊  Сводка за час:",
-            f"⏳ На модерации всего: {get_pending_count_all()}",
-            "",
-            "Открыть панель — нажми кнопку ниже.",
-            ]
-            from keyboards import inline_kb
-            await api.send_message(
-                user_id=admin_id,
-                text="\n".join(lines),
-                attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
-            )
-
+            lines = ["📊  Сводка за час:", f"⏳ На модерации всего: {get_pending_count_all()}"]
             total = 0
-            for ch in channels:
+            for ch in get_active_channels():
                 cnt = get_pending_listings_count(ch["channel_id"])
                 if cnt:
                     lines.append(f"• {ch['title']}: {cnt}")
                     total += cnt
             if total == 0:
                 lines.append("Очередь пуста ✅")
-            await api.send_message(user_id=admin_id, text="\n".join(lines))
+            lines.append("")
+            lines.append("Открыть панель — кнопка ниже.")
+            await api.send_message(
+                user_id=admin_id,
+                text="\n".join(lines),
+                attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
+            )
         except Exception:
             logger.exception("Ошибка сводки")
 

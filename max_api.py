@@ -1,7 +1,16 @@
-"""Минимальный асинхронный клиент MAX Bot API."""
+"""Минимальный асинхронный клиент MAX Bot API.
+
+Документация: https://dev.max.ru/docs-api
+- Домен: platform-api2.max.ru
+- Авторизация: заголовок Authorization: <access_token> (без префикса Bearer)
+- message_id сообщения — это строка Message.body.mid
+"""
+import asyncio
 import logging
 from typing import Optional
+
 import aiohttp
+
 from config import MAX_API_BASE
 
 logger = logging.getLogger("bot.api")
@@ -15,7 +24,7 @@ class MaxAPI:
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
-                headers={"Authorization": f"Bearer {self.token}"},
+                headers={"Authorization": self.token},
                 timeout=aiohttp.ClientTimeout(total=15),
             )
         return self._session
@@ -24,7 +33,7 @@ class MaxAPI:
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def _request(self, method: str, path: str, **kwargs) -> dict:
+    async def _request_once(self, method: str, path: str, **kwargs) -> dict:
         session = await self._get_session()
         url = f"{MAX_API_BASE}{path}"
         try:
@@ -33,15 +42,28 @@ class MaxAPI:
                     data = await resp.json(content_type=None)
                 except Exception:
                     data = {}
+                if resp.status >= 500:
+                    return {"error": f"http_{resp.status}", "_retryable": True}
                 if resp.status >= 400:
+                    message = data.get("message") if isinstance(data, dict) else None
                     logger.error("MAX API %s %s -> %s: %s", method, path, resp.status, data)
-                return data if isinstance(data, dict) else {"data": data}
-        except aiohttp.ClientError as e:
-            logger.exception("MAX API request error: %s", e)
-            return {"error": str(e)}
-        except Exception as e:
-            logger.exception("MAX API unexpected error: %s", e)
-            return {"error": str(e)}
+                    return {"error": message or f"http_{resp.status}"}
+                if isinstance(data, dict):
+                    return data
+                return {"data": data}
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            logger.warning("MAX API request error (%s %s): %s", method, path, e)
+            return {"error": str(e), "_retryable": True}
+
+    async def _request(self, method: str, path: str, **kwargs) -> dict:
+        """Выполняет запрос с одним ретраем на сетевые ошибки и 5xx."""
+        result = await self._request_once(method, path, **kwargs)
+        if result.get("_retryable"):
+            result.pop("_retryable", None)
+            await asyncio.sleep(0.5)
+            result = await self._request_once(method, path, **kwargs)
+            result.pop("_retryable", None)
+        return result
 
     # === Сообщения ===
     async def send_message(self, chat_id=None, user_id=None, text="", attachments=None):
@@ -50,19 +72,32 @@ class MaxAPI:
             params["chat_id"] = chat_id
         elif user_id is not None:
             params["user_id"] = user_id
-        body = {"text": text}
+        body: dict = {"text": text}
         if attachments:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
-    async def update_message(self, message_id, text, attachments=None):
-        body = {"text": text}
+    async def update_message(self, message_id, text, attachments=None) -> bool:
+        """Редактирует сообщение бота. message_id — строка Message.body.mid."""
+        body: dict = {"text": text}
         if attachments is not None:
             body["attachments"] = attachments
-        return await self._request("PUT", "/messages", params={"message_id": message_id}, json=body)
+        result = await self._request(
+            "PUT", "/messages", params={"message_id": str(message_id)}, json=body
+        )
+        if "error" in result:
+            logger.warning("update_message(%s) failed: %s", message_id, result.get("error"))
+            return False
+        return True
 
-    async def delete_message(self, message_id):
-        return await self._request("DELETE", "/messages", params={"message_id": message_id})
+    async def delete_message(self, message_id) -> bool:
+        result = await self._request(
+            "DELETE", "/messages", params={"message_id": str(message_id)}
+        )
+        if "error" in result:
+            logger.warning("delete_message(%s) failed: %s", message_id, result.get("error"))
+            return False
+        return True
 
     # === Вебхуки ===
     async def set_webhook(self, url: str, secret: str) -> bool:
@@ -85,7 +120,7 @@ class MaxAPI:
         return await self._request("DELETE", f"/chats/{chat_id}/members/me")
 
     async def pin_message(self, chat_id: int, message_id, notify: bool = True) -> dict:
-        """Закрепляет сообщение. Бот должен быть админом канала."""
+        """Закрепляет сообщение. Бот должен быть админом чата/канала."""
         return await self._request(
             "PUT",
             f"/chats/{chat_id}/pin",
@@ -106,15 +141,4 @@ class MaxAPI:
                 "«Каталог» — посмотреть, что продают рядом."
             ),
             attachments=[keyboard],
-        )
-
-    async def pin_message(self, chat_id: int, message_id: str, notify: bool = True) -> dict:
-        """
-        Закрепляет сообщение в канале или чате.
-        Бот должен быть администратором.
-        """
-        return await self._request(
-            "PUT",
-            f"/chats/{chat_id}/pin",
-            json={"message_id": message_id, "notify": notify},
         )

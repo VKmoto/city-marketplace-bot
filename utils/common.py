@@ -1,0 +1,85 @@
+"""Общие хелперы для обработчиков: извлечение message_id, форматирование, отправка/редактирование.
+
+В MAX Bot API идентификатор сообщения — это строка Message.body.mid
+(поля message_id у объекта Message нет).
+"""
+import logging
+from typing import Optional
+
+from max_api import MaxAPI
+
+logger = logging.getLogger("bot.common")
+
+
+def extract_message_id(resp) -> Optional[str]:
+    """Достаёт mid из ответа API: {'message': {'body': {'mid': ...}}} и фолбэки."""
+    if not isinstance(resp, dict):
+        return None
+    msg = resp.get("message")
+    if isinstance(msg, dict):
+        body = msg.get("body")
+        if isinstance(body, dict) and body.get("mid"):
+            return str(body["mid"])
+        if msg.get("mid"):
+            return str(msg["mid"])
+        if msg.get("message_id"):
+            return str(msg["message_id"])
+    if resp.get("mid"):
+        return str(resp["mid"])
+    return None
+
+
+def photos_to_attachments(photos: list) -> list[dict]:
+    """Вложения изображений. Элементы — либо готовые payload-словари, либо строковые id."""
+    result: list[dict] = []
+    for p in photos or []:
+        if isinstance(p, dict):
+            result.append({"type": "image", "payload": p})
+        else:
+            result.append({"type": "image", "payload": {"token": str(p)}})
+    return result
+
+
+def fmt_price(price) -> str:
+    if price in (0, None):
+        return "Бесплатно"
+    try:
+        return f"{int(price)} ₽" if float(price).is_integer() else f"{price} ₽"
+    except (TypeError, ValueError):
+        return str(price)
+
+
+def listing_card_text(listing: dict, photos_count: int = 0, show_seller_id: bool = False) -> str:
+    """Единый формат карточки объявления."""
+    text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
+    if listing.get("description"):
+        text += f"📝  {listing['description']}\n"
+    text += f"📞  {listing['contact_info']}\n"
+    if show_seller_id:
+        text += f"👤  seller_id: {listing['seller_id']}\n"
+    if photos_count:
+        text += f"📷 Фото: {photos_count}"
+    return text.rstrip("\n")
+
+
+def truncate(s: str, n: int = 35) -> str:
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+async def send_new(
+    user_id: int, api: MaxAPI, text: str, keyboard: Optional[dict] = None
+) -> Optional[str]:
+    """Отправляет новое сообщение, возвращает его mid (для последующего редактирования)."""
+    att = [keyboard] if keyboard else None
+    resp = await api.send_message(user_id=user_id, text=text, attachments=att)
+    return extract_message_id(resp)
+
+
+async def edit(
+    msg_id: Optional[str], api: MaxAPI, text: str, keyboard: Optional[dict] = None
+) -> None:
+    """Редактирует сообщение бота по mid. Молча пропускает, если id неизвестен."""
+    if msg_id is None:
+        return
+    att = [keyboard] if keyboard else None
+    await api.update_message(msg_id, text, attachments=att)

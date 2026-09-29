@@ -1,7 +1,7 @@
 """Функции работы с БД. Все запросы параметризованы (защита от SQL-инъекций)."""
+import json
 import logging
 from typing import Optional
-from datetime import datetime, timedelta
 from database import db_cursor
 from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
 
@@ -225,21 +225,45 @@ def attach_listing_to_channel(listing_id: int, channel_id: int) -> None:
         )
 
 
-def add_listing_photo(listing_id: int, file_id: str, sort_order: int) -> None:
+def add_listing_photo(listing_id: int, payload, sort_order: int) -> None:
+    """payload — строковый token либо словарь payload от API (хранится как JSON)."""
+    value = json.dumps(payload, ensure_ascii=False) if isinstance(payload, dict) else str(payload)
     with db_cursor() as cur:
         cur.execute(
             "INSERT INTO listing_photos (listing_id, file_id, sort_order) VALUES (%s, %s, %s)",
-            (listing_id, file_id, sort_order),
+            (listing_id, value, sort_order),
         )
 
 
-def get_listing_photos(listing_id: int) -> list[str]:
+def get_listing_photos(listing_id: int) -> list:
+    """Возвращает список payload'ов (строки-токены или словари)."""
     with db_cursor() as cur:
         cur.execute(
             "SELECT file_id FROM listing_photos WHERE listing_id = %s ORDER BY sort_order",
             (listing_id,),
         )
-        return [r["file_id"] for r in cur.fetchall()]
+        rows = cur.fetchall()
+    result = []
+    for r in rows:
+        raw = r["file_id"]
+        if isinstance(raw, str) and raw.startswith("{"):
+            try:
+                result.append(json.loads(raw))
+                continue
+            except (TypeError, ValueError):
+                pass
+        result.append(raw)
+    return result
+
+
+def get_channel_message_ids(listing_id: int) -> list[str]:
+    """message_id постов объявления в каналах (для последующего удаления)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT message_id FROM listing_channels WHERE listing_id = %s AND message_id IS NOT NULL",
+            (listing_id,),
+        )
+        return [str(r["message_id"]) for r in cur.fetchall()]
 
 
 def get_listing(listing_id: int) -> Optional[dict]:
@@ -369,8 +393,8 @@ def search_listings_in_channel(
 
     if exclude_words:
         for word in exclude_words:
-            query += " AND l.title NOT ILIKE %s"
-            params.append(f"%{word}%")
+            query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
+            params.extend([f"%{word}%", f"%{word}%"])
 
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
@@ -402,8 +426,8 @@ def count_search_listings(
             params.extend([f"%{word}%", f"%{word}%"])
     if exclude_words:
         for word in exclude_words:
-            query += " AND l.title NOT ILIKE %s"
-            params.append(f"%{word}%")
+            query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
+            params.extend([f"%{word}%", f"%{word}%"])
 
     with db_cursor() as cur:
         cur.execute(query, params)

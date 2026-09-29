@@ -1,5 +1,7 @@
 """Диспетчер апдейтов. Без текстовых команд — только кнопки."""
 import logging
+from importlib import import_module
+
 from utils import fsm
 from utils.fsm import S
 from middlewares.rate_limiter import is_rate_limited
@@ -12,6 +14,11 @@ CALLBACK_ROUTES = [
     ("start_menu", "menu"),
     ("seller_start", "seller"),
     ("my_listings", "seller"),
+    # Покупатель (до seller: иначе back_to_list попадает в seller)
+    ("buyer_", "buyer"),
+    ("back_to_list", "buyer"),
+    ("contact:", "buyer"),
+    ("page:", "buyer"),
     # Продавец
     ("sel_city:", "seller"),
     ("cities_done", "seller"),
@@ -28,11 +35,6 @@ CALLBACK_ROUTES = [
     ("myedit:", "seller"),
     ("mydel:", "seller"),
     ("mysold:", "seller"),
-    ("back_to_list", "seller"),
-    # Покупатель
-    ("buyer_", "buyer"),
-    ("contact:", "buyer"),
-    ("page:", "buyer"),
     # Админ/модератор
     ("admin_", "admin"),
     ("mod_", "moderator"),
@@ -49,19 +51,6 @@ def _safe_upsert_user(user_id: int, user_obj: dict) -> None:
         logger.exception("upsert_user failed for %s", user_id)
 
 
-def _extract_chat_id_from_callback(callback: dict) -> int | None:
-    """Достаёт chat_id из callback.message.chat.chat_id (если нажатие было в канале)."""
-    message = callback.get("message") or {}
-    chat = message.get("chat") or {}
-    raw = chat.get("chat_id")
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
-
-
 async def handle_callback(callback: dict, api) -> None:
     payload = callback.get("payload") or ""
     user = callback.get("user") or {}
@@ -75,16 +64,21 @@ async def handle_callback(callback: dict, api) -> None:
 
     _safe_upsert_user(user_id, user)
 
-    # chat_id канала, из которого нажата кнопка (если применимо)
-    source_chat_id = _extract_chat_id_from_callback(callback)
-
     state, _, _ = fsm.get_state(user_id)
 
-    # Универсальная кнопка "back"
+    # Универсальная кнопка "back" — роутим по текущему FSM-состоянию,
+    # иначе back на экранах админа/модератора уходит в seller/buyer.
     if payload == "back":
-        module_name = "buyer" if state.startswith("buyer_") else "seller"
+        if state.startswith("admin_") or state == "admin_moderating":
+            module_name = "admin"
+        elif state.startswith("mod_") or state == "mod_moderating":
+            module_name = "moderator"
+        elif state.startswith("buyer_"):
+            module_name = "buyer"
+        else:
+            module_name = "seller"
         try:
-            module = __import__(f"handlers.{module_name}", fromlist=["on_callback"])
+            module = import_module(f"handlers.{module_name}")
             await module.on_callback(callback, api)
         except Exception:
             logger.exception("Ошибка в %s.on_callback (back)", module_name)
@@ -102,7 +96,7 @@ async def handle_callback(callback: dict, api) -> None:
         return
 
     try:
-        module = __import__(f"handlers.{handler_name}", fromlist=["on_callback"])
+        module = import_module(f"handlers.{handler_name}")
         await module.on_callback(callback, api)
     except Exception:
         logger.exception("Ошибка в %s.on_callback (payload=%s)", handler_name, payload)

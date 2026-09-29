@@ -1,6 +1,13 @@
 """Построители inline-клавиатур для MAX. Лимиты: 210 кнопок, 30 рядов, 7 в ряду."""
 
 MAX_BUTTONS_PER_ROW = 7
+MAX_ROWS = 30
+
+
+def _cap(items, service_rows: int = 2, per_row: int = 1):
+    """Обрезает список элементов так, чтобы общее число рядов не превышало MAX_ROWS."""
+    max_items = (MAX_ROWS - service_rows) * per_row
+    return items[:max_items]
 
 
 def inline_kb(rows: list[list[tuple[str, str]]]) -> dict:
@@ -129,10 +136,11 @@ def kb_admin_menu() -> dict:
         [("👤  Модераторы", "admin_mods"), ("⚙️  Настройки", "admin_settings")],
     ])
 
-def kb_moderation() -> dict:
+def kb_moderation(back_payload: str = "mod_menu") -> dict:
+    """Клавиатура модерации. back_payload — куда ведёт «В меню» (у админа и модератора он разный)."""
     return inline_kb([
         [("✅ Одобрить", "mod_approve"), ("❌ Отклонить", "mod_reject")],
-        [("⬅️  В меню", "mod_menu")],
+        [("⬅️  В меню", back_payload)],
     ])
 
 
@@ -161,7 +169,7 @@ def kb_confirm_leave() -> dict:
 def kb_categories_admin(categories: list[dict]) -> dict:
     rows: list[list[tuple[str, str]]] = [[("➕ Добавить категорию", "admin_cat_add")]]
     row: list[tuple[str, str]] = []
-    for c in categories:
+    for c in _cap(categories, per_row=2):
         text = f"{c['emoji'] or ''} {c['name']}".strip()
         row.append((text, f"admin_cat_open:{c['category_id']}"))
         if len(row) == 2:
@@ -184,7 +192,7 @@ def kb_category_card(category_id: int) -> dict:
 
 def kb_channels_admin(channels: list[dict]) -> dict:
     rows: list[list[tuple[str, str]]] = [[("➕ Добавить канал", "admin_ch_add")]]
-    for ch in channels:
+    for ch in _cap(channels):
         rows.append([(ch["title"], f"admin_ch_open:{ch['channel_id']}")])
     rows.append([("⬅️  В меню", "admin_menu")])
     return inline_kb(rows)
@@ -215,21 +223,9 @@ def kb_catalog_listing(listing_id: int) -> dict:
     ])
 
 
-def kb_pagination(page: int, total: int, prefix: str = "page") -> dict:
-    rows: list[list[tuple[str, str]]] = []
-    nav: list[tuple[str, str]] = []
-    if page > 0:
-        nav.append(("⬅️  Назад", f"{prefix}:{page - 1}"))
-    if (page + 1) * 5 < total:
-        nav.append(("Вперёд ➡️ ", f"{prefix}:{page + 1}"))
-    if nav:
-        rows.append(nav)
-    rows.append([("⬅️  К подкатегориям", "buyer_back_sub"), ("🔍 Поиск", "buyer_search")])
-    return inline_kb(rows)
-
 def kb_moderators_admin(mods: list[dict]) -> dict:
     rows: list[list[tuple[str, str]]] = [[("➕ Добавить модератора", "admin_mod_add")]]
-    for m in mods:
+    for m in _cap(mods):
         label = f"👤  {m['username'] or m['user_id']} → {m['channel_title'] or m['channel_id']}"
         rows.append([(label[:60], f"admin_mod_open:{m['user_id']}:{m['channel_id']}")])
     rows.append([("⬅️  В меню", "admin_menu")])

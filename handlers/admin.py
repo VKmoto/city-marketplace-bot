@@ -24,6 +24,7 @@ from models import (
     list_moderators,
     remove_moderator,
     get_stats_global,
+    get_stats_for_channel,
     get_listing_photos,
     approve_listing_in_channel,
     reject_listing_in_channel,
@@ -47,61 +48,127 @@ from keyboards import (
 )
 from utils import fsm
 from utils.fsm import S
+from utils.common import (
+    extract_message_id,
+    fmt_price,
+    listing_card_text,
+    photos_to_attachments,
+    send_new,
+    edit,
+)
 
 logger = logging.getLogger("bot.admin")
 
 
-def _extract_message_id(resp: Optional[dict]) -> Optional[int]:
-    if not isinstance(resp, dict):
-        return None
-    msg = resp.get("message")
-    raw = msg.get("message_id") if isinstance(msg, dict) else resp.get("message_id")
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
-
-
-def _photos_to_attachments(photo_ids):
-    return [{"type": "image", "payload": {"photo_id": p}} for p in photo_ids]
-
-
-def _fmt_price(price) -> str:
-    if price in (0, None):
-        return "Бесплатно"
-    try:
-        return f"{int(price)} ₽" if float(price).is_integer() else f"{price} ₽"
-    except (TypeError, ValueError):
-        return str(price)
-
-
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
-    text = (
-        f"📦 {listing['title']}\n"
-        f"💰 {_fmt_price(listing.get('price'))}\n"
-    )
+    return listing_card_text(listing, photos_count, show_seller_id=True)
+
+
+def _publish_post_text(listing: dict) -> str:
+    text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}\n"
-    text += f"👤  seller_id: {listing['seller_id']}\n"
-    if photos_count:
-        text += f"📷 Фото: {photos_count}"
+    text += f"📞  {listing['contact_info']}"
     return text
 
 
-async def _send_new(user_id: int, api: MaxAPI, text: str, keyboard: Optional[dict] = None) -> Optional[int]:
-    att = [keyboard] if keyboard else None
-    resp = await api.send_message(user_id=user_id, text=text, attachments=att)
-    return _extract_message_id(resp)
+# ==================== Вспомогательные экраны ====================
 
-
-async def _edit(msg_id: Optional[int], api: MaxAPI, text: str, keyboard: Optional[dict] = None) -> None:
-    if msg_id is None:
+async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    listing = get_any_pending_listing()
+    if not listing:
+        fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
+        fsm.set_state(user_id, S.IDLE)
+        await edit(msg_id, api, "Очередь пуста. Отдыхай! ☕", kb_admin_menu())
         return
-    att = [keyboard] if keyboard else None
-    await api.update_message(msg_id, text, attachments=att)
+    photos = get_listing_photos(listing["listing_id"])
+    text = _fmt_listing_card(listing, len(photos))
+    attachments = photos_to_attachments(photos) + [kb_moderation()]
+    fsm.update_data(
+        user_id,
+        current_listing_id=listing["listing_id"],
+        current_channel_id=listing["channel_id"],
+    )
+    fsm.set_state(user_id, "admin_moderating")
+    if msg_id:
+        await api.update_message(msg_id, text, attachments=attachments)
+
+
+async def _render_stats(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    stats = get_stats_global()
+    text = (
+        f"📊  Статистика (общая):\n\n"
+        f"⏳ На модерации: {stats['pending']}\n"
+        f"🟢  Активных: {stats['active']}\n"
+        f"🔴  Продано: {stats['sold']}\n"
+        f"⚫ Отклонено: {stats['rejected']}\n"
+        f"🗑 Удалено: {stats['deleted']}\n\n"
+        f"📢  Каналов: {stats['channels']}\n"
+        f"👥  Пользователей: {stats['users']}"
+    )
+    await edit(msg_id, api, text, kb_stats())
+
+
+async def _render_channels(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    channels = get_all_channels_for_admin()
+    if not channels:
+        await edit(msg_id, api, "Каналов пока нет.", kb_channels_admin([]))
+        return
+    await edit(msg_id, api, f"📢  Каналы ({len(channels)}):", kb_channels_admin(channels))
+
+
+async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
+    from models import get_channel
+    ch = get_channel(channel_id)
+    if not ch:
+        await _render_channels(user_id, api, msg_id)
+        return
+    status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
+    text = (
+        f"📢  {ch['title']}\n"
+        f"🌍 Город: {ch['city']}\n"
+        f"📊  Статус: {status}\n"
+        f"🆔  chat_id: {ch['channel_id']}"
+    )
+    if ch.get("pause_reason"):
+        text += f"\n💬  Причина паузы: {ch['pause_reason']}"
+    await edit(msg_id, api, text, kb_channel_card(channel_id, ch["is_paused"]))
+
+
+async def _render_categories(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    cats = get_root_categories()
+    await edit(msg_id, api, f"🗂 Категории ({len(cats)}):", kb_categories_admin(cats))
+
+
+async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[str], category_id: int) -> None:
+    subs = get_subcategories(category_id)
+    text = f"Категория #{category_id}.\nПодкатегорий: {len(subs)}"
+    await edit(msg_id, api, text, kb_category_card(category_id))
+
+
+async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    mods = list_moderators()
+    await edit(msg_id, api, f"👤  Модераторы ({len(mods)}):", kb_moderators_admin(mods))
+
+
+async def _notify_seller_approved(api: MaxAPI, listing: dict) -> None:
+    try:
+        await api.send_message(
+            user_id=listing["seller_id"],
+            text=f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
+
+
+async def _notify_seller_rejected(api: MaxAPI, listing: dict, reason: str) -> None:
+    try:
+        await api.send_message(
+            user_id=listing["seller_id"],
+            text=f"❌ Твоё объявление «{listing['title']}» отклонено.\nПричина: {reason}",
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
 
 
 # ==================== Обработка callback ====================
@@ -118,44 +185,69 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     state, data, fsm_msg_id = fsm.get_state(user_id)
+    msg_id = fsm_msg_id
 
-    # === ВХОД ===
-    if payload == "admin_open":
-        msg_id = await _send_new(user_id, api, "👑  Админ-панель", kb_admin_menu())
-        if msg_id:
-            fsm.set_msg_id(user_id, msg_id)
+    # === Универсальный back: отмена ввода / возврат по контексту ===
+    if payload == "back":
+        fsm.set_state(user_id, S.IDLE)
+        if state == S.ADMIN_REJECT_REASON:
+            await _show_next_for_moderation(user_id, api, msg_id)
+        elif state in (S.ADMIN_CH_ADD_ID, S.ADMIN_CH_ADD_CITY, S.ADMIN_CH_RENAME):
+            ch_id = data.get("channel_id")
+            if ch_id:
+                await _render_channel_card(user_id, api, msg_id, ch_id)
+            else:
+                await _render_channels(user_id, api, msg_id)
+        elif state in (S.ADMIN_CAT_ADD, S.ADMIN_CAT_RENAME):
+            if data.get("parent_id"):
+                await _render_category_card(user_id, api, msg_id, data["parent_id"])
+            else:
+                await _render_categories(user_id, api, msg_id)
+        else:
+            await edit(msg_id, api, "👑  Админ-панель", kb_admin_menu())
         return
 
-    if payload == "admin_menu":
-        await _edit(fsm_msg_id, api, "👑  Админ-панель", kb_admin_menu())
+    # === ВХОД ===
+    if payload in ("admin_open", "admin_menu"):
+        if payload == "admin_open":
+            msg_id = await send_new(user_id, api, "👑  Админ-панель", kb_admin_menu())
+            if msg_id:
+                fsm.set_msg_id(user_id, msg_id)
+        else:
+            await edit(msg_id, api, "👑  Админ-панель", kb_admin_menu())
         return
 
     # === МОДЕРАЦИЯ ===
     if payload == "admin_mod":
-        await _show_next_for_moderation(user_id, api, fsm_msg_id)
+        await _show_next_for_moderation(user_id, api, msg_id)
         return
 
     if payload == "mod_approve":
-        await _approve_current(user_id, api, fsm_msg_id)
+        await _approve_current(user_id, api, msg_id)
         return
 
     if payload == "mod_reject":
-        await _ask_reject_reason(user_id, api, fsm_msg_id)
+        fsm.set_state(user_id, S.ADMIN_REJECT_REASON)
+        await edit(
+            msg_id, api,
+            "Напиши причину отклонения. Она будет отправлена продавцу.",
+            kb_back(),
+        )
         return
 
     # === СТАТИСТИКА ===
     if payload in ("admin_stats", "stats_week", "stats_cats", "stats_channels"):
-        await _render_stats(user_id, api, fsm_msg_id)
+        await _render_stats(user_id, api, msg_id)
         return
 
     # === КАНАЛЫ ===
     if payload == "admin_channels":
-        await _render_channels(user_id, api, fsm_msg_id)
+        await _render_channels(user_id, api, msg_id)
         return
 
     if payload == "admin_ch_add":
         fsm.set_state(user_id, S.ADMIN_CH_ADD_ID)
-        await _edit(fsm_msg_id, api, "Пришли chat_id канала (число):", kb_back())
+        await edit(msg_id, api, "Пришли chat_id канала (число):", kb_back())
         return
 
     if payload.startswith("admin_ch_open:"):
@@ -163,7 +255,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             ch_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _render_channel_card(user_id, api, fsm_msg_id, ch_id)
+        await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
     if payload.startswith("admin_ch_toggle:"):
@@ -175,7 +267,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         ch = get_channel(ch_id)
         if ch:
             set_channel_paused(ch_id, not ch["is_paused"])
-            await _render_channel_card(user_id, api, fsm_msg_id, ch_id)
+            await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
     if payload.startswith("admin_ch_ren:"):
@@ -185,7 +277,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.set_state(user_id, S.ADMIN_CH_RENAME)
         fsm.update_data(user_id, channel_id=ch_id)
-        await _edit(fsm_msg_id, api, "Введи новое название канала:", kb_back())
+        await edit(msg_id, api, "Введи новое название канала:", kb_back())
         return
 
     if payload.startswith("admin_ch_del:"):
@@ -194,17 +286,18 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         except ValueError:
             return
         deactivate_channel(ch_id)
-        await _render_channels(user_id, api, fsm_msg_id)
+        await _render_channels(user_id, api, msg_id)
         return
 
     # === КАТЕГОРИИ ===
     if payload == "admin_cats":
-        await _render_categories(user_id, api, fsm_msg_id)
+        await _render_categories(user_id, api, msg_id)
         return
 
     if payload == "admin_cat_add":
         fsm.set_state(user_id, S.ADMIN_CAT_ADD)
-        await _edit(fsm_msg_id, api, "Введи название новой категории:", kb_back())
+        fsm.update_data(user_id, parent_id=None)
+        await edit(msg_id, api, "Введи название новой категории:", kb_back())
         return
 
     if payload.startswith("admin_cat_open:"):
@@ -212,7 +305,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             cat_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _render_category_card(user_id, api, fsm_msg_id, cat_id)
+        await _render_category_card(user_id, api, msg_id, cat_id)
         return
 
     if payload.startswith("admin_cat_sub:"):
@@ -222,7 +315,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.set_state(user_id, S.ADMIN_CAT_ADD)
         fsm.update_data(user_id, parent_id=parent_id)
-        await _edit(fsm_msg_id, api, "Введи название новой подкатегории:", kb_back())
+        await edit(msg_id, api, "Введи название новой подкатегории:", kb_back())
         return
 
     if payload.startswith("admin_cat_ren:"):
@@ -232,7 +325,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.set_state(user_id, S.ADMIN_CAT_RENAME)
         fsm.update_data(user_id, category_id=cat_id)
-        await _edit(fsm_msg_id, api, "Введи новое название категории:", kb_back())
+        await edit(msg_id, api, "Введи новое название категории:", kb_back())
         return
 
     if payload.startswith("admin_cat_del:"):
@@ -242,23 +335,23 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         ok = delete_category(cat_id)
         if not ok:
-            await _edit(
-                fsm_msg_id, api,
+            await edit(
+                msg_id, api,
                 "❌ Нельзя удалить категорию, в которой есть объявления.",
                 kb_category_card(cat_id),
             )
             return
-        await _render_categories(user_id, api, fsm_msg_id)
+        await _render_categories(user_id, api, msg_id)
         return
 
     # === МОДЕРАТОРЫ ===
     if payload == "admin_mods":
-        await _render_moderators(user_id, api, fsm_msg_id)
+        await _render_moderators(user_id, api, msg_id)
         return
 
     if payload == "admin_mod_add":
         fsm.set_state(user_id, S.ADMIN_MOD_ADD_ID)
-        await _edit(fsm_msg_id, api, "Пришли user_id нового модератора:", kb_back())
+        await edit(msg_id, api, "Пришли user_id нового модератора:", kb_back())
         return
 
     if payload.startswith("admin_mod_assign:"):
@@ -283,7 +376,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             )
         except Exception:
             logger.exception("Не удалось уведомить модератора %s", uid)
-        await _render_moderators(user_id, api, fsm_msg_id)
+        await _render_moderators(user_id, api, msg_id)
         return
 
     if payload.startswith("admin_mod_open:"):
@@ -293,7 +386,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             ch = int(parts[2])
         except (IndexError, ValueError):
             return
-        await _edit(fsm_msg_id, api, f"Модератор {uid} → канал {ch}", kb_moderator_card(uid, ch))
+        await edit(msg_id, api, f"Модератор {uid} → канал {ch}", kb_moderator_card(uid, ch))
         return
 
     if payload.startswith("admin_mod_del:"):
@@ -304,40 +397,20 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         except (IndexError, ValueError):
             return
         remove_moderator(uid, ch)
-        await _render_moderators(user_id, api, fsm_msg_id)
+        await _render_moderators(user_id, api, msg_id)
         return
 
     # === НАСТРОЙКИ ===
     if payload == "admin_settings":
-        await _edit(fsm_msg_id, api, "⚙️  Настройки.", kb_settings())
+        await edit(msg_id, api, "⚙️  Настройки.", kb_settings())
         return
 
     if payload == "admin_set_summary":
-        await _edit(fsm_msg_id, api, "Настройка сводки фиксирована (раз в час).", kb_settings())
+        await edit(msg_id, api, "Настройка сводки фиксирована (раз в час).", kb_settings())
         return
 
 
-# ==================== Экраны ====================
-
-async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    listing = get_any_pending_listing()
-    if not listing:
-        await _edit(msg_id, api, "Очередь пуста. Отдыхай! ☕", kb_admin_menu())
-        return
-    photos = get_listing_photos(listing["listing_id"])
-    text = _fmt_listing_card(listing, len(photos))
-    attachments = _photos_to_attachments(photos) + [kb_moderation()]
-    fsm.update_data(
-        user_id,
-        current_listing_id=listing["listing_id"],
-        current_channel_id=listing["channel_id"],
-    )
-    fsm.set_state(user_id, "admin_moderating")
-    if msg_id:
-        await api.update_message(msg_id, text, attachments=attachments)
-
-
-async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
+async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
     listing_id = data.get("current_listing_id")
     channel_id = data.get("current_channel_id")
@@ -351,98 +424,19 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> 
         return
 
     photos = get_listing_photos(listing_id)
-    text = (
-        f"📦 {listing['title']}\n"
-        f"💰 {_fmt_price(listing.get('price'))}\n"
-    )
-    if listing.get("description"):
-        text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}"
-
     kb = inline_kb([[("💬  Связаться с продавцом", f"contact:{listing_id}")]])
-    attachments = _photos_to_attachments(photos) + [kb]
+    attachments = photos_to_attachments(photos) + [kb]
 
-    resp = await api.send_message(chat_id=channel_id, text=text, attachments=attachments)
-    channel_msg_id = _extract_message_id(resp)
+    resp = await api.send_message(
+        chat_id=channel_id, text=_publish_post_text(listing), attachments=attachments
+    )
+    channel_msg_id = extract_message_id(resp)
     if channel_msg_id:
         set_listing_message_id(listing_id, channel_id, channel_msg_id)
 
     approve_listing_in_channel(listing_id, channel_id, user_id)
-
-    try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
-        )
-    except Exception:
-        logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
+    await _notify_seller_approved(api, listing)
     await _show_next_for_moderation(user_id, api, msg_id)
-
-
-async def _ask_reject_reason(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    fsm.set_state(user_id, S.MOD_REJECT_REASON)
-    await _edit(
-        msg_id, api,
-        "Напиши причину отклонения. Она будет отправлена продавцу.",
-        kb_back(),
-    )
-
-
-async def _render_stats(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    stats = get_stats_global()
-    text = (
-        f"📊  Статистика (общая):\n\n"
-        f"⏳ На модерации: {stats['pending']}\n"
-        f"🟢  Активных: {stats['active']}\n"
-        f"🔴  Продано: {stats['sold']}\n"
-        f"⚫ Отклонено: {stats['rejected']}\n"
-        f"🗑 Удалено: {stats['deleted']}\n\n"
-        f"📢  Каналов: {stats['channels']}\n"
-        f"👥  Пользователей: {stats['users']}"
-    )
-    await _edit(msg_id, api, text, kb_stats())
-
-
-async def _render_channels(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    channels = get_all_channels_for_admin()
-    if not channels:
-        await _edit(msg_id, api, "Каналов пока нет.", kb_channels_admin([]))
-        return
-    await _edit(msg_id, api, f"📢  Каналы ({len(channels)}):", kb_channels_admin(channels))
-
-
-async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[int], channel_id: int) -> None:
-    from models import get_channel
-    ch = get_channel(channel_id)
-    if not ch:
-        await _render_channels(user_id, api, msg_id)
-        return
-    status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
-    text = (
-        f"📢  {ch['title']}\n"
-        f"🌍 Город: {ch['city']}\n"
-        f"📊  Статус: {status}\n"
-        f"🆔  chat_id: {ch['channel_id']}"
-    )
-    if ch.get("pause_reason"):
-        text += f"\n💬  Причина паузы: {ch['pause_reason']}"
-    await _edit(msg_id, api, text, kb_channel_card(channel_id, ch["is_paused"]))
-
-
-async def _render_categories(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    cats = get_root_categories()
-    await _edit(msg_id, api, f"🗂 Категории ({len(cats)}):", kb_categories_admin(cats))
-
-
-async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[int], category_id: int) -> None:
-    subs = get_subcategories(category_id)
-    text = f"Категория #{category_id}.\nПодкатегорий: {len(subs)}"
-    await _edit(msg_id, api, text, kb_category_card(category_id))
-
-
-async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[int]) -> None:
-    mods = list_moderators()
-    await _edit(msg_id, api, f"👤  Модераторы ({len(mods)}):", kb_moderators_admin(mods))
 
 
 # ==================== Обработка текста (FSM) ====================
@@ -461,7 +455,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     if state == S.ADMIN_CAT_ADD:
         if len(text) < 2:
-            await _edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
             return
         parent_id = data.get("parent_id")
         add_category(text, parent_id=parent_id)
@@ -474,7 +468,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     if state == S.ADMIN_CAT_RENAME:
         if len(text) < 2:
-            await _edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
             return
         cat_id = data.get("category_id")
         if cat_id:
@@ -487,11 +481,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         try:
             ch_id = int(text.strip())
         except ValueError:
-            await _edit(msg_id, api, "❌ chat_id должен быть числом. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ chat_id должен быть числом. Ещё раз:", kb_back())
             return
         fsm.update_data(user_id, new_channel_id=ch_id)
         fsm.set_state(user_id, S.ADMIN_CH_ADD_CITY)
-        await _edit(msg_id, api, "Теперь введи название города для этого канала:", kb_back())
+        await edit(msg_id, api, "Теперь введи название города для этого канала:", kb_back())
         return
 
     if state == S.ADMIN_CH_ADD_CITY:
@@ -501,8 +495,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             await _render_channels(user_id, api, msg_id)
             return
         add_channel(ch_id, text, text)
-        # Публикуем шапку в канал
-        from keyboards import kb_channel_header
+        # Публикуем шапку в канал и пытаемся закрепить
         try:
             resp = await api.publish_channel_header(ch_id, kb_channel_header())
             if isinstance(resp, dict) and "error" in resp:
@@ -515,16 +508,12 @@ async def on_message(message: dict, api: MaxAPI) -> None:
                     ),
                 )
             else:
-                # --- АВТОМАТИЧЕСКОЕ ЗАКРЕПЛЕНИЕ ---
-                header_msg_id = None
-                if isinstance(resp, dict):
-                    msg_obj = resp.get("message")
-                    if isinstance(msg_obj, dict):
-                        header_msg_id = msg_obj.get("body", {}).get("mid") or msg_obj.get("message_id")
-            
+                header_msg_id = extract_message_id(resp)
                 if header_msg_id:
-                    pin_resp = await api.pin_message(ch_id, str(header_msg_id), notify=False)
-                    if isinstance(pin_resp, dict) and pin_resp.get("success"):
+                    pin_resp = await api.pin_message(ch_id, header_msg_id, notify=False)
+                    pinned = isinstance(pin_resp, dict) and "error" not in pin_resp \
+                        and pin_resp.get("success") is not False
+                    if pinned:
                         await api.send_message(
                             user_id=user_id,
                             text=f"✅ Канал «{text}» добавлен. Шапка опубликована и закреплена.",
@@ -550,32 +539,35 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     if state == S.ADMIN_CH_RENAME:
         if len(text) < 2:
-            await _edit(msg_id, api, "❌ Слишком короткое. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ Слишком короткое. Ещё раз:", kb_back())
             return
         ch_id = data.get("channel_id")
         if ch_id:
             update_channel_title(ch_id, text)
         fsm.set_state(user_id, S.IDLE)
-        await _render_channel_card(user_id, api, msg_id, ch_id)
+        if ch_id:
+            await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
     if state == S.ADMIN_MOD_ADD_ID:
         try:
             new_mod = int(text.strip())
         except ValueError:
-            await _edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
             return
         fsm.update_data(user_id, new_moderator_id=new_mod)
-        fsm.set_state(user_id, S.ADMIN_MOD_ADD_CHANNEL)
         channels = get_all_channels_for_admin()
         rows = [[(c["title"], f"admin_mod_assign:{new_mod}:{c['channel_id']}")] for c in channels]
         rows.append([("⬅️  Отмена", "admin_mods")])
-        await _edit(msg_id, api, "Выбери канал для модератора:", inline_kb(rows))
+        await edit(msg_id, api, "Выбери канал для модератора:", inline_kb(rows))
+        # Состояние остаётся до нажатия admin_mod_assign (сбрасывается там) —
+        # но кнопки сработают и без FSM, поэтому выходим в IDLE сразу.
+        fsm.set_state(user_id, S.IDLE)
         return
 
-    if state == S.MOD_REJECT_REASON:
+    if state == S.ADMIN_REJECT_REASON:
         if len(text) < 3:
-            await _edit(msg_id, api, "❌ Слишком короткая причина. Ещё раз:", kb_back())
+            await edit(msg_id, api, "❌ Слишком короткая причина. Ещё раз:", kb_back())
             return
         listing_id = data.get("current_listing_id")
         channel_id = data.get("current_channel_id")
@@ -583,13 +575,6 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             listing = get_listing(listing_id)
             reject_listing_in_channel(listing_id, channel_id, text, user_id)
             if listing:
-                try:
-                    await api.send_message(
-                        user_id=listing["seller_id"],
-                        text=f"❌ Твоё объявление «{listing['title']}» отклонено.\nПричина: {text}",
-                    )
-                except Exception:
-                    logger.exception("Не удалось уведомить продавца")
-        fsm.set_state(user_id, "admin_moderating")
+                await _notify_seller_rejected(api, listing, text)
         await _show_next_for_moderation(user_id, api, msg_id)
         return

@@ -22,8 +22,8 @@ def is_rate_limited(user_id: int, action: str, max_requests: int = 10, window_se
     """
     key = f"rl:{action}:{user_id}"
     now = time.time()
-    client = get_redis()
     try:
+        client = get_redis()
         pipe = client.pipeline()
         pipe.zremrangebyscore(key, 0, now - window_seconds)
         pipe.zcard(key)
@@ -31,7 +31,7 @@ def is_rate_limited(user_id: int, action: str, max_requests: int = 10, window_se
         pipe.expire(key, window_seconds)
         _, count, _, _ = pipe.execute()
         return int(count) >= max_requests
-    except redis.RedisError as e:
+    except (redis.RedisError, OSError) as e:
         logger.error("Redis error in rate limiter: %s", e)
-        # Fail-open: если Redis упал, не блокируем пользователей
+        # Fail-open: если Redis недоступен, не блокируем пользователей
         return False

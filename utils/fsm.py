@@ -48,14 +48,14 @@ class S:
     ADMIN_CH_ADD_CITY = "admin_ch_add_city"
     ADMIN_CH_RENAME = "admin_ch_rename"
     ADMIN_MOD_ADD_ID = "admin_mod_add_id"
-    ADMIN_MOD_ADD_CHANNEL = "admin_mod_add_channel"
+    ADMIN_REJECT_REASON = "admin_reject_reason"
     MOD_PAUSE_REASON = "mod_pause_reason"
     MOD_CH_RENAME = "mod_ch_rename"
     MOD_REJECT_REASON = "mod_reject_reason"
 
 
-def get_state(user_id: int) -> tuple[str, dict, Optional[int]]:
-    """Возвращает (state, data, msg_id)."""
+def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:
+    """Возвращает (state, data, msg_id). msg_id — строка Message.body.mid из MAX API."""
     c = get_client()
     key = f"fsm:{user_id}"
     data = c.hgetall(key)
@@ -67,14 +67,11 @@ def get_state(user_id: int) -> tuple[str, dict, Optional[int]]:
     except Exception:
         payload = {}
     raw_mid = data.get("msg_id")
-    try:
-        msg_id = int(raw_mid) if raw_mid else None
-    except (TypeError, ValueError):
-        msg_id = None
+    msg_id = str(raw_mid) if raw_mid else None
     return state, payload, msg_id
 
 
-def set_state(user_id: int, state: str, msg_id: Optional[int] = None, **kwargs) -> None:
+def set_state(user_id: int, state: str, msg_id: Optional[str] = None, **kwargs) -> None:
     """Устанавливает состояние и обновляет data (merge)."""
     c = get_client()
     key = f"fsm:{user_id}"
@@ -107,7 +104,7 @@ def update_data(user_id: int, **kwargs) -> None:
     c.expire(key, FSM_TTL)
 
 
-def set_msg_id(user_id: int, msg_id: int) -> None:
+def set_msg_id(user_id: int, msg_id) -> None:
     c = get_client()
     c.hset(f"fsm:{user_id}", "msg_id", str(msg_id))
     c.expire(f"fsm:{user_id}", FSM_TTL)
