@@ -1,5 +1,8 @@
 """Пул соединений PostgreSQL + инициализация схемы."""
 import logging
+import time
+
+import psycopg2
 from psycopg2 import pool, extras
 from config import DATABASE_URL
 
@@ -112,10 +115,33 @@ CREATE INDEX IF NOT EXISTS idx_messages_dialog ON messages(dialog_id);
 
 
 def init_db() -> None:
-    """Создаёт пул соединений и инициализирует схему."""
+    """Создаёт пул соединений и инициализирует схему.
+
+    При старте контейнера DNS-имя аддона БД может резолвиться не сразу,
+    поэтому создание пула повторяется до 3 раз с нарастающей паузой.
+    """
     global _pool
     logger.info("Инициализация пула соединений PostgreSQL...")
-    _pool = pool.ThreadedConnectionPool(minconn=1, maxconn=10, dsn=DATABASE_URL)
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            _pool = pool.ThreadedConnectionPool(
+                minconn=1, maxconn=10, dsn=DATABASE_URL, connect_timeout=10
+            )
+            break
+        except psycopg2.OperationalError as e:
+            last_err = e
+            logger.warning(
+                "Попытка %d/3 подключиться к PostgreSQL не удалась: %s", attempt, e
+            )
+            if attempt < 3:
+                time.sleep(2 * attempt)
+    else:
+        raise RuntimeError(
+            "Не удалось подключиться к PostgreSQL после 3 попыток. "
+            "Проверьте DATABASE_URL (формат postgresql://user:pass@host:5432/db) "
+            "и что кластер БД запущен."
+        ) from last_err
     conn = _pool.getconn()
     try:
         with conn.cursor() as cur:

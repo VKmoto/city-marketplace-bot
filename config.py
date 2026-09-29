@@ -1,6 +1,8 @@
 """Конфигурация приложения. Все секреты берутся из переменных окружения."""
 import os
 import logging
+from urllib.parse import urlparse
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -31,6 +33,30 @@ _required = {
 _missing = [k for k, v in _required.items() if not v]
 if _missing:
     raise RuntimeError(f"Отсутствуют обязательные переменные окружения: {', '.join(_missing)}")
+
+
+# === Проверка формата DSN ===
+# Ловит типовую ошибку деплоя: в переменную вставлено голое имя хоста аддона
+# (например, amvera-<user>-cnpg-<project>-rw) без схемы/учётных данных.
+def _validate_dsn(name: str, url: str, schemes: tuple[str, ...], example: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in schemes:
+        raise RuntimeError(
+            f"{name} должен быть URL со схемой {('/'.join(schemes))}://..., "
+            f"а сейчас это '{url}'. Голого имени хоста недостаточно: нужны схема, "
+            f"логин, пароль и имя базы. Пример: {example}"
+        )
+    if not parsed.hostname:
+        raise RuntimeError(f"{name} не содержит хоста: '{url}'. Пример: {example}")
+
+
+_validate_dsn(
+    "DATABASE_URL",
+    DATABASE_URL,
+    ("postgresql", "postgres"),
+    "postgresql://user:password@amvera-<user>-cnpg-<project>-rw:5432/<dbname>",
+)
+_validate_dsn("REDIS_URL", REDIS_URL, ("redis", "rediss"), "redis://:password@host:6379/0")
 
 # === Бизнес-константы (из ТЗ) ===
 MAX_LISTINGS_PER_SELLER = 5          # лимит активных объявлений на продавца
