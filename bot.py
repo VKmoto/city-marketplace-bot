@@ -8,7 +8,6 @@
 import asyncio
 import logging
 import threading
-import time
 
 from aiohttp import web
 
@@ -19,6 +18,8 @@ from config import (
     PORT,
     ADMIN_USER_ID,
     ADMIN_HOURLY_SUMMARY,
+    LISTING_AUTODELETE_DAYS,
+    LISTING_EXPIRY_WARNING_DAYS,
 )
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
@@ -141,21 +142,57 @@ def _start_background_tasks() -> None:
     Первый прогон — сразу после старта, иначе на Amvera с частыми рестартами
     задача не выполнится ни разу.
     """
-    threading.Thread(target=_cleanup_loop, name="autodelete", daemon=True).start()
+    threading.Thread(target=_maintenance_thread, name="maintenance", daemon=True).start()
     if ADMIN_USER_ID and ADMIN_HOURLY_SUMMARY:
         threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
 
 
-def _cleanup_loop() -> None:
+def _maintenance_thread() -> None:
+    asyncio.run(_maintenance_loop())
+
+
+async def _maintenance_loop() -> None:
+    """Раз в сутки: предупреждаем о скором снятии объявлений и удаляем просроченные."""
     from models import autodelete_old_listings
 
-    while True:
+    api = MaxAPI(BOT_TOKEN)
+    try:
+        while True:
+            try:
+                await _warn_about_expiring(api)
+                n = autodelete_old_listings()
+                logger.info("Автоудаление: %s", n)
+            except Exception:
+                logger.exception("Ошибка обслуживания объявлений")
+            await asyncio.sleep(DAY_SECONDS)
+    finally:
+        await api.close()
+
+
+async def _warn_about_expiring(api: MaxAPI) -> int:
+    """Предупреждает продавцов о том, что объявление скоро снимается."""
+    from models import get_listings_expiring_soon, mark_expiry_warned
+
+    warned = 0
+    for listing in get_listings_expiring_soon(LISTING_EXPIRY_WARNING_DAYS):
+        days_left = listing.get("days_left")
+        when = f"через {days_left} дн." if days_left and days_left > 0 else "сегодня"
         try:
-            n = autodelete_old_listings()
-            logger.info("Автоудаление: %s", n)
+            await api.send_message(
+                user_id=listing["seller_id"],
+                text=(
+                    f"⏳ Объявление «{listing['title']}» снимается {when}.\n\n"
+                    f"Объявления живут {LISTING_AUTODELETE_DAYS} дней. "
+                    "Если товар ещё актуален, подай объявление заново."
+                ),
+            )
+            mark_expiry_warned(listing["listing_id"])
+            warned += 1
         except Exception:
-            logger.exception("Ошибка автоудаления")
-        time.sleep(DAY_SECONDS)
+            logger.exception("Не удалось предупредить продавца %s", listing.get("seller_id"))
+    if warned:
+        logger.info("Предупреждений об истечении отправлено: %s", warned)
+    return warned
 
 
 def _summary_thread() -> None:

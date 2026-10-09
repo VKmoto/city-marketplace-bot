@@ -90,6 +90,7 @@ MAX_LISTINGS_PER_SELLER = 5          # лимит активных объявл�
 MAX_CITIES_PER_LISTING = 5           # лимит городов на одно объявление
 MAX_PHOTOS_PER_LISTING = 5           # лимит фото на объявление
 LISTING_AUTODELETE_DAYS = 30         # автоудаление через 30 дней
+LISTING_EXPIRY_WARNING_DAYS = 3      # за сколько дней предупреждать продавца
 LISTINGS_PER_PAGE = 5                # объявлений на страницу каталога
 MODERATION_QUEUE_ALERT = 5           # напоминание модератору, если очередь > 5
 ADMIN_HOURLY_SUMMARY = True          # присылать админу сводку раз в час

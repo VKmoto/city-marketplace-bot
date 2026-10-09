@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS listings (
     is_promoted BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT NOW(),
     moderated_at TIMESTAMP,
-    moderated_by BIGINT REFERENCES users(user_id)
+    moderated_by BIGINT REFERENCES users(user_id),
+    expiry_warned_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS listing_channels (
@@ -194,6 +195,10 @@ def init_db() -> None:
                     END IF;
                 END $$;
                 """
+            )
+            # Метка «продавца предупредили о скором снятии объявления»
+            cur.execute(
+                "ALTER TABLE listings ADD COLUMN IF NOT EXISTS expiry_warned_at TIMESTAMP"
             )
         conn.commit()
         logger.info("Схема БД инициализирована")

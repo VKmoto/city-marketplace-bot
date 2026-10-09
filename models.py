@@ -577,6 +577,37 @@ def count_search_listings(
         return cur.fetchone()["c"]
 
 
+def get_listings_expiring_soon(days: int) -> list[dict]:
+    """Объявления, которым осталось меньше `days` дней до автоудаления.
+
+    Возвращаются только те, о которых продавца ещё не предупреждали.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT listing_id, seller_id, title,
+                   ((created_at + make_interval(days => %s::int))::date - CURRENT_DATE) AS days_left
+            FROM listings
+            WHERE status IN ('active', 'pending')
+              AND expiry_warned_at IS NULL
+              AND created_at + make_interval(days => %s::int)
+                  BETWEEN NOW() AND NOW() + make_interval(days => %s::int)
+            ORDER BY created_at
+            """,
+            (LISTING_AUTODELETE_DAYS, LISTING_AUTODELETE_DAYS, days),
+        )
+        return cur.fetchall()
+
+
+def mark_expiry_warned(listing_id: int) -> None:
+    """Отмечает, что продавец предупреждён — повторно не пишем."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE listings SET expiry_warned_at = NOW() WHERE listing_id = %s",
+            (listing_id,),
+        )
+
+
 def autodelete_old_listings() -> int:
     """Удаляет (помечает deleted) объявления старше LISTING_AUTODELETE_DAYS дней."""
     with db_cursor() as cur:
