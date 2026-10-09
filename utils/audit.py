@@ -23,6 +23,7 @@ ACTION_REPORT_CREATED = "report_created"
 ACTION_LISTING_AUTOPAUSE = "listing_autopause"
 ACTION_LISTING_RESTORE = "listing_restore"
 ACTION_LISTING_DELETE = "listing_delete"
+ACTION_LISTING_EDIT = "listing_edit"
 ACTION_SELLER_BLOCK = "seller_block"
 ACTION_SELLER_UNBLOCK = "seller_unblock"
 
@@ -45,6 +46,7 @@ _TITLES = {
     ACTION_LISTING_AUTOPAUSE: "⏸ Объявление скрыто по жалобам",
     ACTION_LISTING_RESTORE: "↩️ Объявление возвращено в каталог",
     ACTION_LISTING_DELETE: "🗑 Объявление удалено",
+    ACTION_LISTING_EDIT: "✏️ Объявление изменено продавцом",
     ACTION_SELLER_BLOCK: "🚫 Продавец заблокирован",
     ACTION_SELLER_UNBLOCK: "✅ Продавец разблокирован",
 }

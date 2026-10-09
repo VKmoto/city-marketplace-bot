@@ -57,6 +57,7 @@ from utils.common import (
     extract_message_id,
     fmt_price,
     listing_card_text,
+    listing_post_text,
     photos_to_attachments,
     edit,
     render,
@@ -67,14 +68,6 @@ logger = logging.getLogger("bot.moderator")
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
     return listing_card_text(listing, photos_count, show_seller_id=True)
-
-
-def _publish_post_text(listing: dict) -> str:
-    text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
-    if listing.get("description"):
-        text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}"
-    return text
 
 
 def _channels(user_id: int) -> list[dict]:
@@ -581,7 +574,7 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(
-        chat_id=channel_id, text=_publish_post_text(listing), attachments=attachments
+        chat_id=channel_id, text=listing_post_text(listing), attachments=attachments
     )
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))

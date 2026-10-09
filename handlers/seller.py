@@ -27,6 +27,10 @@ from models import (
     delete_listing,
     set_listing_message_id,
     get_channel_message_ids,
+    get_listing_channel_ids,
+    get_listing_post_targets,
+    update_listing_field,
+    log_action,
 )
 from keyboards import (
     kb_cities_toggle,
@@ -36,19 +40,23 @@ from keyboards import (
     kb_photos,
     kb_listing_preview,
     kb_listing_manage,
+    kb_listing_edit_fields,
     kb_back,
     inline_kb,
 )
 from utils import fsm
+from utils import audit
 from utils import notify
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
     fmt_price,
     listing_card_text,
+    listing_post_text,
     photos_to_attachments,
     send_new,
     edit,
+    render,
 )
 
 logger = logging.getLogger("bot.seller")
@@ -312,6 +320,27 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _render_listing_manage(user_id, api, msg_id, lid)
         return
 
+    # ---------- ПРАВКА ПОДАННОГО ОБЪЯВЛЕНИЯ ----------
+    if payload.startswith("editf_menu:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        await _render_edit_fields(user_id, api, msg_id, lid)
+        return
+
+    if payload.startswith("editf:"):
+        parts = payload.split(":")
+        if len(parts) != 3:
+            return
+        field = parts[1]
+        try:
+            lid = int(parts[2])
+        except ValueError:
+            return
+        await _start_field_edit(user_id, api, msg_id, lid, field)
+        return
+
     if payload.startswith("mydel:"):
         try:
             lid = int(payload.split(":", 1)[1])
@@ -335,6 +364,172 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             mark_listing_sold(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
+
+
+EDIT_PROMPTS = {
+    S.SELLER_EDIT_TITLE: ("title", "Напиши новое название объявления (3–100 символов):"),
+    S.SELLER_EDIT_PRICE: ("price", "Напиши новую цену числом (или «бесплатно»):"),
+    S.SELLER_EDIT_DESCRIPTION: ("description", "Напиши новое описание объявления:"),
+    S.SELLER_EDIT_CONTACT: ("contact_info", "Напиши новый контакт для связи:"),
+}
+
+FIELD_TO_STATE = {
+    "title": S.SELLER_EDIT_TITLE,
+    "price": S.SELLER_EDIT_PRICE,
+    "description": S.SELLER_EDIT_DESCRIPTION,
+    "contact_info": S.SELLER_EDIT_CONTACT,
+}
+
+
+def _own_listing(user_id: int, listing_id) -> Optional[dict]:
+    """Объявление пользователя или None (чужое/несуществующее править нельзя)."""
+    if not listing_id:
+        return None
+    listing = get_listing(listing_id)
+    if not listing or listing["seller_id"] != user_id:
+        return None
+    return listing
+
+
+async def _render_edit_fields(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        return
+    photos = get_listing_photos(listing_id)
+    text = _fmt_listing_card(listing, photos_count=len(photos))
+    text += "\n\nЧто изменить?"
+    attachments = photos_to_attachments(photos) + [kb_listing_edit_fields(listing_id)]
+    await render(user_id, api, msg_id, text, attachments=attachments)
+
+
+async def _start_field_edit(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int, field: str
+) -> None:
+    state = FIELD_TO_STATE.get(field)
+    if not state:
+        return
+    if not _own_listing(user_id, listing_id):
+        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        return
+    fsm.set_state(user_id, state)
+    fsm.update_data(user_id, edit_listing_id=listing_id)
+    await render(user_id, api, msg_id, EDIT_PROMPTS[state][1], kb_back())
+
+
+def _validate_edit(field: str, text: str):
+    """Проверяет новое значение. Возвращает (значение, текст ошибки)."""
+    if field == "title":
+        if not 3 <= len(text) <= 100:
+            return None, "Название должно быть от 3 до 100 символов."
+        return text, None
+    if field == "price":
+        if text.lower() in ("бесплатно", "free", "0"):
+            return 0, None
+        cleaned = text.replace(",", ".").replace(" ", "").replace("₽", "")
+        try:
+            price = float(cleaned)
+        except ValueError:
+            return None, "Цена должна быть числом (или «бесплатно»)."
+        if price < 0:
+            return None, "Цена не может быть отрицательной."
+        return price, None
+    if field == "description":
+        return (text or None), None
+    if field == "contact_info":
+        if len(text) < 3:
+            return None, "Контакт слишком короткий."
+        if len(text) > 255:
+            return None, "Контакт слишком длинный: максимум 255 символов."
+        return text, None
+    return None, "Это поле нельзя изменить."
+
+
+async def _sync_channel_posts(api: MaxAPI, listing_id: int) -> int:
+    """Обновляет посты объявления в каналах после правки.
+
+    Бот может редактировать только свои сообщения и должен быть админом канала,
+    поэтому ошибки не считаем фатальными. Вложения не передаём — MAX оставляет
+    прежние кнопки (contact/report), меняется только текст.
+    """
+    listing = get_listing(listing_id)
+    if not listing:
+        return 0
+    updated = 0
+    for target in get_listing_post_targets(listing_id):
+        try:
+            if await api.update_message(target["message_id"], listing_post_text(listing)):
+                updated += 1
+            else:
+                logger.warning(
+                    "Не удалось обновить пост %s объявления %s", target["message_id"], listing_id
+                )
+        except Exception:
+            logger.exception("Ошибка обновления поста объявления %s", listing_id)
+    return updated
+
+
+async def _notify_moderators_about_edit(api: MaxAPI, listing_id: int, title: str) -> None:
+    """Сообщает модераторам каналов, что продавец изменил опубликованное объявление."""
+    for ch_id in get_listing_channel_ids(listing_id):
+        try:
+            await notify.notify_channel_staff(
+                api, ch_id,
+                f"✏️ Продавец изменил объявление «{title}» в канале «{notify.channel_label(ch_id)}».\n"
+                "Проверь, что оно по-прежнему соответствует правилам.",
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить модераторов канала %s", ch_id)
+
+
+async def on_edit_message(message: dict, api: MaxAPI) -> None:
+    """Правка поданного объявления: пришёл новый текст поля."""
+    sender = message.get("sender") or {}
+    user_id = sender.get("user_id")
+    if not user_id:
+        return
+
+    state, data, msg_id = fsm.get_state(user_id)
+    prompt = EDIT_PROMPTS.get(state)
+    if not prompt:
+        return
+    field, hint = prompt
+
+    body = message.get("body") or {}
+    text = (body.get("text") or "").strip()
+
+    listing_id = data.get("edit_listing_id")
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        fsm.set_state(user_id, S.IDLE)
+        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        return
+
+    value, error = _validate_edit(field, text)
+    if error:
+        await edit(msg_id, api, f"❌ {error}\n\n{hint}", kb_back())
+        return
+
+    update_listing_field(listing_id, field, value)
+    fsm.set_state(user_id, S.IDLE)
+    log_action(
+        user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
+        details=f"{field}: {value}"[:180],
+    )
+
+    updated = await _sync_channel_posts(api, listing_id)
+    await _notify_moderators_about_edit(api, listing_id, listing.get("title") or "")
+
+    note = "✅ Изменения сохранены."
+    if get_listing_post_targets(listing_id):
+        note += (
+            f"\nПостов в каналах обновлено: {updated}."
+            if updated
+            else "\n⚠️ Посты в каналах обновить не удалось — проверь права бота."
+        )
+    await _render_listing_manage(user_id, api, msg_id, listing_id, note=note)
 
 
 async def _hide_channel_posts(api: MaxAPI, listing_id: int) -> None:
@@ -570,7 +765,9 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
         await send_new(user_id, api, text, kb)
 
 
-async def _render_listing_manage(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
+async def _render_listing_manage(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int, note: Optional[str] = None
+) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["seller_id"] != user_id:
         await edit(msg_id, api, "⚠️  Объявление не найдено.", kb_back())
@@ -578,6 +775,8 @@ async def _render_listing_manage(user_id: int, api: MaxAPI, msg_id: Optional[str
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
     text += f"\n📊  Статус: {listing['status']}"
+    if note:
+        text = f"{note}\n\n{text}"
     kb = kb_listing_manage(listing_id)
     attachments = photos_to_attachments(photos) + [kb]
     if msg_id:

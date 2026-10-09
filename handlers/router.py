@@ -32,6 +32,7 @@ CALLBACK_ROUTES = [
     ("listing_publish", "seller"),
     ("listing_edit", "seller"),
     ("listing_cancel", "seller"),
+    ("editf", "seller"),
     ("myedit:", "seller"),
     ("mydel:", "seller"),
     ("mysold:", "seller"),
@@ -118,6 +119,18 @@ async def handle_message(message: dict, api) -> None:
             await seller.on_message(message, api)
         except Exception:
             logger.exception("Ошибка в seller.on_message")
+        return
+
+    # FSM правки уже поданного объявления
+    if state in (
+        S.SELLER_EDIT_TITLE, S.SELLER_EDIT_PRICE,
+        S.SELLER_EDIT_DESCRIPTION, S.SELLER_EDIT_CONTACT,
+    ):
+        try:
+            from handlers import seller
+            await seller.on_edit_message(message, api)
+        except Exception:
+            logger.exception("Ошибка в seller.on_edit_message")
         return
 
     # FSM покупателя

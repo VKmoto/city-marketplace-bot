@@ -99,9 +99,19 @@ def kb_listing_preview() -> dict:
 
 def kb_listing_manage(listing_id: int) -> dict:
     return inline_kb([
-        [("✏️  Редактировать", f"myedit:{listing_id}"), ("🗑 Удалить", f"mydel:{listing_id}")],
+        [("✏️  Редактировать", f"editf_menu:{listing_id}"), ("🗑 Удалить", f"mydel:{listing_id}")],
         [("✅ Продано", f"mysold:{listing_id}")],
         [("⬅️  К списку", "my_listings")],
+    ])
+
+
+def kb_listing_edit_fields(listing_id: int) -> dict:
+    """Что именно правим в поданном объявлении."""
+    return inline_kb([
+        [("📦 Название", f"editf:title:{listing_id}"), ("💰 Цена", f"editf:price:{listing_id}")],
+        [("📝 Описание", f"editf:description:{listing_id}")],
+        [("📞 Контакт", f"editf:contact_info:{listing_id}")],
+        [("⬅️  Назад", f"myedit:{listing_id}")],
     ])
 
 

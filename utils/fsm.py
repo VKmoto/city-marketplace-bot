@@ -34,6 +34,11 @@ class S:
     SELLER_CONTACT = "seller_contact"
     SELLER_PHOTOS = "seller_photos"
     SELLER_PREVIEW = "seller_preview"
+    # Правка уже поданного объявления
+    SELLER_EDIT_TITLE = "seller_edit_title"
+    SELLER_EDIT_PRICE = "seller_edit_price"
+    SELLER_EDIT_DESCRIPTION = "seller_edit_description"
+    SELLER_EDIT_CONTACT = "seller_edit_contact"
     # Покупатель
     BUYER_CITY = "buyer_city"
     BUYER_CATEGORY = "buyer_category"

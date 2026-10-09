@@ -472,6 +472,33 @@ def delete_listing(listing_id: int) -> None:
         cur.execute("UPDATE listing_channels SET status = 'deleted' WHERE listing_id = %s", (listing_id,))
 
 
+def update_listing_field(listing_id: int, field: str, value) -> None:
+    """Обновляет одно поле объявления.
+
+    Имя колонки подставляется в SQL, поэтому разрешён только белый список полей —
+    иначе сюда можно было бы протащить произвольный SQL.
+    """
+    allowed = ("title", "price", "description", "contact_info")
+    if field not in allowed:
+        raise ValueError(f"Недопустимое поле объявления: {field}")
+    with db_cursor() as cur:
+        cur.execute(f"UPDATE listings SET {field} = %s WHERE listing_id = %s", (value, listing_id))
+
+
+def get_listing_post_targets(listing_id: int) -> list[dict]:
+    """Каналы с опубликованным постом объявления — чтобы обновить пост после правки."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT channel_id, message_id
+            FROM listing_channels
+            WHERE listing_id = %s AND status = 'active' AND message_id IS NOT NULL
+            """,
+            (listing_id,),
+        )
+        return cur.fetchall()
+
+
 def get_seller_listings(seller_id: int) -> list[dict]:
     with db_cursor() as cur:
         cur.execute(

@@ -13,15 +13,18 @@
 - **MAX Bot API** (`platform-api2.max.ru`) — вебхуки, сообщения, inline-клавиатуры, закрепы.
 
 ```
-bot.py            # aiohttp-сервер: /webhook, фоновые задачи (автоудаление, часовая сводка)
+bot.py            # aiohttp-сервер: /webhook, фоновые задачи (обслуживание, часовая сводка)
 max_api.py        # тонкий асинхронный клиент MAX Bot API (ретраи, нормализация ошибок)
 config.py         # конфиг из переменных окружения + валидация
-database.py       # пул psycopg2 + схема БД (+ миграция message_id BIGINT→TEXT)
+database.py       # пул psycopg2 + схема БД (миграции message_id, is_blocked, expiry_warned_at)
 models.py         # все SQL-запросы (параметризованные)
 keyboards.py      # inline-клавиатуры (лимиты MAX: 30 рядов, 7 кнопок в ряду)
 handlers/         # router, menu, seller, buyer, moderator, admin, relay
 middlewares/      # проверка секрета вебхука, rate limiter (Redis, sliding window)
-utils/            # fsm (Redis), search_parser, common (хелперы MAX API)
+utils/            # fsm (Redis), worker (потоки апдейтов), common (хелперы MAX API),
+                  # notify (уведомления и тихий режим), audit (журнал действий),
+                  # search_parser
+tools/            # check_connections.py — диагностика подключений к БД и Redis
 ```
 
 ## Запуск локально
@@ -138,13 +141,16 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 74 теста
+python -m pytest        # 169 тестов
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,
 извлечение `message_id` из `body.mid`, ретраи), FSM на fakeredis, rate limiter,
 роутинг callback-ов, лимиты клавиатур MAX, вход в каталог из поста канала,
-идемпотентность показа экранов, роли в главном меню, пул воркеров апдейтов.
+несколько каналов у модератора и проверки прав, владельца канала и его команду,
+журнал действий, уведомления с тихим режимом, жалобы и авто-паузу, блокировку
+продавца, правку объявления с обновлением поста, предупреждение об истечении срока,
+пул воркеров апдейтов.
 
 Что не покрыто: SQL из `models.py` и пул `database.py` — для них нужен реальный
 PostgreSQL (см. `docs/AUDIT.md`).

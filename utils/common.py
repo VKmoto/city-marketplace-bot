@@ -67,6 +67,15 @@ def truncate(s: str, n: int = 35) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def listing_post_text(listing: dict) -> str:
+    """Текст поста объявления в канале — единый формат для публикации и правок."""
+    text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
+    if listing.get("description"):
+        text += f"📝  {listing['description']}\n"
+    text += f"📞  {listing['contact_info']}"
+    return text
+
+
 def _attachments(keyboard: Optional[dict], attachments: Optional[list]) -> Optional[list]:
     if attachments is not None:
         return attachments
