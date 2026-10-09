@@ -8,6 +8,10 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Версия приложения — пишется в лог при старте. Нужна, чтобы сразу видеть, какой код
+# реально запущен (Amvera иногда не подтягивает свежий коммит из GitHub).
+APP_VERSION = "0.2.0"
+
 # === Обязательные переменные ===
 BOT_TOKEN = os.getenv("MAX_BOT_TOKEN")
 DATABASE_URL = os.getenv("DATABASE_URL")

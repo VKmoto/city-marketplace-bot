@@ -12,6 +12,7 @@ import threading
 from aiohttp import web
 
 from config import (
+    APP_VERSION,
     BOT_TOKEN,
     WEBHOOK_URL,
     WEBHOOK_SECRET,
@@ -214,7 +215,7 @@ async def dispatch_update(update: dict, api: MaxAPI) -> None:
 
 
 async def on_startup(app: web.Application) -> None:
-    logger.info("Старт приложения...")
+    logger.info("Старт приложения, версия %s...", APP_VERSION)
     init_db()
     api = MaxAPI(BOT_TOKEN)
     app["max_api"] = api
