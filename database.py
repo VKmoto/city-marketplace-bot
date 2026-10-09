@@ -126,7 +126,12 @@ def init_db() -> None:
     for attempt in range(1, 4):
         try:
             _pool = pool.ThreadedConnectionPool(
-                minconn=1, maxconn=10, dsn=DATABASE_URL, connect_timeout=10
+                minconn=1,
+                maxconn=10,
+                dsn=DATABASE_URL,
+                connect_timeout=10,
+                # Страховка: зависший запрос не занимает соединение бесконечно.
+                options="-c statement_timeout=15000",
             )
             break
         except psycopg2.OperationalError as e:
@@ -167,21 +172,34 @@ def init_db() -> None:
             )
         conn.commit()
         logger.info("Схема БД инициализирована")
+    except Exception:
+        # Без отката соединение вернётся в пул в прерванной транзакции.
+        try:
+            conn.rollback()
+        except psycopg2.Error:
+            logger.exception("Не удалось откатить неудачную инициализацию схемы")
+        logger.exception("Не удалось инициализировать схему БД")
+        raise
     finally:
         _pool.putconn(conn)
 
 
 def get_conn():
-    """Возвращает соединение из пула."""
+    """Возвращает живое соединение из пула."""
     if _pool is None:
         raise RuntimeError("Пул соединений не инициализирован. Вызовите init_db().")
-    return _pool.getconn()
+    conn = _pool.getconn()
+    if conn.closed:
+        # Соединение закрыто сервером (рестарт БД, простой) — заменяем на новое.
+        _pool.putconn(conn, close=True)
+        conn = _pool.getconn()
+    return conn
 
 
-def release_conn(conn) -> None:
-    """Возвращает соединение в пул."""
+def release_conn(conn, broken: bool = False) -> None:
+    """Возвращает соединение в пул. Битое — закрывает, а не переиспользует."""
     if _pool is not None:
-        _pool.putconn(conn)
+        _pool.putconn(conn, close=broken)
 
 
 class db_cursor:
@@ -199,11 +217,25 @@ class db_cursor:
         return self.cur
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        broken = False
         try:
             if exc_type is None:
-                self.conn.commit()
+                try:
+                    self.conn.commit()
+                except psycopg2.Error:
+                    broken = True
+                    logger.exception("Не удалось зафиксировать транзакцию")
+                    raise
             else:
-                self.conn.rollback()
+                try:
+                    self.conn.rollback()
+                except psycopg2.Error:
+                    # Ошибку отката не подменяем исходным исключением — только логируем.
+                    broken = True
+                    logger.exception("Не удалось откатить транзакцию")
         finally:
-            self.cur.close()
-            release_conn(self.conn)
+            try:
+                self.cur.close()
+            except psycopg2.Error:
+                broken = True
+            release_conn(self.conn, broken=broken)

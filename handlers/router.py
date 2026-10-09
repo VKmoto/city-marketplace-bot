@@ -4,7 +4,6 @@ from importlib import import_module
 
 from utils import fsm
 from utils.fsm import S
-from middlewares.rate_limiter import is_rate_limited
 from models import upsert_user
 
 logger = logging.getLogger("bot.router")
@@ -58,10 +57,6 @@ async def handle_callback(callback: dict, api) -> None:
     if not user_id:
         return
 
-    if is_rate_limited(user_id, "callback", max_requests=15, window_seconds=30):
-        logger.warning("Rate limit callback для user_id=%s", user_id)
-        return
-
     _safe_upsert_user(user_id, user)
 
     state, _, _ = fsm.get_state(user_id)
@@ -106,10 +101,6 @@ async def handle_message(message: dict, api) -> None:
     sender = message.get("sender") or {}
     user_id = sender.get("user_id")
     if not user_id:
-        return
-
-    if is_rate_limited(user_id, "message", max_requests=20, window_seconds=30):
-        logger.warning("Rate limit message для user_id=%s", user_id)
         return
 
     _safe_upsert_user(user_id, sender)

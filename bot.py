@@ -1,16 +1,37 @@
 """
 Точка входа. aiohttp-сервер + вебхук от MAX + фоновые задачи.
+
+Все обращения к PostgreSQL и Redis синхронные (psycopg2, redis-py), поэтому
+апдейты обрабатываются в пуле потоков (utils/worker.py): главный event loop
+отвечает MAX сразу и не блокируется запросами к БД.
 """
 import asyncio
 import logging
+import threading
+import time
+
 from aiohttp import web
-from config import BOT_TOKEN, WEBHOOK_URL, WEBHOOK_SECRET, PORT, ADMIN_USER_ID
+
+from config import (
+    BOT_TOKEN,
+    WEBHOOK_URL,
+    WEBHOOK_SECRET,
+    PORT,
+    ADMIN_USER_ID,
+    ADMIN_HOURLY_SUMMARY,
+)
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
+from utils.worker import UpdateWorkers
 
 logger = logging.getLogger("bot")
+
+RATE_LIMIT_REQUESTS = 15
+RATE_LIMIT_WINDOW = 30
+DAY_SECONDS = 24 * 60 * 60
+HOUR_SECONDS = 60 * 60
 
 
 async def handle_webhook(request: web.Request) -> web.Response:
@@ -21,17 +42,18 @@ async def handle_webhook(request: web.Request) -> web.Response:
     except Exception:
         return web.Response(status=400, text="bad json")
 
-    user_id = _extract_user_id(update)
-    if user_id and is_rate_limited(user_id, action="callback", max_requests=15, window_seconds=30):
-        logger.warning("Rate limit для user_id=%s", user_id)
-        return web.Response(status=200, text="ok")
-
-    asyncio.create_task(dispatch_update(update, request.app["max_api"]))
+    # Отвечаем MAX сразу (он ждёт 200 не дольше 30 секунд), а разбор апдейта
+    # ставим в очередь потоков-воркеров.
+    request.app["workers"].submit(process_update, update)
     return web.Response(status=200, text="ok")
 
 
 def _extract_user_id(update: dict):
-    for path in (("callback", "user", "user_id"), ("message", "sender", "user_id")):
+    for path in (
+        ("callback", "user", "user_id"),
+        ("message", "sender", "user_id"),
+        ("user", "user_id"),  # bot_started
+    ):
         node = update
         try:
             for key in path:
@@ -40,6 +62,18 @@ def _extract_user_id(update: dict):
         except (KeyError, TypeError, ValueError):
             continue
     return None
+
+
+async def process_update(api: MaxAPI, update: dict) -> None:
+    """Выполняется в потоке-воркере: синхронные БД и Redis здесь не блокируют сервер."""
+    user_id = _extract_user_id(update)
+    if user_id and is_rate_limited(
+        user_id, "update",
+        max_requests=RATE_LIMIT_REQUESTS, window_seconds=RATE_LIMIT_WINDOW,
+    ):
+        logger.warning("Rate limit для user_id=%s", user_id)
+        return
+    await dispatch_update(update, api)
 
 
 async def dispatch_update(update: dict, api: MaxAPI) -> None:
@@ -65,57 +99,100 @@ async def on_startup(app: web.Application) -> None:
     api = MaxAPI(BOT_TOKEN)
     app["max_api"] = api
 
+    if ADMIN_USER_ID:
+        _grant_admin_role(ADMIN_USER_ID)
+
+    workers = UpdateWorkers(lambda: MaxAPI(BOT_TOKEN))
+    workers.start()
+    app["workers"] = workers
+
     webhook_full = f"{WEBHOOK_URL.rstrip('/')}/webhook"
     ok = await api.set_webhook(webhook_full, WEBHOOK_SECRET)
     logger.info("Вебхук %s: %s", webhook_full, "OK" if ok else "FAIL")
 
-    asyncio.create_task(_periodic_cleanup())
-    if ADMIN_USER_ID:
-        asyncio.create_task(_hourly_summary(api, ADMIN_USER_ID))
+    _start_background_tasks()
+
+
+def _grant_admin_role(user_id: int) -> None:
+    """Проставляет роль admin, чтобы is_admin() работал не только по ADMIN_USER_ID."""
+    from models import upsert_user, set_user_role
+
+    try:
+        upsert_user(user_id)
+        set_user_role(user_id, "admin")
+    except Exception:
+        logger.exception("Не удалось выдать роль admin пользователю %s", user_id)
 
 
 async def on_shutdown(app: web.Application) -> None:
+    workers = app.get("workers")
+    if workers:
+        workers.stop()
     api = app.get("max_api")
     if api:
         await api.close()
 
 
-async def _periodic_cleanup() -> None:
+# ==================== Фоновые задачи ====================
+
+def _start_background_tasks() -> None:
+    """Фоновые задачи идут в отдельных потоках: их запросы к БД не блокируют сервер.
+
+    Первый прогон — сразу после старта, иначе на Amvera с частыми рестартами
+    задача не выполнится ни разу.
+    """
+    threading.Thread(target=_cleanup_loop, name="autodelete", daemon=True).start()
+    if ADMIN_USER_ID and ADMIN_HOURLY_SUMMARY:
+        threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
+
+
+def _cleanup_loop() -> None:
     from models import autodelete_old_listings
+
     while True:
         try:
-            await asyncio.sleep(24 * 60 * 60)
             n = autodelete_old_listings()
             logger.info("Автоудаление: %s", n)
         except Exception:
             logger.exception("Ошибка автоудаления")
+        time.sleep(DAY_SECONDS)
 
 
-async def _hourly_summary(api: MaxAPI, admin_id: int) -> None:
+def _summary_thread() -> None:
+    asyncio.run(_hourly_summary_loop())
+
+
+async def _hourly_summary_loop() -> None:
     """Раз в час присылает админу сводку по очереди модерации."""
     from models import get_pending_count_all, get_active_channels, get_pending_listings_count
     from keyboards import inline_kb
-    while True:
-        try:
-            await asyncio.sleep(60 * 60)
-            lines = ["📊  Сводка за час:", f"⏳ На модерации всего: {get_pending_count_all()}"]
-            total = 0
-            for ch in get_active_channels():
-                cnt = get_pending_listings_count(ch["channel_id"])
-                if cnt:
-                    lines.append(f"• {ch['title']}: {cnt}")
-                    total += cnt
-            if total == 0:
-                lines.append("Очередь пуста ✅")
-            lines.append("")
-            lines.append("Открыть панель — кнопка ниже.")
-            await api.send_message(
-                user_id=admin_id,
-                text="\n".join(lines),
-                attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
-            )
-        except Exception:
-            logger.exception("Ошибка сводки")
+
+    api = MaxAPI(BOT_TOKEN)
+    try:
+        await asyncio.sleep(60)  # дать приложению подняться
+        while True:
+            try:
+                lines = ["📊  Сводка за час:", f"⏳ На модерации всего: {get_pending_count_all()}"]
+                total = 0
+                for ch in get_active_channels():
+                    cnt = get_pending_listings_count(ch["channel_id"])
+                    if cnt:
+                        lines.append(f"• {ch['title']}: {cnt}")
+                        total += cnt
+                if total == 0:
+                    lines.append("Очередь пуста ✅")
+                lines.append("")
+                lines.append("Открыть панель — кнопка ниже.")
+                await api.send_message(
+                    user_id=ADMIN_USER_ID,
+                    text="\n".join(lines),
+                    attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
+                )
+            except Exception:
+                logger.exception("Ошибка сводки")
+            await asyncio.sleep(HOUR_SECONDS)
+    finally:
+        await api.close()
 
 
 def create_app() -> web.Application:
@@ -125,6 +202,7 @@ def create_app() -> web.Application:
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     return app
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)

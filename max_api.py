@@ -107,7 +107,15 @@ class MaxAPI:
             "secret": secret,
         }
         result = await self._request("POST", "/subscriptions", json=body)
-        return "error" not in result
+        # MAX отвечает 200 и телом {"success": bool, "message": str}:
+        # отсутствие ключа "error" ещё не означает, что подписка создана.
+        if "error" in result:
+            logger.error("Не удалось зарегистрировать вебхук: %s", result.get("error"))
+            return False
+        if result.get("success") is False:
+            logger.error("MAX отклонил регистрацию вебхука: %s", result.get("message"))
+            return False
+        return True
 
     async def delete_webhook(self):
         return await self._request("DELETE", "/subscriptions")

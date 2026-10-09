@@ -53,10 +53,14 @@ logger = logging.getLogger("bot.seller")
 
 
 def _extract_source_chat_id(callback: dict) -> Optional[int]:
-    """chat_id канала, если нажатие было из канала."""
+    """chat_id канала, если нажатие было из канала.
+
+    В MAX Bot API у объекта Message нет поля chat — канал/чат это recipient.chat_id.
+    """
     message = callback.get("message") or {}
-    chat = message.get("chat") or {}
-    raw = chat.get("chat_id")
+    raw = (message.get("recipient") or {}).get("chat_id")
+    if raw is None:
+        raw = (message.get("chat") or {}).get("chat_id")
     if raw is None:
         return None
     try:

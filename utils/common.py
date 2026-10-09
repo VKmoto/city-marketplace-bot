@@ -7,6 +7,7 @@ import logging
 from typing import Optional
 
 from max_api import MaxAPI
+from utils import fsm
 
 logger = logging.getLogger("bot.common")
 
@@ -66,12 +67,23 @@ def truncate(s: str, n: int = 35) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def _attachments(keyboard: Optional[dict], attachments: Optional[list]) -> Optional[list]:
+    if attachments is not None:
+        return attachments
+    return [keyboard] if keyboard else None
+
+
 async def send_new(
-    user_id: int, api: MaxAPI, text: str, keyboard: Optional[dict] = None
+    user_id: int,
+    api: MaxAPI,
+    text: str,
+    keyboard: Optional[dict] = None,
+    attachments: Optional[list] = None,
 ) -> Optional[str]:
     """Отправляет новое сообщение, возвращает его mid (для последующего редактирования)."""
-    att = [keyboard] if keyboard else None
-    resp = await api.send_message(user_id=user_id, text=text, attachments=att)
+    resp = await api.send_message(
+        user_id=user_id, text=text, attachments=_attachments(keyboard, attachments)
+    )
     return extract_message_id(resp)
 
 
@@ -81,5 +93,27 @@ async def edit(
     """Редактирует сообщение бота по mid. Молча пропускает, если id неизвестен."""
     if msg_id is None:
         return
-    att = [keyboard] if keyboard else None
-    await api.update_message(msg_id, text, attachments=att)
+    await api.update_message(msg_id, text, attachments=_attachments(keyboard, None))
+
+
+async def render(
+    user_id: int,
+    api: MaxAPI,
+    msg_id: Optional[str],
+    text: str,
+    keyboard: Optional[dict] = None,
+    attachments: Optional[list] = None,
+) -> Optional[str]:
+    """Показывает экран: редактирует сообщение бота, иначе отправляет новое и запоминает его mid.
+
+    Нужно для входа из поста канала: в личке пользователя ещё нет сообщения бота,
+    редактировать нечего. Заодно чинит случай устаревшего mid (сообщение удалено) —
+    тогда MAX вернёт ошибку и мы отправим новое.
+    """
+    att = _attachments(keyboard, attachments)
+    if msg_id and await api.update_message(msg_id, text, attachments=att):
+        return msg_id
+    new_id = await send_new(user_id, api, text, attachments=att)
+    if new_id:
+        fsm.set_msg_id(user_id, new_id)
+    return new_id

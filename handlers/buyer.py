@@ -34,6 +34,7 @@ from utils.common import (
     photos_to_attachments,
     send_new,
     edit,
+    render,
     truncate,
 )
 
@@ -41,10 +42,14 @@ logger = logging.getLogger("bot.buyer")
 
 
 def _extract_source_chat_id(callback: dict) -> Optional[int]:
-    """Достаёт chat_id канала из callback, если он там есть."""
+    """Достаёт chat_id канала из callback, если он там есть.
+
+    В MAX Bot API у объекта Message нет поля chat — канал/чат это recipient.chat_id.
+    """
     message = callback.get("message") or {}
-    chat = message.get("chat") or {}
-    raw = chat.get("chat_id")
+    raw = (message.get("recipient") or {}).get("chat_id")
+    if raw is None:
+        raw = (message.get("chat") or {}).get("chat_id")
     if raw is None:
         return None
     try:
@@ -58,10 +63,10 @@ def _extract_source_chat_id(callback: dict) -> Optional[int]:
 async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
     if not cities:
-        await edit(msg_id, api, "⚠️  Пока нет активных городов.", None)
+        await render(user_id, api, msg_id, "⚠️  Пока нет активных городов.", None)
         return
     kb = kb_cities_for_buyer(cities)
-    await edit(msg_id, api, "Каталог объявлений. Выбери город:", kb)
+    await render(user_id, api, msg_id, "Каталог объявлений. Выбери город:", kb)
 
 
 async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
@@ -71,10 +76,10 @@ async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[st
     city_name = channel["city"] if channel else "?"
     cats = get_root_categories()
     if not cats:
-        await edit(msg_id, api, "⚠️  Категории ещё не настроены.", kb_back())
+        await render(user_id, api, msg_id, "⚠️  Категории ещё не настроены.", kb_back())
         return
     kb = kb_categories_with_search(cats, city_id=channel_id or 0)
-    await edit(msg_id, api, f"📍  {city_name}\nВыбери категорию:", kb)
+    await render(user_id, api, msg_id, f"📍  {city_name}\nВыбери категорию:", kb)
 
 
 async def _render_subcategory_screen(
@@ -94,7 +99,7 @@ async def _render_subcategory_screen(
         [[(f"{'📂'} {(c['emoji'] or '')} {c['name']}".strip(), f"buyer_subcat:{c['category_id']}")] for c in subs]
         + [[("⬅️  Назад", "buyer_back")], [("🔍 Поиск по словам", "buyer_search")]]
     )
-    await edit(msg_id, api, f"📍  {city_name} / Подкатегория:", kb)
+    await render(user_id, api, msg_id, f"📍  {city_name} / Подкатегория:", kb)
 
 
 def _build_list_keyboard(listings: list, page: int, total: int) -> dict:
@@ -137,7 +142,7 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
             text = "Результаты поиска: ничего не найдено."
         else:
             text = "Пока нет объявлений в этой подкатегории."
-        await edit(msg_id, api, text, kb_back())
+        await render(user_id, api, msg_id, text, kb_back())
         return
 
     if search_words or exclude_words:
@@ -146,13 +151,13 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
         text = f"📍  {city_name} / Найдено: {total}."
 
     kb = _build_list_keyboard(listings, page, total)
-    await edit(msg_id, api, text, kb)
+    await render(user_id, api, msg_id, text, kb)
 
 
 async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["status"] != "active":
-        await edit(msg_id, api, "❌ Объявление больше не актуально.", kb_back())
+        await render(user_id, api, msg_id, "❌ Объявление больше не актуально.", kb_back())
         return
 
     photos = get_listing_photos(listing_id)
@@ -164,19 +169,18 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     kb = kb_catalog_listing(listing_id)
     attachments = photos_to_attachments(photos) + [kb]
 
-    if msg_id:
-        await api.update_message(msg_id, text, attachments=attachments)
+    await render(user_id, api, msg_id, text, attachments=attachments)
 
 
 async def _render_contact_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["status"] != "active":
-        await edit(msg_id, api, "❌ Объявление больше не актуально.", kb_back())
+        await render(user_id, api, msg_id, "❌ Объявление больше не актуально.", kb_back())
         return
     fsm.update_data(user_id, listing_id=listing_id, seller_id=listing["seller_id"])
     fsm.set_state(user_id, S.BUYER_MSG_TO_SELLER)
-    await edit(
-        msg_id, api,
+    await render(
+        user_id, api, msg_id,
         f"Напиши сообщение продавцу по объявлению «{listing['title']}»:",
         kb_back(),
     )

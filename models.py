@@ -272,11 +272,73 @@ def get_listing(listing_id: int) -> Optional[dict]:
         return cur.fetchone()
 
 
-def set_listing_message_id(listing_id: int, channel_id: int, message_id: int) -> None:
+def set_listing_message_id(listing_id: int, channel_id: int, message_id: str) -> None:
+    """message_id — строка Message.body.mid (в MAX это не число)."""
     with db_cursor() as cur:
         cur.execute(
             "UPDATE listing_channels SET message_id = %s WHERE listing_id = %s AND channel_id = %s",
             (message_id, listing_id, channel_id),
+        )
+
+
+def _recompute_listing_status(cur, listing_id: int) -> None:
+    """Пересчитывает статус объявления по статусам его каналов.
+
+    Одно объявление публикуется в несколько городов, поэтому одобрение в одном
+    канале не должно «перебивать» отказ в другом. Статусы sold/deleted выставлены
+    продавцом вручную и не перезаписываются.
+    """
+    cur.execute(
+        """
+        UPDATE listings SET status = CASE
+            WHEN EXISTS (
+                SELECT 1 FROM listing_channels
+                WHERE listing_id = %s AND status = 'active'
+            ) THEN 'active'
+            WHEN EXISTS (
+                SELECT 1 FROM listing_channels
+                WHERE listing_id = %s AND status = 'pending'
+            ) THEN 'pending'
+            WHEN EXISTS (
+                SELECT 1 FROM listing_channels
+                WHERE listing_id = %s AND status = 'rejected'
+            ) THEN 'rejected'
+            ELSE status
+        END
+        WHERE listing_id = %s AND status NOT IN ('sold', 'deleted')
+        """,
+        (listing_id, listing_id, listing_id, listing_id),
+    )
+
+
+def claim_listing_for_channel(listing_id: int, channel_id: int) -> bool:
+    """Атомарно «занимает» объявление под публикацию в канале.
+
+    True — строка была в статусе pending и теперь публикуется;
+    False — её уже одобрили/отклонили (повторное нажатие кнопки или ретрай MAX).
+    За счёт этого одобрение идемпотентно: пост в канал уходит ровно один раз.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'publishing'
+            WHERE listing_id = %s AND channel_id = %s AND status = 'pending'
+            RETURNING listing_id
+            """,
+            (listing_id, channel_id),
+        )
+        return cur.fetchone() is not None
+
+
+def release_listing_claim(listing_id: int, channel_id: int) -> None:
+    """Возвращает объявление в очередь модерации, если публикация не удалась."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'pending'
+            WHERE listing_id = %s AND channel_id = %s AND status = 'publishing'
+            """,
+            (listing_id, channel_id),
         )
 
 
@@ -291,11 +353,12 @@ def approve_listing_in_channel(listing_id: int, channel_id: int, moderator_id: i
         )
         cur.execute(
             """
-            UPDATE listings SET status = 'active', moderated_at = NOW(), moderated_by = %s
-            WHERE listing_id = %s AND status = 'pending'
+            UPDATE listings SET moderated_at = NOW(), moderated_by = %s
+            WHERE listing_id = %s
             """,
             (moderator_id, listing_id),
         )
+        _recompute_listing_status(cur, listing_id)
 
 
 def reject_listing_in_channel(listing_id: int, channel_id: int, reason: str, moderator_id: int) -> None:
@@ -309,11 +372,14 @@ def reject_listing_in_channel(listing_id: int, channel_id: int, reason: str, mod
         )
         cur.execute(
             """
-            UPDATE listings SET status = 'rejected', moderated_at = NOW(), moderated_by = %s
+            UPDATE listings SET moderated_at = NOW(), moderated_by = %s
             WHERE listing_id = %s
             """,
             (moderator_id, listing_id),
         )
+        # Отказ в одном городе не отклоняет объявление целиком:
+        # итоговый статус считается по всем каналам.
+        _recompute_listing_status(cur, listing_id)
 
 
 def mark_listing_sold(listing_id: int) -> None:
@@ -374,8 +440,11 @@ def search_listings_in_channel(
     Поиск активных объявлений в канале с поддержкой include/exclude слов.
     Все параметры параметризованы.
     """
+    # DISTINCT не нужен: в listing_channels первичный ключ (listing_id, channel_id),
+    # а фильтр идёт по одному каналу — дублей строк не будет. С DISTINCT PostgreSQL
+    # отвергал сортировку по l.created_at, которого нет в списке выборки (42P10).
     query = """
-        SELECT DISTINCT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
+        SELECT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
         FROM listings l
         JOIN listing_channels lc ON lc.listing_id = l.listing_id
         WHERE lc.channel_id = %s AND lc.status = 'active'
@@ -441,7 +510,7 @@ def autodelete_old_listings() -> int:
             """
             UPDATE listings SET status = 'deleted'
             WHERE status IN ('active', 'sold')
-              AND created_at < NOW() - INTERVAL '%s days'
+              AND created_at < NOW() - make_interval(days => %s)
             RETURNING listing_id
             """,
             (LISTING_AUTODELETE_DAYS,),

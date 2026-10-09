@@ -34,14 +34,15 @@ class S:
     SELLER_CONTACT = "seller_contact"
     SELLER_PHOTOS = "seller_photos"
     SELLER_PREVIEW = "seller_preview"
-    # Покупатель (заготовки под Часть 3)
+    # Покупатель
     BUYER_CITY = "buyer_city"
     BUYER_CATEGORY = "buyer_category"
     BUYER_SUBCATEGORY = "buyer_subcategory"
+    BUYER_LIST = "buyer_list"
     BUYER_SEARCH = "buyer_search"
     BUYER_MSG_TO_SELLER = "buyer_msg"
     SELLER_REPLY_TO_BUYER = "seller_reply"
-    # Админ/модератор (заготовки под Часть 4)
+    # Админ/модератор
     ADMIN_CAT_ADD = "admin_cat_add"
     ADMIN_CAT_RENAME = "admin_cat_rename"
     ADMIN_CH_ADD_ID = "admin_ch_add_id"

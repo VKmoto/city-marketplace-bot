@@ -1,11 +1,29 @@
 """Главное меню в личке. Показывается при bot_started."""
 import logging
+from config import ADMIN_USER_ID
 from max_api import MaxAPI
+from models import is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
-from utils.fsm import S
 
 logger = logging.getLogger("bot.menu")
+
+
+def _roles(user_id: int) -> tuple[bool, bool]:
+    """Возвращает (админ, модератор) — какие панели показывать в главном меню."""
+    try:
+        return (
+            bool(is_admin(user_id) or user_id == ADMIN_USER_ID),
+            bool(user_is_moderator(user_id)),
+        )
+    except Exception:
+        logger.exception("Не удалось определить роли пользователя %s", user_id)
+        return user_id == ADMIN_USER_ID, False
+
+
+def _menu_keyboard(user_id: int) -> dict:
+    is_adm, is_mod = _roles(user_id)
+    return kb_main_menu(is_admin=is_adm, is_moderator=is_mod)
 
 
 async def on_bot_started(update: dict, api: MaxAPI) -> None:
@@ -18,7 +36,7 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
     await api.send_message(
         user_id=user_id,
         text="👋  Привет! Я бот городской барахолки.\nВыбери, что хочешь сделать:",
-        attachments=[kb_main_menu()],
+        attachments=[_menu_keyboard(user_id)],
     )
 
 
@@ -32,5 +50,5 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await api.send_message(
             user_id=user_id,
             text="Выбери раздел:",
-            attachments=[kb_main_menu()],
+            attachments=[_menu_keyboard(user_id)],
         )

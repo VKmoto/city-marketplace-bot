@@ -1,6 +1,7 @@
 """Конфигурация приложения. Все секреты берутся из переменных окружения."""
 import os
 import logging
+import re
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -14,12 +15,24 @@ REDIS_URL = os.getenv("REDIS_URL")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 WEBHOOK_URL = os.getenv("WEBHOOK_URL")
 
+
+def _env_int(name: str, default: int) -> int:
+    """int из env с понятной ошибкой вместо ValueError на импорте."""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} должен быть целым числом, а сейчас '{raw}'") from exc
+
+
 # === Опциональные с дефолтами ===
-PORT = int(os.getenv("PORT", "80"))
+PORT = _env_int("PORT", 80)
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-# Стало:
 MAX_API_BASE = os.getenv("MAX_API_BASE", "https://platform-api2.max.ru")
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0"))
+# ADMIN_USER_ID необязателен: без него просто нет админ-панели и часовой сводки.
+ADMIN_USER_ID = _env_int("ADMIN_USER_ID", 0)
 
 # === Валидация обязательных переменных ===
 _required = {
@@ -28,11 +41,25 @@ _required = {
     "REDIS_URL": REDIS_URL,
     "WEBHOOK_SECRET": WEBHOOK_SECRET,
     "WEBHOOK_URL": WEBHOOK_URL,
-    "ADMIN_USER_ID": ADMIN_USER_ID if ADMIN_USER_ID else None
 }
 _missing = [k for k, v in _required.items() if not v]
 if _missing:
     raise RuntimeError(f"Отсутствуют обязательные переменные окружения: {', '.join(_missing)}")
+
+# Секрет вебхука MAX присылает в заголовке X-Max-Bot-Api-Secret;
+# API требует 5–256 символов из набора A-Za-z0-9_-
+if not re.fullmatch(r"[A-Za-z0-9_-]{5,256}", WEBHOOK_SECRET):
+    raise RuntimeError(
+        "WEBHOOK_SECRET должен состоять из 5–256 символов A-Za-z0-9_- , "
+        f"а сейчас это '{WEBHOOK_SECRET}' (требование MAX Bot API)."
+    )
+
+# MAX принимает вебхук только по HTTPS и без порта в URL
+if not WEBHOOK_URL.startswith("https://"):
+    raise RuntimeError(
+        f"WEBHOOK_URL должен начинаться с https:// (требование MAX Bot API), "
+        f"а сейчас это '{WEBHOOK_URL}'."
+    )
 
 
 # === Проверка формата DSN ===

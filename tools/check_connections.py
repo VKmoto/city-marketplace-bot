@@ -1,0 +1,189 @@
+"""Диагностика подключения к PostgreSQL и Redis.
+
+Запуск локально или в консоли проекта на Amvera:
+
+    python tools/check_connections.py
+
+Скрипт читает DATABASE_URL и REDIS_URL из окружения (или из .env) и проходит
+по шагам: формат DSN → DNS → TCP → аутентификация. Пароль нигде не печатается,
+в выводе только хост, порт, имя БД и имя пользователя.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+TIMEOUT = 5.0
+
+# Консоль Windows бывает в cp866/cp1251: не роняем диагностику из-за одного символа.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+    except Exception:
+        pass
+
+
+def load_env() -> None:
+    try:
+        from dotenv import load_dotenv  # type: ignore
+
+        load_dotenv(ROOT / ".env")
+    except ImportError:
+        print("(python-dotenv не установлен — читаю только переменные окружения)\n")
+
+
+def parse(name: str, schemes: tuple[str, ...]) -> dict | None:
+    """Шаг 1: разбор DSN. Возвращает части строки подключения."""
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        print(f"[1] {name}: НЕ ЗАДАНА")
+        return None
+    if raw != (os.getenv(name) or ""):
+        print(f"[1] {name}: внимание — в значении лишние пробелы/переводы строк")
+
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in schemes:
+        print(
+            f"[1] {name}: ОШИБКА ФОРМАТА\n"
+            f"    Схема должна быть {(' или '.join(s + '://' for s in schemes))}\n"
+            f"    Похоже, вставлено голое имя хоста аддона Amvera — нужен полный DSN:\n"
+            f"    {schemes[0]}://<user>:<password>@<host>:<port>/<dbname>"
+        )
+        return None
+    if not parsed.hostname:
+        print(f"[1] {name}: ОШИБКА ФОРМАТА — не указан хост")
+        return None
+
+    info = {
+        "raw": raw,
+        "scheme": parsed.scheme,
+        "host": parsed.hostname,
+        "port": parsed.port or (5432 if parsed.scheme.startswith("postgres") else 6379),
+        "user": unquote(parsed.username) if parsed.username else None,
+        "password_set": bool(parsed.password),
+        "dbname": (parsed.path or "/").lstrip("/") or None,
+    }
+    print(
+        f"[1] {name}: формат OK — схема {info['scheme']}, хост {info['host']}, "
+        f"порт {info['port']}, пользователь {info['user']}, "
+        f"база {info['dbname']}, пароль {'есть' if info['password_set'] else 'НЕ УКАЗАН'}"
+    )
+    return info
+
+
+def check_dns(info: dict) -> bool:
+    """Шаг 2: разрешается ли имя хоста."""
+    try:
+        addrs = {ai[4][0] for ai in socket.getaddrinfo(info["host"], info["port"], proto=socket.IPPROTO_TCP)}
+        print(f"[2] DNS: {info['host']} -> {', '.join(sorted(addrs))}")
+        return True
+    except socket.gaierror as exc:
+        print(
+            f"[2] DNS: имя {info['host']} НЕ РАЗРЕШАЕТСЯ ({exc})\n"
+            "    Что проверить:\n"
+            "    - внутреннее имя amvera-<user>-cnpg-<имя_проекта_БД>-rw содержит имя проекта\n"
+            "      КЛАСТЕРА БД, а не проекта бота — скопируйте его со страницы «Инфо» СУБД;\n"
+            "    - кластер должен быть в статусе «PostgreSQL запущен» (остановленный\n"
+            "      или неоплаченный кластер в DNS не отвечает);\n"
+            "    - внутреннее имя работает только из проектов Amvera, из домашней сети\n"
+            "      нужно внешнее доменное имя с типом POSTGRES."
+        )
+        return False
+
+
+def check_tcp(info: dict) -> bool:
+    """Шаг 3: открыт ли порт."""
+    try:
+        with socket.create_connection((info["host"], info["port"]), timeout=TIMEOUT):
+            print(f"[3] TCP: порт {info['port']} открыт")
+            return True
+    except OSError as exc:
+        print(f"[3] TCP: порт {info['port']} недоступен ({exc})")
+        return False
+
+
+def check_postgres(info: dict) -> bool:
+    """Шаг 4: реальное подключение и вход в БД."""
+    try:
+        import psycopg2  # type: ignore
+    except ImportError:
+        print("[4] PostgreSQL: psycopg2 не установлен — пропускаю проверку входа")
+        return False
+
+    try:
+        conn = psycopg2.connect(info["raw"], connect_timeout=int(TIMEOUT))
+    except psycopg2.OperationalError as exc:
+        text = str(exc).strip()
+        hint = ""
+        low = text.lower()
+        if "password authentication failed" in low or "authentication" in low:
+            hint = "    - неверный логин/пароль. Проверьте их на странице «Инфо» СУБД (регистр важен)."
+        elif "does not exist" in low:
+            hint = "    - такой базы или пользователя нет. Имена postgres зарезервированы,\n" \
+                   "      если при создании кластера не включали Superuser Access."
+        elif "ssl" in low:
+            hint = "    - сервер требует SSL: добавьте ?sslmode=require к DATABASE_URL."
+        elif "timeout" in low:
+            hint = "    - сервер не ответил вовремя: кластер остановлен или сеть закрыта."
+        print(f"[4] PostgreSQL: НЕ ПОДКЛЮЧИЛОСЬ\n    {text}\n{hint}")
+        return False
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT version(), current_database(), current_user")
+            version, dbname, user = cur.fetchone()
+        print(f"[4] PostgreSQL: подключение OK\n    сервер: {version.split(',')[0]}\n"
+              f"    база: {dbname}, пользователь: {user}")
+        return True
+    finally:
+        conn.close()
+
+
+def check_redis(info: dict) -> bool:
+    """Шаг 4 (Redis): подключение и PING."""
+    try:
+        import redis  # type: ignore
+    except ImportError:
+        print("[4] Redis: redis-py не установлен — пропускаю проверку")
+        return False
+
+    try:
+        client = redis.from_url(
+            info["raw"], socket_connect_timeout=TIMEOUT, socket_timeout=TIMEOUT
+        )
+        client.ping()
+        print("[4] Redis: PING OK")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        hint = ""
+        if info["user"] is None and not info["password_set"]:
+            hint = "    - у Redis-аддона Amvera по умолчанию нет пароля: задайте его через\n" \
+                   "      переменную REDIS_ARGS (--requirepass <пароль>) и укажите в URL."
+        print(f"[4] Redis: НЕ ПОДКЛЮЧИЛОСЬ ({type(exc).__name__}: {exc})\n{hint}")
+        return False
+
+
+def main() -> int:
+    load_env()
+    print("=== PostgreSQL ===")
+    pg = parse("DATABASE_URL", ("postgresql", "postgres"))
+    pg_ok = bool(pg) and check_dns(pg) and check_tcp(pg) and check_postgres(pg)
+
+    print("\n=== Redis ===")
+    rd = parse("REDIS_URL", ("redis", "rediss"))
+    rd_ok = bool(rd) and check_dns(rd) and check_tcp(rd) and check_redis(rd)
+
+    print("\n=== ИТОГ ===")
+    print(f"PostgreSQL: {'OK' if pg_ok else 'ПРОБЛЕМА'}")
+    print(f"Redis:      {'OK' if rd_ok else 'ПРОБЛЕМА'}")
+    return 0 if (pg_ok and rd_ok) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

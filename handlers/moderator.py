@@ -14,6 +14,8 @@ from models import (
     get_listing,
     get_listing_photos,
     approve_listing_in_channel,
+    release_listing_claim,
+    claim_listing_for_channel,
     reject_listing_in_channel,
     set_listing_message_id,
     set_channel_paused,
@@ -40,6 +42,7 @@ from utils.common import (
     photos_to_attachments,
     send_new,
     edit,
+    render,
 )
 
 logger = logging.getLogger("bot.moderator")
@@ -69,7 +72,7 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
     if not pending:
         fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
         fsm.set_state(user_id, S.IDLE)
-        await edit(msg_id, api, "Очередь пуста. Отдыхай! ☕", kb_moderator_menu())
+        await render(user_id, api, msg_id, "Очередь пуста. Отдыхай! ☕", kb_moderator_menu())
         return
     listing = pending[0]
     photos = get_listing_photos(listing["listing_id"])
@@ -81,8 +84,7 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
         current_channel_id=channel_id,
     )
     fsm.set_state(user_id, "mod_moderating")
-    if msg_id:
-        await api.update_message(msg_id, text, attachments=attachments)
+    await render(user_id, api, msg_id, text, attachments=attachments)
 
 
 async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
@@ -98,7 +100,7 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     )
     if ch.get("pause_reason"):
         text += f"\n💬  Причина паузы: {ch['pause_reason']}"
-    await edit(msg_id, api, text, kb_moderator_channel())
+    await render(user_id, api, msg_id, text, kb_moderator_channel())
 
 
 async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
@@ -260,6 +262,13 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
         await _show_next(user_id, api, msg_id, channel_id)
         return
 
+    # Атомарно занимаем объявление: повторное нажатие кнопки или повторный апдейт
+    # от MAX (он ретраит, если не получил 200) не опубликует второй пост.
+    if not claim_listing_for_channel(listing_id, channel_id):
+        logger.info("Объявление %s в канале %s уже обработано", listing_id, channel_id)
+        await _show_next(user_id, api, msg_id, channel_id)
+        return
+
     photos = get_listing_photos(listing_id)
     kb = inline_kb([[("💬  Связаться с продавцом", f"contact:{listing_id}")]])
     attachments = photos_to_attachments(photos) + [kb]
@@ -267,6 +276,16 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
     resp = await api.send_message(
         chat_id=channel_id, text=_publish_post_text(listing), attachments=attachments
     )
+    if "error" in resp:
+        logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
+        release_listing_claim(listing_id, channel_id)
+        await edit(
+            msg_id, api,
+            "⚠️  Не удалось опубликовать объявление в канал. Попробуй ещё раз.",
+            kb_back(),
+        )
+        return
+
     channel_msg_id = extract_message_id(resp)
     if channel_msg_id:
         set_listing_message_id(listing_id, channel_id, channel_msg_id)

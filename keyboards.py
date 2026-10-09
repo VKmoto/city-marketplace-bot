@@ -34,7 +34,7 @@ def kb_cities_toggle(cities: list[dict], selected_ids: list[int]) -> dict:
     """Клавиатура выбора городов с переключателями (для продавца)."""
     rows: list[list[tuple[str, str]]] = []
     row: list[tuple[str, str]] = []
-    for ch in cities:
+    for ch in _cap(cities, per_row=2):
         mark = "✅" if ch["channel_id"] in selected_ids else "☐"
         row.append((f"{mark} {ch['city']}", f"sel_city:{ch['channel_id']}"))
         if len(row) == 2:
@@ -49,7 +49,7 @@ def kb_cities_toggle(cities: list[dict], selected_ids: list[int]) -> dict:
 def kb_categories(categories: list[dict], prefix: str = "cat") -> dict:
     rows: list[list[tuple[str, str]]] = []
     row: list[tuple[str, str]] = []
-    for c in categories:
+    for c in _cap(categories, per_row=2):
         text = f"{c['emoji'] or ''} {c['name']}".strip()
         row.append((text, f"{prefix}:{c['category_id']}"))
         if len(row) == 2:
@@ -64,7 +64,7 @@ def kb_categories(categories: list[dict], prefix: str = "cat") -> dict:
 def kb_categories_with_search(categories: list[dict], city_id: int) -> dict:
     rows: list[list[tuple[str, str]]] = []
     row: list[tuple[str, str]] = []
-    for c in categories:
+    for c in _cap(categories, per_row=2):
         text = f"{c['emoji'] or ''} {c['name']}".strip()
         row.append((text, f"buyer_cat:{c['category_id']}"))
         if len(row) == 2:
@@ -79,7 +79,7 @@ def kb_categories_with_search(categories: list[dict], city_id: int) -> dict:
 def kb_cities_for_buyer(cities: list[dict]) -> dict:
     rows: list[list[tuple[str, str]]] = []
     row: list[tuple[str, str]] = []
-    for ch in cities:
+    for ch in _cap(cities, per_row=3):
         row.append((ch["city"], f"buyer_city:{ch['channel_id']}"))
         if len(row) == 3:
             rows.append(row)
@@ -136,10 +136,14 @@ def kb_admin_menu() -> dict:
         [("👤  Модераторы", "admin_mods"), ("⚙️  Настройки", "admin_settings")],
     ])
 
-def kb_moderation(back_payload: str = "mod_menu") -> dict:
-    """Клавиатура модерации. back_payload — куда ведёт «В меню» (у админа и модератора он разный)."""
+def kb_moderation(
+    back_payload: str = "mod_menu",
+    approve_payload: str = "mod_approve",
+    reject_payload: str = "mod_reject",
+) -> dict:
+    """Клавиатура модерации. payload-ы и «В меню» разные у админа и у модератора канала."""
     return inline_kb([
-        [("✅ Одобрить", "mod_approve"), ("❌ Отклонить", "mod_reject")],
+        [("✅ Одобрить", approve_payload), ("❌ Отклонить", reject_payload)],
         [("⬅️  В меню", back_payload)],
     ])
 
@@ -257,12 +261,18 @@ def kb_moderation_reject_confirm() -> dict:
         [("⬅️  Отмена", "mod_menu")],
     ])
 
-def kb_main_menu() -> dict:
-    return inline_kb([
+def kb_main_menu(is_admin: bool = False, is_moderator: bool = False) -> dict:
+    """Главное меню. Кнопки панелей показываются только владельцу соответствующей роли."""
+    rows: list[list[tuple[str, str]]] = [
         [("📝  Подать объявление", "seller_start")],
         [("📂  Каталог", "buyer_start")],
         [("📋 Мои объявления", "my_listings")],
-    ])
+    ]
+    if is_admin:
+        rows.append([("👑  Админ-панель", "admin_open")])
+    if is_moderator:
+        rows.append([("🛡 Панель модератора", "mod_open")])
+    return inline_kb(rows)
 
 
 def kb_channel_header() -> dict:

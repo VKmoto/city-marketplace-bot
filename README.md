@@ -26,14 +26,29 @@ utils/            # fsm (Redis), search_parser, common (хелперы MAX API)
 
 ## Запуск локально
 
-```bash
-python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env   # заполните реальными значениями
-python bot.py          # PORT=8080 python bot.py, чтобы не занимать 80-й порт
+На этой машине Python 3.12 и зависимости уже установлены (портативно, без прав
+администратора), поэтому достаточно:
+
+```powershell
+cp .env.example .env            # заполните реальными значениями
+python bot.py                   # $env:PORT=8080; python bot.py — чтобы не занимать 80-й порт
+python -m pytest                # тесты
+python tools\check_connections.py   # диагностика PostgreSQL и Redis (DNS → TCP → вход)
 ```
 
-Нужны запущенные PostgreSQL и Redis. Для тестов: `pip install -r requirements-dev.txt && pytest`.
+Нужны запущенные PostgreSQL и Redis.
+
+Пересоздать окружение с нуля: `python -m venv .venv`, затем
+`.venv\Scripts\activate` (Windows) и `pip install -r requirements-dev.txt`.
+
+## Документация
+
+| Документ | О чём |
+|---|---|
+| [`docs/ROLES.md`](docs/ROLES.md) | роли (админ, модератор канала, продавец, покупатель), права, схема, улучшения |
+| [`docs/AMVERA-DEPLOY.md`](docs/AMVERA-DEPLOY.md) | деплой и разбор причин «не подключается к базе» |
+| [`docs/AUDIT.md`](docs/AUDIT.md) | технический аудит: что исправлено, что осталось |
+
 
 ## Переменные окружения
 
@@ -105,8 +120,10 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 
 ### Важно про безопасность
 
-- ⚠️ В старых версиях `.env.example` в репозиторий попал реальный токен бота.
-  **Обязательно ротируйте токен** в кабинете MAX (профиль бота → Настройки) и обновите его в переменных Amvera.
+- ⚠️ Проверка истории этого репозитория (3 коммита) реального токена **не нашла**:
+  `.env` не коммитился, `.gitignore` его закрывает. Но если токен когда-либо попадал
+  в другие репозитории или переписку — **ротируйте его** в кабинете MAX
+  (профиль бота → Настройки) и обновите значение в переменных Amvera.
 - Никогда не коммитьте `.env`; `.env.example` содержит только placeholders.
 
 ## Чек-лист после деплоя
@@ -120,11 +137,14 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 
 ## Тесты
 
-```bash
-pip install -r requirements-dev.txt
-pytest
+```powershell
+python -m pytest        # 74 теста
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,
 извлечение `message_id` из `body.mid`, ретраи), FSM на fakeredis, rate limiter,
-роутинг callback-ов, лимиты клавиатур MAX.
+роутинг callback-ов, лимиты клавиатур MAX, вход в каталог из поста канала,
+идемпотентность показа экранов, роли в главном меню, пул воркеров апдейтов.
+
+Что не покрыто: SQL из `models.py` и пул `database.py` — для них нужен реальный
+PostgreSQL (см. `docs/AUDIT.md`).

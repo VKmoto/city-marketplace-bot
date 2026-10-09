@@ -27,6 +27,8 @@ from models import (
     get_stats_for_channel,
     get_listing_photos,
     approve_listing_in_channel,
+    release_listing_claim,
+    claim_listing_for_channel,
     reject_listing_in_channel,
     set_listing_message_id,
     get_listing,
@@ -83,7 +85,12 @@ async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[
         return
     photos = get_listing_photos(listing["listing_id"])
     text = _fmt_listing_card(listing, len(photos))
-    attachments = photos_to_attachments(photos) + [kb_moderation()]
+    attachments = photos_to_attachments(photos) + [
+        kb_moderation(
+            approve_payload="admin_mod_approve",
+            reject_payload="admin_mod_reject",
+        )
+    ]
     fsm.update_data(
         user_id,
         current_listing_id=listing["listing_id"],
@@ -222,17 +229,17 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _show_next_for_moderation(user_id, api, msg_id)
         return
 
-    if payload == "mod_approve":
-        await _approve_current(user_id, api, msg_id)
-        return
-
-    if payload == "mod_reject":
-        fsm.set_state(user_id, S.ADMIN_REJECT_REASON)
-        await edit(
-            msg_id, api,
-            "Напиши причину отклонения. Она будет отправлена продавцу.",
-            kb_back(),
-        )
+    if payload in ("admin_mod_approve", "admin_mod_reject"):
+        # Префикс admin_ важен: payload-ы mod_approve/mod_reject роутер отдаёт модератору канала.
+        if payload == "admin_mod_approve":
+            await _approve_current(user_id, api, msg_id)
+        else:
+            fsm.set_state(user_id, S.ADMIN_REJECT_REASON)
+            await edit(
+                msg_id, api,
+                "Напиши причину отклонения. Она будет отправлена продавцу.",
+                kb_back(),
+            )
         return
 
     # === СТАТИСТИКА ===
@@ -423,6 +430,12 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         await _show_next_for_moderation(user_id, api, msg_id)
         return
 
+    # Идемпотентность: повторное нажатие «Одобрить» не публикует второй пост.
+    if not claim_listing_for_channel(listing_id, channel_id):
+        logger.info("Объявление %s в канале %s уже обработано", listing_id, channel_id)
+        await _show_next_for_moderation(user_id, api, msg_id)
+        return
+
     photos = get_listing_photos(listing_id)
     kb = inline_kb([[("💬  Связаться с продавцом", f"contact:{listing_id}")]])
     attachments = photos_to_attachments(photos) + [kb]
@@ -430,6 +443,16 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     resp = await api.send_message(
         chat_id=channel_id, text=_publish_post_text(listing), attachments=attachments
     )
+    if "error" in resp:
+        logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
+        release_listing_claim(listing_id, channel_id)
+        await edit(
+            msg_id, api,
+            "⚠️  Не удалось опубликовать объявление в канал. Попробуй ещё раз.",
+            kb_back(),
+        )
+        return
+
     channel_msg_id = extract_message_id(resp)
     if channel_msg_id:
         set_listing_message_id(listing_id, channel_id, channel_msg_id)
