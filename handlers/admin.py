@@ -31,6 +31,15 @@ from models import (
     set_mute,
     clear_mute,
     is_muted,
+    get_new_reports,
+    get_report,
+    mark_listing_reports_reviewed,
+    restore_listing,
+    pause_seller_listings,
+    delete_listing,
+    is_user_blocked,
+    set_user_blocked,
+    get_user,
     get_stats_global,
     get_stats_for_channel,
     get_listing_photos,
@@ -53,6 +62,9 @@ from keyboards import (
     kb_moderator_card,
     kb_settings,
     kb_mute_settings,
+    kb_reports,
+    kb_report_card,
+    kb_user_card,
     kb_back,
     inline_kb,
     kb_channel_header,
@@ -452,6 +464,69 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             )
         return
 
+    # === ЖАЛОБЫ ===
+    if payload == "admin_reports":
+        await _render_reports(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_rep:"):
+        report_id = _int_tail(payload)
+        if report_id is not None:
+            await _render_report_card(user_id, api, msg_id, report_id)
+        return
+
+    if payload.startswith("admin_rep_restore:"):
+        listing_id = _int_tail(payload)
+        if listing_id is None:
+            return
+        restore_listing(listing_id)
+        mark_listing_reports_reviewed(listing_id, user_id)
+        log_action(user_id, audit.ACTION_LISTING_RESTORE, "listing", listing_id)
+        await _notify_seller_about_listing(api, listing_id, "↩️ Объявление возвращено в каталог.")
+        await _render_reports(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_rep_delete:"):
+        listing_id = _int_tail(payload)
+        if listing_id is None:
+            return
+        delete_listing(listing_id)
+        mark_listing_reports_reviewed(listing_id, user_id)
+        log_action(user_id, audit.ACTION_LISTING_DELETE, "listing", listing_id)
+        await _notify_seller_about_listing(
+            api, listing_id, "🗑 Объявление удалено после жалоб."
+        )
+        await _render_reports(user_id, api, msg_id)
+        return
+
+    # === ПОЛЬЗОВАТЕЛИ И БЛОКИРОВКА ===
+    if payload == "admin_users":
+        fsm.set_state(user_id, S.ADMIN_USER_INPUT)
+        await edit(msg_id, api, "Пришли user_id пользователя (число):", kb_back())
+        return
+
+    if payload.startswith("admin_user_block:"):
+        target = _int_tail(payload)
+        if target is None:
+            return
+        set_user_blocked(target, True)
+        hidden = pause_seller_listings(target, reason="Продавец заблокирован")
+        log_action(user_id, audit.ACTION_SELLER_BLOCK, "user", target,
+                   details=f"скрыто объявлений: {hidden}")
+        await _notify_user_blocked(api, target, True, hidden)
+        await _render_user_card(user_id, api, msg_id, target)
+        return
+
+    if payload.startswith("admin_user_unblock:"):
+        target = _int_tail(payload)
+        if target is None:
+            return
+        set_user_blocked(target, False)
+        log_action(user_id, audit.ACTION_SELLER_UNBLOCK, "user", target)
+        await _notify_user_blocked(api, target, False)
+        await _render_user_card(user_id, api, msg_id, target)
+        return
+
     # === ЖУРНАЛ ДЕЙСТВИЙ ===
     if payload == "admin_audit":
         rows = get_audit_log(limit=15)
@@ -505,6 +580,89 @@ async def _render_admin_mute(user_id: int, api: MaxAPI, msg_id: Optional[str]) -
     )
 
 
+def _int_tail(payload: str) -> Optional[int]:
+    """Достаёт число из payload вида 'prefix:123'."""
+    try:
+        return int(payload.split(":", 1)[1])
+    except (IndexError, ValueError):
+        return None
+
+
+async def _render_reports(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    rows = get_new_reports(limit=10)
+    if not rows:
+        await edit(msg_id, api, "🚩 Новых жалоб нет.", kb_admin_menu())
+        return
+    await edit(msg_id, api, f"🚩 Новые жалобы ({len(rows)}):", kb_reports(rows))
+
+
+async def _render_report_card(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], report_id: int
+) -> None:
+    report = get_report(report_id)
+    if not report:
+        await _render_reports(user_id, api, msg_id)
+        return
+    listing_id = report.get("listing_id") or 0
+    seller_id = report.get("seller_id") or 0
+    text = (
+        f"🚩 Жалоба #{report_id}\n\n"
+        f"📦 {report.get('listing_title') or 'объявление удалено'}\n"
+        f"📊  Статус объявления: {report.get('listing_status') or '—'}\n"
+        f"👤  Продавец: {seller_id or '—'}\n"
+        f"🙋  Заявитель: {report.get('reporter_username') or report.get('reporter_id')}\n"
+        f"📝  Причина: {report.get('comment') or report.get('reason') or '—'}"
+    )
+    await edit(msg_id, api, text, kb_report_card(listing_id, seller_id))
+
+
+async def _render_user_card(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], target_id: int
+) -> None:
+    target = get_user(target_id)
+    if not target:
+        await edit(
+            msg_id, api,
+            "❌ Пользователь не найден — он ни разу не открывал бота.",
+            kb_admin_menu(),
+        )
+        return
+    blocked = bool(target.get("is_blocked"))
+    text = (
+        f"👤 Пользователь {target_id}\n"
+        f"Имя: {target.get('username') or '—'}\n"
+        f"Роль: {target.get('role') or 'user'}\n"
+        f"Статус: {'🚫 заблокирован' if blocked else '✅ активен'}"
+    )
+    await edit(msg_id, api, text, kb_user_card(target_id, blocked))
+
+
+async def _notify_user_blocked(api: MaxAPI, target_id: int, blocked: bool, hidden: int = 0) -> None:
+    try:
+        if blocked:
+            text = "🚫 Администратор заблокировал подачу объявлений."
+            if hidden:
+                text += f"\nСкрыто твоих объявлений: {hidden}."
+        else:
+            text = "✅ Блокировка снята. Можно снова подавать объявления."
+        await api.send_message(user_id=target_id, text=text)
+    except Exception:
+        logger.exception("Не удалось уведомить пользователя %s о блокировке", target_id)
+
+
+async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) -> None:
+    listing = get_listing(listing_id)
+    if not listing:
+        return
+    try:
+        await api.send_message(
+            user_id=listing["seller_id"],
+            text=f"{text}\n\n📦 {listing['title']}",
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить продавца %s", listing.get("seller_id"))
+
+
 async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None:
     """Сообщает владельцу канала, что ему открыт доступ, и даёт кнопку панели."""
     try:
@@ -543,7 +701,10 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         return
 
     photos = get_listing_photos(listing_id)
-    kb = inline_kb([[("💬  Связаться с продавцом", f"contact:{listing_id}")]])
+    kb = inline_kb([
+        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
+        [("🚩 Пожаловаться", f"report:{listing_id}")],
+    ])
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(
@@ -706,6 +867,16 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         fsm.set_state(user_id, S.IDLE)
         if ch_id:
             await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if state == S.ADMIN_USER_INPUT:
+        try:
+            target = int(text.strip())
+        except ValueError:
+            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+            return
+        fsm.set_state(user_id, S.IDLE)
+        await _render_user_card(user_id, api, msg_id, target)
         return
 
     if state == S.ADMIN_MOD_ADD_ID:

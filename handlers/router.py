@@ -17,6 +17,7 @@ CALLBACK_ROUTES = [
     ("buyer_", "buyer"),
     ("back_to_list", "buyer"),
     ("contact:", "buyer"),
+    ("report", "buyer"),
     ("page:", "buyer"),
     # Продавец
     ("sel_city:", "seller"),

@@ -5,7 +5,7 @@
 import logging
 from typing import Optional
 
-from config import LISTINGS_PER_PAGE
+from config import LISTINGS_PER_PAGE, ADMIN_USER_ID
 from max_api import MaxAPI
 from models import (
     get_active_channels,
@@ -14,19 +14,28 @@ from models import (
     get_channel,
     get_listing,
     get_listing_photos,
+    get_listing_channel_ids,
     search_listings_in_channel,
     count_search_listings,
     get_or_create_dialog,
     save_message,
+    create_report,
+    count_new_reports,
+    pause_listing,
+    log_action,
+    REPORT_REASONS,
 )
 from keyboards import (
     kb_cities_for_buyer,
     kb_categories_with_search,
     kb_catalog_listing,
+    kb_report_reasons,
     kb_back,
     inline_kb,
 )
 from utils import fsm
+from utils import audit
+from utils import notify
 from utils.fsm import S
 from utils.search_parser import parse_search_query
 from utils.common import (
@@ -39,6 +48,9 @@ from utils.common import (
 )
 
 logger = logging.getLogger("bot.buyer")
+
+# Сколько независимых жалоб скрывает объявление автоматически.
+REPORTS_TO_PAUSE = 3
 
 
 def _extract_source_chat_id(callback: dict) -> Optional[int]:
@@ -326,6 +338,122 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         await _render_contact_screen(user_id, api, msg_id, lid)
         return
+
+    # === ЖАЛОБА НА ОБЪЯВЛЕНИЕ ===
+    if payload.startswith("report:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        await _render_report_reasons(user_id, api, msg_id, lid)
+        return
+
+    if payload.startswith("reportr:"):
+        parts = payload.split(":")
+        if len(parts) != 3:
+            return
+        try:
+            lid = int(parts[1])
+        except ValueError:
+            return
+        await _register_report(user_id, api, msg_id, lid, parts[2], callback)
+        return
+
+
+async def _render_report_reasons(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    listing = get_listing(listing_id)
+    if not listing:
+        await render(user_id, api, msg_id, "❌ Объявление не найдено.", kb_back())
+        return
+    await render(
+        user_id, api, msg_id,
+        f"🚩 На что жалуешься в объявлении «{listing['title']}»?",
+        kb_report_reasons(listing_id, REPORT_REASONS),
+    )
+
+
+async def _register_report(
+    user_id: int, api: MaxAPI, msg_id: Optional[str],
+    listing_id: int, reason_code: str, callback: dict,
+) -> None:
+    reason = REPORT_REASONS.get(reason_code)
+    if not reason:
+        return
+    listing = get_listing(listing_id)
+    if not listing:
+        await render(user_id, api, msg_id, "❌ Объявление не найдено.", kb_back())
+        return
+
+    channel_id = _extract_source_chat_id(callback)
+    created = create_report(
+        listing_id, user_id, reason_code, channel_id=channel_id, comment=reason
+    )
+    if not created:
+        await render(
+            user_id, api, msg_id,
+            "Ты уже жаловался на это объявление — спасибо, жалоба в работе.",
+            kb_back(),
+        )
+        return
+
+    log_action(user_id, audit.ACTION_REPORT_CREATED, "listing", listing_id, channel_id,
+               details=reason)
+    await render(
+        user_id, api, msg_id,
+        "🚩 Жалоба отправлена. Спасибо, что помогаешь следить за порядком.",
+        kb_back(),
+    )
+    await _autopause_if_needed(api, listing, listing_id)
+
+
+async def _autopause_if_needed(api: MaxAPI, listing: dict, listing_id: int) -> None:
+    """После нескольких независимых жалоб объявление скрывается автоматически.
+
+    Посты в каналах не удаляем: окончательное решение (вернуть или удалить)
+    принимает админ, поэтому действие обратимо.
+    """
+    reports = count_new_reports(listing_id)
+    if reports < REPORTS_TO_PAUSE:
+        return
+
+    channel_ids = get_listing_channel_ids(listing_id)
+    if not pause_listing(listing_id, reason=f"Авто-пауза: жалоб — {reports}"):
+        return
+
+    label = f"«{listing['title']}»"
+    log_action(None, audit.ACTION_LISTING_AUTOPAUSE, "listing", listing_id, None,
+               details=f"жалоб: {reports}")
+    text = (
+        f"⏸ Объявление {label} автоматически скрыто из каталога: "
+        f"поступило жалоб — {reports}.\n"
+        "Решение (вернуть или удалить) принимает администратор."
+    )
+
+    for ch_id in channel_ids:
+        await notify.notify_channel_staff(api, ch_id, text, skip_user_id=listing["seller_id"])
+
+    if ADMIN_USER_ID:
+        try:
+            await api.send_message(
+                user_id=ADMIN_USER_ID,
+                text=text,
+                attachments=[inline_kb([[("🚩 Открыть жалобы", "admin_reports")]])],
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить админа об авто-паузе")
+
+    try:
+        await api.send_message(
+            user_id=listing["seller_id"],
+            text=(
+                f"⚠️ Твоё объявление {label} скрыто до проверки: поступило жалоб — {reports}.\n"
+                "Если это ошибка, администратор вернёт объявление в каталог."
+            ),
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить продавца об авто-паузе")
 
 
 async def _handle_back(user_id: int, api: MaxAPI, msg_id: Optional[str], state: str, data: dict) -> None:

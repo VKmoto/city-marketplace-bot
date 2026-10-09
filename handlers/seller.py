@@ -20,6 +20,7 @@ from models import (
     get_seller_listings,
     can_create_listing,
     create_listing,
+    is_user_blocked,
     attach_listing_to_channel,
     add_listing_photo,
     mark_listing_sold,
@@ -128,6 +129,13 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # ---------- ВХОД ИЗ КАНАЛА ----------
     if payload == "seller_start":
+        if is_user_blocked(user_id):
+            await send_new(
+                user_id, api,
+                "🚫 Подача объявлений заблокирована администратором.\n"
+                "Если считаешь это ошибкой — напиши администратору.",
+            )
+            return
         if not can_create_listing(user_id):
             await send_new(
                 user_id, api,
@@ -504,6 +512,11 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         await edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())
         fsm.clear(user_id)
         return
+    if is_user_blocked(user_id):
+        await edit(msg_id, api, "🚫 Подача объявлений заблокирована администратором.", kb_back())
+        fsm.clear(user_id)
+        return
+
     if not can_create_listing(user_id):
         await edit(msg_id, api, f"❌ Лимит {MAX_LISTINGS_PER_SELLER} активных объявлений.", kb_back())
         fsm.clear(user_id)
@@ -545,7 +558,7 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
     rows: list = []
     for l in listings[:10]:
         status_mark = {
-            "active": "🟢 ", "pending": "🟡 ", "sold": "🔴 ", "rejected": "⚫",
+            "active": "🟢 ", "pending": "🟡 ", "paused": "⏸ ", "sold": "🔴 ", "rejected": "⚫",
         }.get(l["status"], "⚪")
         label = f"{status_mark} {l['title'][:30]}"
         rows.append([(label, f"myedit:{l['listing_id']}")])

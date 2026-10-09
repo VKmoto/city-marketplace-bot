@@ -375,13 +375,17 @@ def _recompute_listing_status(cur, listing_id: int) -> None:
             ) THEN 'pending'
             WHEN EXISTS (
                 SELECT 1 FROM listing_channels
+                WHERE listing_id = %s AND status = 'paused'
+            ) THEN 'paused'
+            WHEN EXISTS (
+                SELECT 1 FROM listing_channels
                 WHERE listing_id = %s AND status = 'rejected'
             ) THEN 'rejected'
             ELSE status
         END
         WHERE listing_id = %s AND status NOT IN ('sold', 'deleted')
         """,
-        (listing_id, listing_id, listing_id, listing_id),
+        (listing_id, listing_id, listing_id, listing_id, listing_id),
     )
 
 
@@ -954,3 +958,175 @@ def get_channel_staff(channel_id: int) -> list[dict]:
         if uid != owner_id:
             staff.append({"user_id": uid, "is_owner": False})
     return staff
+
+
+# ==================== Жалобы и блокировки ====================
+
+REPORT_REASONS = {
+    "fraud": "Мошенничество или обман",
+    "spam": "Спам или реклама",
+    "forbidden": "Запрещённый товар",
+    "other": "Другое",
+}
+
+
+def create_report(
+    listing_id: int,
+    reporter_id: int,
+    reason: str,
+    channel_id: Optional[int] = None,
+    comment: Optional[str] = None,
+) -> bool:
+    """Регистрирует жалобу. False — если этот пользователь уже жаловался на объявление."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO reports (listing_id, channel_id, reporter_id, reason, comment)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (listing_id, reporter_id) DO NOTHING
+            RETURNING report_id
+            """,
+            (listing_id, channel_id, reporter_id, reason, comment),
+        )
+        return cur.fetchone() is not None
+
+
+def count_new_reports(listing_id: int) -> int:
+    """Сколько жалоб по объявлению ещё не рассмотрено."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS c FROM reports WHERE listing_id = %s AND status = 'new'",
+            (listing_id,),
+        )
+        return cur.fetchone()["c"]
+
+
+def get_new_reports(limit: int = 10) -> list[dict]:
+    """Нерассмотренные жалобы для админ-панели."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT r.*, l.title AS listing_title, l.seller_id, l.status AS listing_status,
+                   u.username AS reporter_username
+            FROM reports r
+            LEFT JOIN listings l ON l.listing_id = r.listing_id
+            LEFT JOIN users u ON u.user_id = r.reporter_id
+            WHERE r.status = 'new'
+            ORDER BY r.created_at ASC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def get_report(report_id: int) -> Optional[dict]:
+    """Одна жалоба со сведениями об объявлении и заявителе."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT r.*, l.title AS listing_title, l.seller_id, l.status AS listing_status,
+                   u.username AS reporter_username
+            FROM reports r
+            LEFT JOIN listings l ON l.listing_id = r.listing_id
+            LEFT JOIN users u ON u.user_id = r.reporter_id
+            WHERE r.report_id = %s
+            """,
+            (report_id,),
+        )
+        return cur.fetchone()
+
+
+def mark_listing_reports_reviewed(listing_id: int, reviewer_id: int) -> int:
+    """Закрывает все открытые жалобы по объявлению. Возвращает их число."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE reports SET status = 'reviewed', reviewed_at = NOW(), reviewed_by = %s
+            WHERE listing_id = %s AND status = 'new'
+            """,
+            (reviewer_id, listing_id),
+        )
+        return cur.rowcount
+
+
+def get_listing_channel_ids(listing_id: int) -> list[int]:
+    """Каналы, в которых объявление было опубликовано или ждёт модерации."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT channel_id FROM listing_channels
+            WHERE listing_id = %s AND status IN ('active', 'pending', 'publishing')
+            """,
+            (listing_id,),
+        )
+        return [r["channel_id"] for r in cur.fetchall()]
+
+
+def pause_listing(listing_id: int, reason: Optional[str] = None) -> int:
+    """Скрывает объявление из каталога: активные каналы переходят в статус paused.
+
+    Посты в каналах не удаляем — решение остаётся за админом, поэтому действие
+    обратимо (см. restore_listing).
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels
+            SET status = 'paused', rejection_reason = COALESCE(%s, rejection_reason)
+            WHERE listing_id = %s AND status IN ('active', 'publishing')
+            """,
+            (reason, listing_id),
+        )
+        changed = cur.rowcount
+        _recompute_listing_status(cur, listing_id)
+        return changed
+
+
+def pause_seller_listings(seller_id: int, reason: Optional[str] = None) -> int:
+    """Скрывает все активные объявления продавца (при блокировке)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels lc SET status = 'paused',
+                   rejection_reason = COALESCE(%s, rejection_reason)
+            FROM listings l
+            WHERE lc.listing_id = l.listing_id
+              AND l.seller_id = %s
+              AND lc.status IN ('active', 'publishing')
+            """,
+            (reason, seller_id),
+        )
+        changed = cur.rowcount
+        cur.execute("SELECT DISTINCT listing_id FROM listings WHERE seller_id = %s", (seller_id,))
+        for row in cur.fetchall():
+            _recompute_listing_status(cur, row["listing_id"])
+        return changed
+
+
+def restore_listing(listing_id: int) -> int:
+    """Возвращает скрытое объявление: в канал — active, в очередь — pending."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels
+            SET status = CASE WHEN message_id IS NOT NULL THEN 'active' ELSE 'pending' END
+            WHERE listing_id = %s AND status = 'paused'
+            """,
+            (listing_id,),
+        )
+        changed = cur.rowcount
+        _recompute_listing_status(cur, listing_id)
+        return changed
+
+
+def is_user_blocked(user_id: int) -> bool:
+    with db_cursor() as cur:
+        cur.execute("SELECT is_blocked FROM users WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+        return bool(row and row["is_blocked"])
+
+
+def set_user_blocked(user_id: int, blocked: bool) -> None:
+    with db_cursor() as cur:
+        cur.execute("UPDATE users SET is_blocked = %s WHERE user_id = %s", (blocked, user_id))

@@ -133,8 +133,9 @@ def kb_admin_menu() -> dict:
     return inline_kb([
         [("📋 Модерация", "admin_mod"), ("📊  Статистика", "admin_stats")],
         [("📢  Каналы", "admin_channels"), ("🗂 Категории", "admin_cats")],
-        [("👤  Модераторы", "admin_mods"), ("⚙️  Настройки", "admin_settings")],
-        [("📜 Журнал действий", "admin_audit")],
+        [("👤  Модераторы", "admin_mods"), ("👥  Пользователи", "admin_users")],
+        [("🚩 Жалобы", "admin_reports"), ("📜 Журнал действий", "admin_audit")],
+        [("⚙️  Настройки", "admin_settings")],
     ])
 
 def kb_moderation(
@@ -255,7 +256,49 @@ def kb_stats() -> dict:
 def kb_catalog_listing(listing_id: int) -> dict:
     return inline_kb([
         [("💬  Связаться с продавцом", f"contact:{listing_id}")],
+        [("🚩 Пожаловаться", f"report:{listing_id}")],
         [("⬅️  Назад к списку", "back_to_list")],
+    ])
+
+
+def kb_report_reasons(listing_id: int, reasons: dict) -> dict:
+    """Причины жалобы: по кнопке на причину, чтобы не ждать ввода текста."""
+    rows: list[list[tuple[str, str]]] = [
+        [(label, f"reportr:{listing_id}:{code}")] for code, label in reasons.items()
+    ]
+    rows.append([("⬅️  Назад", f"buyer_card:{listing_id}")])
+    return inline_kb(rows)
+
+
+def kb_reports(reports: list[dict]) -> dict:
+    """Список нерассмотренных жалоб для админа."""
+    rows: list[list[tuple[str, str]]] = []
+    for r in _cap(reports):
+        title = r.get("listing_title") or "объявление"
+        rows.append([(f"🚩 {title}"[:60], f"admin_rep:{r['report_id']}")])
+    rows.append([("⬅️  В меню", "admin_menu")])
+    return inline_kb(rows)
+
+
+def kb_report_card(listing_id: int, seller_id: int) -> dict:
+    """Решения админа по жалобе."""
+    return inline_kb([
+        [("↩️ Вернуть объявление", f"admin_rep_restore:{listing_id}")],
+        [("🗑 Удалить объявление", f"admin_rep_delete:{listing_id}")],
+        [("🚫 Заблокировать продавца", f"admin_user_block:{seller_id}")],
+        [("⬅️  К жалобам", "admin_reports")],
+    ])
+
+
+def kb_user_card(user_id: int, is_blocked: bool) -> dict:
+    action = (
+        ("✅ Разблокировать", f"admin_user_unblock:{user_id}")
+        if is_blocked
+        else ("🚫 Заблокировать", f"admin_user_block:{user_id}")
+    )
+    return inline_kb([
+        [action],
+        [("⬅️  В меню", "admin_menu")],
     ])
 
 

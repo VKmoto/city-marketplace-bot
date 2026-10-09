@@ -50,6 +50,7 @@ class S:
     ADMIN_CH_RENAME = "admin_ch_rename"
     ADMIN_CH_OWNER = "admin_ch_owner"
     ADMIN_MOD_ADD_ID = "admin_mod_add_id"
+    ADMIN_USER_INPUT = "admin_user_input"
     ADMIN_REJECT_REASON = "admin_reject_reason"
     MOD_PAUSE_REASON = "mod_pause_reason"
     MOD_CH_RENAME = "mod_ch_rename"

@@ -574,7 +574,10 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
         return
 
     photos = get_listing_photos(listing_id)
-    kb = inline_kb([[("💬  Связаться с продавцом", f"contact:{listing_id}")]])
+    kb = inline_kb([
+        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
+        [("🚩 Пожаловаться", f"report:{listing_id}")],
+    ])
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(

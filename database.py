@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     user_id BIGINT PRIMARY KEY,
     username VARCHAR(255),
     role VARCHAR(20) DEFAULT 'user',
+    is_blocked BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -127,6 +128,20 @@ CREATE TABLE IF NOT EXISTS moderation_mutes (
     PRIMARY KEY (user_id, channel_id)
 );
 
+-- Жалобы покупателей на объявления. Один пользователь — одна жалоба на объявление.
+CREATE TABLE IF NOT EXISTS reports (
+    report_id SERIAL PRIMARY KEY,
+    listing_id INT REFERENCES listings(listing_id) ON DELETE CASCADE,
+    channel_id BIGINT,
+    reporter_id BIGINT,
+    reason VARCHAR(50),
+    comment TEXT,
+    status VARCHAR(20) DEFAULT 'new',
+    created_at TIMESTAMP DEFAULT NOW(),
+    reviewed_at TIMESTAMP,
+    reviewed_by BIGINT
+);
+
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
 CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
 CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings(seller_id);
@@ -137,6 +152,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_dialog ON messages(dialog_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_channel ON audit_log(channel_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_mutes_until ON moderation_mutes(until);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reports_listing_reporter ON reports(listing_id, reporter_id);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC);
 """
 
 
@@ -199,6 +216,10 @@ def init_db() -> None:
             # Метка «продавца предупредили о скором снятии объявления»
             cur.execute(
                 "ALTER TABLE listings ADD COLUMN IF NOT EXISTS expiry_warned_at TIMESTAMP"
+            )
+            # Блокировка пользователя (бан продавца)
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE"
             )
         conn.commit()
         logger.info("Схема БД инициализирована")
