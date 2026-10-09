@@ -50,6 +50,10 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 |---|---|
 | [`docs/ROLES.md`](docs/ROLES.md) | роли (админ, модератор канала, продавец, покупатель), права, схема, улучшения |
 | [`docs/AMVERA-DEPLOY.md`](docs/AMVERA-DEPLOY.md) | деплой и разбор причин «не подключается к базе» |
+| [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | оплата и продвижение: как работает, как подключить провайдера |
+| [`docs/YOOKASSA-VERIFICATION.md`](docs/YOOKASSA-VERIFICATION.md) | подготовка к проверке ЮKassa: путь по кнопкам, чек-лист, что включить после одобрения |
+| [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | журнал договорённостей и очередь работ |
 | [`docs/AUDIT.md`](docs/AUDIT.md) | технический аудит: что исправлено, что осталось |
 
 
@@ -141,7 +145,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 193 теста
+python -m pytest        # 209 тестов
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,

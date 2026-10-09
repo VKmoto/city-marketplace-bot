@@ -14,16 +14,23 @@
 import hashlib
 import hmac
 import logging
+import uuid
+from decimal import Decimal
 from typing import Optional
+
+import aiohttp
 
 from config import (
     PAYMENT_PROVIDER,
     YOOKASSA_PAYMENT_PASSWORD,
+    YOOKASSA_SECRET_KEY,
     YOOKASSA_SHOP_ID,
     YOOMONEY_NOTIFICATION_SECRET,
 )
 
 logger = logging.getLogger("bot.payments")
+
+YOOKASSA_API_BASE = "https://api.yookassa.ru/v3"
 
 # Порядок параметров для sha1 в уведомлениях ЮMoney (перевод на кошелёк).
 YOOMONEY_SHA1_FIELDS = (
@@ -51,12 +58,17 @@ YOOKASSA_MD5_FIELDS = (
 )
 
 
+def yookassa_configured() -> bool:
+    """Есть ли shopId и секретный ключ для работы с API ЮKassa."""
+    return bool(YOOKASSA_SHOP_ID and YOOKASSA_SECRET_KEY)
+
+
 def provider_configured() -> bool:
     """Есть ли всё нужное для автоматической проверки уведомлений."""
     if PAYMENT_PROVIDER == "yoomoney":
         return bool(YOOMONEY_NOTIFICATION_SECRET)
     if PAYMENT_PROVIDER == "yookassa":
-        return bool(YOOKASSA_SHOP_ID and YOOKASSA_PAYMENT_PASSWORD)
+        return yookassa_configured() or bool(YOOKASSA_SHOP_ID and YOOKASSA_PAYMENT_PASSWORD)
     return False
 
 
@@ -131,4 +143,96 @@ def extract_amount(provider: str, data: dict) -> Optional[float]:
     try:
         return float(str(raw).replace(",", ".")) if raw not in (None, "") else None
     except (TypeError, ValueError):
+        return None
+
+
+# ==================== ЮKassa: актуальный API (v3) ====================
+# Уведомления нового API не подписаны: подлинность подтверждают проверкой
+# источника и повторным запросом платежа (так рекомендует документация ЮKassa).
+
+def _yookassa_auth() -> Optional[aiohttp.BasicAuth]:
+    if not yookassa_configured():
+        return None
+    return aiohttp.BasicAuth(YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
+
+
+def is_modern_yookassa_notification(data: dict) -> bool:
+    """Уведомление нового API: {'type': 'notification', 'event': ..., 'object': {...}}."""
+    return isinstance(data.get("object"), dict) and "event" in data
+
+
+def parse_yookassa_notification(data: dict) -> dict:
+    """Достаёт из уведомления нового API то, что нужно боту."""
+    obj = data.get("object") or {}
+    metadata = obj.get("metadata") or {}
+    return {
+        "event": data.get("event"),
+        "status": obj.get("status"),
+        "external_id": obj.get("id"),
+        "payment_id": metadata.get("payment_id"),
+        "amount": (obj.get("amount") or {}).get("value"),
+    }
+
+
+async def create_yookassa_payment(
+    payment: dict, return_url: str, description: str
+) -> Optional[dict]:
+    """Создаёт платёж в API ЮKassa и возвращает ответ API (со ссылкой на оплату).
+
+    None — если реквизиты не заданы или ЮKassa отклонила запрос: тогда работает
+    ручное подтверждение оплаты администратором.
+    """
+    auth = _yookassa_auth()
+    if auth is None:
+        logger.info("ЮKassa: реквизиты не заданы, платёж не создаём")
+        return None
+
+    amount = Decimal(str(payment.get("amount") or 0)).quantize(Decimal("0.01"))
+    body = {
+        "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
+        "capture": True,
+        "confirmation": {"type": "redirect", "return_url": return_url},
+        "description": description[:128],
+        "metadata": {
+            "payment_id": str(payment.get("payment_id")),
+            "listing_id": str(payment.get("listing_id")),
+        },
+    }
+    headers = {"Idempotence-Key": str(uuid.uuid4())}
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=15)
+        ) as session:
+            async with session.post(
+                f"{YOOKASSA_API_BASE}/payments", json=body, auth=auth, headers=headers
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    logger.error("ЮKassa отклонила платёж (%s): %s", resp.status, data)
+                    return None
+                return data if isinstance(data, dict) else None
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning("ЮKassa недоступна при создании платежа: %s", exc)
+        return None
+
+
+async def fetch_yookassa_payment(external_id: str) -> Optional[dict]:
+    """Запрашивает платёж в API ЮKassa — способ проверки уведомления."""
+    auth = _yookassa_auth()
+    if auth is None or not external_id:
+        return None
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=15)
+        ) as session:
+            async with session.get(
+                f"{YOOKASSA_API_BASE}/payments/{external_id}", auth=auth
+            ) as resp:
+                if resp.status >= 400:
+                    logger.warning("ЮKassa не отдала платёж %s: HTTP %s", external_id, resp.status)
+                    return None
+                data = await resp.json(content_type=None)
+                return data if isinstance(data, dict) else None
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning("ЮKassa недоступна при проверке платежа %s: %s", external_id, exc)
         return None

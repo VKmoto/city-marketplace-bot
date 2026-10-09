@@ -100,17 +100,29 @@ LISTING_AUTODELETE_DAYS = 30         # автоудаление через 30 д
 LISTING_EXPIRY_WARNING_DAYS = 3      # за сколько дней предупреждать продавца
 
 # === Продвижение и оплата ===
-# Пока платёжный провайдер не подключён, оплату подтверждает админ вручную:
-# продавец создаёт заявку, админ нажимает «Подтвердить оплату» — продвижение включается.
-# Когда появится PAYMENT_PROVIDER, тот же контур заработает автоматически
-# через HTTP-уведомления провайдера (эндпоинт /payments/<provider>).
+# Цена задаётся в переменных Amvera за 3 дня; 7 дней = ×2, 30 дней = ×8.
 PROMOTION_ENABLED = _env_bool("PROMOTION_ENABLED", True)
-PROMOTION_PRICES = {3: 99, 7: 199, 30: 599}   # дней: цена, ₽
-PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yoomoney | yookassa
-# Секреты провайдеров (нужны только при включённой автоматической оплате)
-YOOMONEY_NOTIFICATION_SECRET = os.getenv("YOOMONEY_NOTIFICATION_SECRET", "")
-YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "")
+PROMOTION_BASE_PRICE = _env_int("PROMOTION_BASE_PRICE", 99)
+if PROMOTION_BASE_PRICE <= 0:
+    raise RuntimeError(
+        f"PROMOTION_BASE_PRICE должен быть больше нуля, а сейчас '{PROMOTION_BASE_PRICE}'"
+    )
+PROMOTION_PRICES = {
+    3: PROMOTION_BASE_PRICE,
+    7: PROMOTION_BASE_PRICE * 2,
+    30: PROMOTION_BASE_PRICE * 8,
+}
+# Платёжный провайдер. Пока реквизитов нет, работает ручное подтверждение админом.
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa | yoomoney
+YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
+YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
+# Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании
 YOOKASSA_PAYMENT_PASSWORD = os.getenv("YOOKASSA_PAYMENT_PASSWORD", "")
+YOOMONEY_NOTIFICATION_SECRET = os.getenv("YOOMONEY_NOTIFICATION_SECRET", "")
+# Куда ЮKassa вернёт покупателя после оплаты (по умолчанию — страница бота)
+PAYMENT_RETURN_URL = os.getenv(
+    "PAYMENT_RETURN_URL", f"{WEBHOOK_URL.rstrip('/')}/pay/success"
+)
 LISTINGS_PER_PAGE = 5                # объявлений на страницу каталога
 MODERATION_QUEUE_ALERT = 5           # напоминание модератору, если очередь > 5
 ADMIN_HOURLY_SUMMARY = True          # присылать админу сводку раз в час

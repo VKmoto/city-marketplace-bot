@@ -179,7 +179,11 @@ def test_promotion_request_creates_payment_and_notifies_admin(monkeypatch, fake_
     assert logged and logged[0][1] == audit.ACTION_PROMO_REQUEST
     recipients = [c.kwargs.get("user_id") for c in api.send_message.await_args_list]
     assert ADMIN_USER_ID in recipients
-    assert "Заявка создана" in api.update_message.await_args.args[1]
+    text = api.update_message.await_args.args[1]
+    assert "Оплата продвижения" in text and "К оплате" in text
+    payloads = {b["payload"] for r in api.update_message.await_args.kwargs["attachments"][0]
+                ["payload"]["buttons"] for b in r}
+    assert "pay:42" in payloads
 
 
 def test_promotion_price_must_exist(monkeypatch, fake_redis):

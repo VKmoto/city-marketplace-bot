@@ -70,6 +70,12 @@ async def handle_payment_notification(request: web.Request) -> web.Response:
         except Exception:
             data = {}
 
+    if payments.is_modern_yookassa_notification(data):
+        # Уведомления актуального API ЮKassa не подписаны: подлинность подтверждаем
+        # повторным запросом платежа (так рекомендует документация), это делает воркер.
+        request.app["workers"].submit(process_payment_notification, provider, data)
+        return web.Response(text="OK")
+
     if not payments.check_notification(provider, data):
         logger.warning("Отклонено уведомление от %s: подпись не совпала", provider)
         return web.Response(status=403, text="bad signature")
@@ -78,33 +84,74 @@ async def handle_payment_notification(request: web.Request) -> web.Response:
     return web.Response(text="OK")
 
 
+async def handle_pay_result(request: web.Request) -> web.Response:
+    """Куда ЮKassa возвращает покупателя после оплаты."""
+    ok = request.match_info.get("result") == "success"
+    text = (
+        "Оплата получена. Вернитесь в MAX — продвижение включится автоматически."
+        if ok
+        else "Оплата не завершена. Вернитесь в MAX и попробуйте ещё раз."
+    )
+    return web.Response(
+        text=f"<html><head><meta charset='utf-8'></head><body><h3>{text}</h3></body></html>",
+        content_type="text/html",
+    )
+
+
 async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -> None:
     """Выполняется в потоке-воркере: подтверждает оплату и включает продвижение."""
     from utils import payments
     from models import (
         activate_promotion,
+        get_payment,
         get_payment_by_external_id,
         mark_payment_succeeded,
     )
 
-    if not payments.should_activate(provider, data):
-        # предварительная проверка заказа (checkOrder в старом протоколе ЮKassa)
-        logger.info("Уведомление %s не подтверждает оплату — пропускаю", provider)
-        return
+    payment = None
+    expected_amount = None
 
-    external_id = payments.extract_external_id(provider, data)
-    payment = get_payment_by_external_id(external_id) if external_id else None
+    if payments.is_modern_yookassa_notification(data):
+        parsed = payments.parse_yookassa_notification(data)
+        if parsed.get("event") != "payment.succeeded":
+            logger.info("Уведомление ЮKassa %s не подтверждает оплату", parsed.get("event"))
+            return
+        # перепроверяем платёж в API, а не доверяем телу уведомления
+        confirmed = await payments.fetch_yookassa_payment(parsed.get("external_id"))
+        if not confirmed or confirmed.get("status") != "succeeded":
+            logger.warning(
+                "ЮKassa не подтвердила платёж %s — продвижение не включаем",
+                parsed.get("external_id"),
+            )
+            return
+        if parsed.get("payment_id"):
+            payment = get_payment(int(parsed["payment_id"]))
+        if payment is None:
+            payment = get_payment_by_external_id(parsed.get("external_id"))
+        expected_amount = (confirmed.get("amount") or {}).get("value")
+    else:
+        if not payments.should_activate(provider, data):
+            # предварительная проверка заказа (checkOrder в старом протоколе ЮKassa)
+            logger.info("Уведомление %s не подтверждает оплату — пропускаю", provider)
+            return
+        external_id = payments.extract_external_id(provider, data)
+        payment = get_payment_by_external_id(external_id) if external_id else None
+        expected_amount = payments.extract_amount(provider, data)
+
     if not payment:
-        logger.warning("Платёж по external_id=%s не найден", external_id)
+        logger.warning("Платёж по уведомлению %s не найден", provider)
         return
 
-    amount = payments.extract_amount(provider, data)
-    if amount is not None and float(payment["amount"]) != float(amount):
-        logger.error(
-            "Сумма в уведомлении (%s) не совпала с заявкой #%s (%s)",
-            amount, payment["payment_id"], payment["amount"],
-        )
-        return
+    if expected_amount is not None:
+        try:
+            if float(payment["amount"]) != float(str(expected_amount).replace(",", ".")):
+                logger.error(
+                    "Сумма в уведомлении (%s) не совпала с заявкой #%s (%s)",
+                    expected_amount, payment["payment_id"], payment["amount"],
+                )
+                return
+        except (TypeError, ValueError):
+            logger.warning("Не удалось сравнить суммы для заявки #%s", payment["payment_id"])
 
     if mark_payment_succeeded(payment["payment_id"]):
         days = payment.get("days") or 0
@@ -316,6 +363,7 @@ def create_app() -> web.Application:
     app = web.Application()
     app.router.add_post("/webhook", handle_webhook)
     app.router.add_post("/payments/{provider}", handle_payment_notification)
+    app.router.add_get("/pay/{result}", handle_pay_result)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)

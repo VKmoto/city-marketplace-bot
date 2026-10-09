@@ -9,6 +9,8 @@ from config import (
     MAX_CITIES_PER_LISTING,
     MAX_PHOTOS_PER_LISTING,
     MAX_LISTINGS_PER_SELLER,
+    PAYMENT_PROVIDER,
+    PAYMENT_RETURN_URL,
     PROMOTION_ENABLED,
     PROMOTION_PRICES,
 )
@@ -35,6 +37,8 @@ from models import (
     update_listing_field,
     create_payment,
     get_pending_payment_for_listing,
+    get_payment,
+    set_payment_external_id,
     log_action,
 )
 from keyboards import (
@@ -53,6 +57,7 @@ from keyboards import (
 from utils import fsm
 from utils import audit
 from utils import notify
+from utils import payments
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
@@ -367,6 +372,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _request_promotion(user_id, api, msg_id, lid, days)
         return
 
+    if payload.startswith("pay:"):
+        try:
+            payment_id = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        await _start_payment(user_id, api, msg_id, payment_id)
+        return
+
     if payload.startswith("mydel:"):
         try:
             lid = int(payload.split(":", 1)[1])
@@ -466,11 +479,73 @@ async def _request_promotion(
         except Exception:
             logger.exception("Не удалось уведомить админа о заявке на продвижение")
 
+    await _render_payment_screen(
+        user_id, api, msg_id,
+        {"payment_id": payment_id, "days": days, "amount": price},
+        listing,
+    )
+
+
+async def _render_payment_screen(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], payment: dict, listing: dict
+) -> None:
+    """Место оплаты в боте: описание заказа и кнопка «Оплатить»."""
+    text = (
+        "💳 Оплата продвижения\n\n"
+        f"📦 {listing.get('title') or 'объявление'}\n"
+        f"⬆️ Срок: {payment.get('days')} дн.\n"
+        f"💵 К оплате: {payment.get('amount')} ₽\n\n"
+        "Нажми «Оплатить» — откроется защищённая платёжная форма. "
+        "Продвижение включится автоматически после подтверждения оплаты."
+    )
+    await render(
+        user_id, api, msg_id, text,
+        inline_kb([
+            [("💳 Оплатить", f"pay:{payment.get('payment_id')}")],
+            [("⬅️  К объявлению", f"myedit:{listing.get('listing_id')}")],
+        ]),
+    )
+
+
+async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int) -> None:
+    """Создаёт платёж у провайдера (если реквизиты заданы) и показывает ссылку на оплату."""
+    payment = get_payment(payment_id)
+    if not payment or payment.get("user_id") != user_id:
+        await render(user_id, api, msg_id, "⚠️  Заявка не найдена.", kb_back())
+        return
+    if payment.get("status") != "pending":
+        await render(user_id, api, msg_id, "Эта заявка уже обработана.", kb_back())
+        return
+
+    url = None
+    if PAYMENT_PROVIDER == "yookassa" and payments.yookassa_configured():
+        created = await payments.create_yookassa_payment(
+            payment,
+            return_url=PAYMENT_RETURN_URL,
+            description=(
+                f"Продвижение объявления #{payment.get('listing_id')} "
+                f"на {payment.get('days')} дн."
+            ),
+        )
+        if created:
+            if created.get("id"):
+                set_payment_external_id(payment_id, created["id"])
+            url = (created.get("confirmation") or {}).get("confirmation_url")
+
+    if url:
+        await render(
+            user_id, api, msg_id,
+            f"💳 Оплата {payment.get('amount')} ₽\n\n"
+            f"Ссылка на оплату:\n{url}\n\n"
+            "После оплаты продвижение включится автоматически — вернись в этот чат.",
+            kb_back(),
+        )
+        return
+
     await render(
         user_id, api, msg_id,
-        f"⬆️ Заявка создана: {days} дн. за {price} ₽.\n\n"
-        "Оплату подтверждает администратор вручную. Когда подключим онлайн-оплату, "
-        "поднятие будет включаться автоматически.",
+        "💳 Онлайн-оплата ещё подключается.\n\n"
+        "Заявка передана администратору: он подтвердит поступление, и продвижение включится.",
         kb_back(),
     )
 

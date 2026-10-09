@@ -1279,3 +1279,12 @@ def mark_payment_cancelled(payment_id: int) -> bool:
             (payment_id,),
         )
         return cur.fetchone() is not None
+
+
+def set_payment_external_id(payment_id: int, external_id: str) -> None:
+    """Сохраняет идентификатор платежа у провайдера (id платежа ЮKassa)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE payments SET external_id = %s WHERE payment_id = %s",
+            (external_id, payment_id),
+        )
