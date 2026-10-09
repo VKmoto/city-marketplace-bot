@@ -190,6 +190,32 @@ def test_too_long_contact_is_rejected(monkeypatch, fake_redis):
     assert "255" in api.update_message.await_args.args[1]
 
 
+def test_long_contact_is_rejected_when_creating(monkeypatch, fake_redis):
+    """Длинный контакт раньше падал в БД, и продавец не получал ответа."""
+    api = AsyncMock()
+    fsm.clear(SELLER_ID)
+    fsm.set_msg_id(SELLER_ID, "m-11")
+    fsm.set_state(SELLER_ID, S.SELLER_CONTACT)
+
+    _run(seller.on_message(_message("x" * 300), api))
+
+    assert "255" in api.update_message.await_args.args[1]
+    # состояние не изменилось — ждём корректный контакт
+    assert fsm.get_state(SELLER_ID)[0] == S.SELLER_CONTACT
+
+
+def test_valid_contact_passes(monkeypatch, fake_redis):
+    api = AsyncMock()
+    fsm.clear(SELLER_ID)
+    fsm.set_msg_id(SELLER_ID, "m-12")
+    fsm.set_state(SELLER_ID, S.SELLER_CONTACT)
+
+    _run(seller.on_message(_message("+7 999 000-00-00"), api))
+
+    assert fsm.get_state(SELLER_ID)[0] == S.SELLER_PHOTOS
+    assert fsm.get_state(SELLER_ID)[1]["contact_info"] == "+7 999 000-00-00"
+
+
 def test_failed_post_update_is_reported(monkeypatch, fake_redis):
     updates, _, _ = _setup(monkeypatch)
     api = AsyncMock()

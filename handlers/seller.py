@@ -475,6 +475,10 @@ async def _request_promotion(
     )
 
 
+# Ограничение колонки contact_info VARCHAR(255): проверяем до вставки в БД,
+# иначе psycopg2 падает с DataError и продавец не понимает, что произошло.
+MAX_CONTACT_LENGTH = 255
+
 EDIT_PROMPTS = {
     S.SELLER_EDIT_TITLE: ("title", "Напиши новое название объявления (3–100 символов):"),
     S.SELLER_EDIT_PRICE: ("price", "Напиши новую цену числом (или «бесплатно»):"),
@@ -550,8 +554,8 @@ def _validate_edit(field: str, text: str):
     if field == "contact_info":
         if len(text) < 3:
             return None, "Контакт слишком короткий."
-        if len(text) > 255:
-            return None, "Контакт слишком длинный: максимум 255 символов."
+        if len(text) > MAX_CONTACT_LENGTH:
+            return None, f"Контакт слишком длинный: максимум {MAX_CONTACT_LENGTH} символов."
         return text, None
     return None, "Это поле нельзя изменить."
 
@@ -713,6 +717,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             await edit(
                 msg_id, api,
                 "❌ Контакт слишком короткий. Напиши ещё раз (минимум 3 символа):",
+                kb_back(),
+            )
+            return
+        if len(text) > MAX_CONTACT_LENGTH:
+            # Раньше длинный контакт падал в БД (DataError) и продавец не получал ответа.
+            await edit(
+                msg_id, api,
+                f"❌ Контакт слишком длинный: максимум {MAX_CONTACT_LENGTH} символов. "
+                "Напиши короче:",
                 kb_back(),
             )
             return

@@ -141,7 +141,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 191 тест
+python -m pytest        # 193 теста
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,
