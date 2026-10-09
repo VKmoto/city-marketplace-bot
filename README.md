@@ -24,7 +24,8 @@ middlewares/      # проверка секрета вебхука, rate limiter
 utils/            # fsm (Redis), worker (потоки апдейтов), common (хелперы MAX API),
                   # notify (уведомления и тихий режим), audit (журнал действий),
                   # payments (подписи ЮMoney/ЮKassa, продвижение), search_parser
-tools/            # check_connections.py — диагностика подключений к БД и Redis
+tools/            # check_connections.py — диагностика БД, Redis и TLS до MAX API
+certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
 ```
 
 ## Запуск локально

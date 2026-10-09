@@ -169,6 +169,68 @@ def check_redis(info: dict) -> bool:
         return False
 
 
+def check_max_api() -> bool:
+    """Проверяет доступ до MAX Bot API — чаще всего падает именно проверка сертификата."""
+    import json as _json
+    import ssl as _ssl
+    import urllib.error
+    import urllib.request
+
+    from utils.tls import build_ssl_context, ca_common_names
+
+    print("\n=== MAX Bot API ===")
+    host = os.getenv("MAX_API_BASE", "https://platform-api2.max.ru")
+    parsed = urlparse(host)
+    hostname = parsed.hostname or "platform-api2.max.ru"
+
+    ctx = build_ssl_context()
+    names = ca_common_names(ctx)
+    ministries = [n for n in names if "Russian Trusted" in n]
+    if ministries:
+        print(f"[1] сертификаты Минцифры загружены: {', '.join(ministries)}")
+    else:
+        print(
+            "[1] сертификаты Минцифры НЕ найдены в контексте\n"
+            "    → положите russian_trusted_root_ca.pem в certs/ "
+            "или укажите путь в EXTRA_CA_BUNDLE"
+        )
+
+    try:
+        with socket.create_connection((hostname, 443), timeout=TIMEOUT) as raw:
+            with ctx.wrap_socket(raw, server_hostname=hostname) as tls:
+                print(f"[2] TLS до {hostname}: OK ({tls.version()})")
+    except _ssl.SSLCertVerificationError as exc:
+        print(
+            f"[2] TLS до {hostname}: сертификат не проверен — {exc}\n"
+            "    → это и есть ошибка 'unable to get local issuer certificate': "
+            "нет корневого сертификата НУЦ Минцифры"
+        )
+        return False
+    except OSError as exc:
+        print(f"[2] TLS до {hostname}: нет соединения ({exc})")
+        return False
+
+    token = (os.getenv("MAX_BOT_TOKEN") or "").strip()
+    if not token:
+        print("[3] MAX_BOT_TOKEN не задан — запрос /me пропускаю")
+        return True
+
+    request = urllib.request.Request(
+        f"{host.rstrip('/')}/me", headers={"Authorization": token}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT, context=ctx) as resp:
+            data = _json.load(resp)
+        name = data.get("name") or data.get("username") or data.get("user_id") or "—"
+        print(f"[3] GET /me: OK, бот: {name}")
+        return True
+    except urllib.error.HTTPError as exc:
+        print(f"[3] GET /me: HTTP {exc.code} — проверьте MAX_BOT_TOKEN")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[3] GET /me: {type(exc).__name__}: {exc}")
+    return False
+
+
 def main() -> int:
     load_env()
     print("=== PostgreSQL ===")
@@ -176,13 +238,16 @@ def main() -> int:
     pg_ok = bool(pg) and check_dns(pg) and check_tcp(pg) and check_postgres(pg)
 
     print("\n=== Redis ===")
-    rd = parse("REDIS_URL", ("redis", "rediss"))
+    rd = parse("REDIS_URL", ("redis", "redis+sentinel"))
     rd_ok = bool(rd) and check_dns(rd) and check_tcp(rd) and check_redis(rd)
+
+    max_ok = check_max_api()
 
     print("\n=== ИТОГ ===")
     print(f"PostgreSQL: {'OK' if pg_ok else 'ПРОБЛЕМА'}")
     print(f"Redis:      {'OK' if rd_ok else 'ПРОБЛЕМА'}")
-    return 0 if (pg_ok and rd_ok) else 1
+    print(f"MAX Bot API:{' OK' if max_ok else ' ПРОБЛЕМА'}")
+    return 0 if (pg_ok and rd_ok and max_ok) else 1
 
 
 if __name__ == "__main__":

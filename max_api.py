@@ -12,6 +12,7 @@ from typing import Optional
 import aiohttp
 
 from config import MAX_API_BASE
+from utils.tls import build_ssl_context
 
 logger = logging.getLogger("bot.api")
 
@@ -26,6 +27,8 @@ class MaxAPI:
             self._session = aiohttp.ClientSession(
                 headers={"Authorization": self.token},
                 timeout=aiohttp.ClientTimeout(total=15),
+                # MAX использует сертификат НУЦ Минцифры: без него проверка TLS падает
+                connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
             )
         return self._session
 

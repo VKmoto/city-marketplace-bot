@@ -27,6 +27,7 @@ from config import (
     YOOKASSA_SHOP_ID,
     YOOMONEY_NOTIFICATION_SECRET,
 )
+from utils.tls import build_ssl_context
 
 logger = logging.getLogger("bot.payments")
 
@@ -201,7 +202,8 @@ async def create_yookassa_payment(
     headers = {"Idempotence-Key": str(uuid.uuid4())}
     try:
         async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=15)
+            timeout=aiohttp.ClientTimeout(total=15),
+            connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
         ) as session:
             async with session.post(
                 f"{YOOKASSA_API_BASE}/payments", json=body, auth=auth, headers=headers
@@ -223,7 +225,8 @@ async def fetch_yookassa_payment(external_id: str) -> Optional[dict]:
         return None
     try:
         async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=15)
+            timeout=aiohttp.ClientTimeout(total=15),
+            connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
         ) as session:
             async with session.get(
                 f"{YOOKASSA_API_BASE}/payments/{external_id}", auth=auth
