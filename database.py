@@ -160,7 +160,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_reports_listing_reporter ON reports(listing
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_external ON payments(external_id);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_listings_promoted ON listings(is_promoted, promoted_until);
+-- Индекс по listings(is_promoted, promoted_until) создаётся отдельно, ПОСЛЕ миграции:
+-- на существующей базе CREATE TABLE IF NOT EXISTS колонку promoted_until не добавляет,
+-- и индекс по ней в этом блоке упал бы (column "promoted_until" does not exist).
 """
 
 
@@ -235,6 +237,15 @@ def init_db() -> None:
                 "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider VARCHAR(30) DEFAULT 'manual'"
             )
             cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP")
+            # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
+            # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
+            # создаётся раньше, чем появится колонка.
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_listings_promoted
+                ON listings(is_promoted, promoted_until)
+                """
+            )
         conn.commit()
         logger.info("Схема БД инициализирована")
     except Exception:
