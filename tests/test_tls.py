@@ -42,6 +42,28 @@ def test_context_contains_ministry_certificates():
     assert "Russian Trusted Sub CA" in names
 
 
+def test_embedded_root_ca_is_valid_and_matches():
+    """Сертификат вшит в код — страховка, если каталог certs/ не попал в сборку."""
+    from utils import root_ca
+
+    der = ssl.PEM_cert_to_DER_cert(root_ca.ROOT_CA_PEM)
+    assert hashlib.sha256(der).hexdigest().upper() == ROOT_CA_SHA256
+    assert root_ca.ROOT_CA_SHA256 == ROOT_CA_SHA256
+
+
+def test_context_works_without_certs_directory(monkeypatch):
+    monkeypatch.delenv("EXTRA_CA_BUNDLE", raising=False)
+    monkeypatch.setattr(tls, "DEFAULT_CA_DIR", Path("C:/нет-такого-каталога"))
+    names = tls.ca_common_names(tls.build_ssl_context())
+    assert "Russian Trusted Root CA" in names
+
+
+def test_tls_probe_reports_failure_for_unreachable_host():
+    ok, detail = tls.check_max_api_tls(host="localhost", timeout=2.0)
+    assert ok is False
+    assert detail
+
+
 # ==================== Поиск файлов сертификатов ====================
 
 def test_default_dir_is_used(monkeypatch):

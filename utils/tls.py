@@ -6,23 +6,26 @@ MAX Bot API (`platform-api2.max.ru`) использует сертификат, 
 
     SSLCertVerificationError: unable to get local issuer certificate
 
-Корневой и промежуточный сертификаты лежат в каталоге `certs/` и добавляются в
-SSL-контекст, которым пользуются клиенты MAX и платёжного провайдера.
-
-Свой путь можно задать переменной `EXTRA_CA_BUNDLE` (файл или каталог) — например,
-если сертификаты уже установлены в систему контейнера.
+Корневой сертификат **вшит в код** (`utils/root_ca.py`), поэтому исправление работает
+даже если каталог `certs/` не попал в сборку. Дополнительно подхватываются файлы из
+`certs/` или из пути `EXTRA_CA_BUNDLE` (файл или каталог) — например, если сертификаты
+Минцифры уже установлены в системе контейнера.
 """
 import logging
 import os
+import socket
 import ssl
 from pathlib import Path
 from typing import Optional
+
+from utils.root_ca import ROOT_CA_PEM
 
 logger = logging.getLogger("bot.tls")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CA_DIR = PROJECT_ROOT / "certs"
 _CA_SUFFIXES = (".pem", ".crt", ".cer")
+_logged_once = False
 
 
 def ca_files() -> list[Path]:
@@ -43,14 +46,32 @@ def ca_files() -> list[Path]:
 
 
 def build_ssl_context(base: Optional[ssl.SSLContext] = None) -> ssl.SSLContext:
-    """Системные доверенные центры плюс сертификаты из certs/ (или EXTRA_CA_BUNDLE)."""
+    """Системные доверенные центры + вшитый корневой сертификат Минцифры + certs/."""
+    global _logged_once
     ctx = base if base is not None else ssl.create_default_context()
+
+    bundled_ok = True
+    try:
+        ctx.load_verify_locations(cadata=ROOT_CA_PEM)
+    except ssl.SSLError:
+        bundled_ok = False
+        logger.exception("Не удалось загрузить вшитый корневой сертификат НУЦ Минцифры")
+
+    extra: list[str] = []
     for path in ca_files():
         try:
             ctx.load_verify_locations(cafile=str(path))
-            logger.debug("Добавлен доверенный сертификат: %s", path.name)
+            extra.append(path.name)
         except (ssl.SSLError, OSError):
             logger.exception("Не удалось загрузить сертификат %s", path)
+
+    if not _logged_once:
+        _logged_once = True
+        logger.info(
+            "Доверенные сертификаты: вшитый корневой НУЦ Минцифры %s%s",
+            "загружен" if bundled_ok else "НЕ ЗАГРУЖЕН",
+            f", дополнительно: {', '.join(extra)}" if extra else "",
+        )
     return ctx
 
 
@@ -64,3 +85,27 @@ def ca_common_names(ctx: Optional[ssl.SSLContext] = None) -> list[str]:
                 if key == "commonName":
                     names.append(value)
     return sorted(set(names))
+
+
+def check_max_api_tls(
+    host: str = "platform-api2.max.ru", timeout: float = 10.0
+) -> tuple[bool, str]:
+    """Проверяет TLS до MAX Bot API нашими сертификатами.
+
+    Возвращает (успех, пояснение). Вызывается при старте, чтобы в логе было видно,
+    работает ли проверка сертификата, — это самая частая причина «вебхук: FAIL».
+    """
+    ctx = build_ssl_context()
+    try:
+        with socket.create_connection((host, 443), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                return True, f"{host}: TLS {tls.version()} — сертификат проверен"
+    except ssl.SSLCertVerificationError as exc:
+        loaded = ", ".join(ca_common_names(ctx)[:5])
+        return False, (
+            f"сертификат {host} не проверен ({exc}). "
+            f"Загруженные центры: {loaded or 'нет'}. "
+            "Если среди них нет Russian Trusted Root CA — развёрнут старый код"
+        )
+    except OSError as exc:
+        return False, f"нет соединения с {host}:443 ({exc})"

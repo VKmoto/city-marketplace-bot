@@ -25,6 +25,7 @@ from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
+from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
 
 logger = logging.getLogger("bot")
@@ -225,9 +226,20 @@ async def on_startup(app: web.Application) -> None:
     workers.start()
     app["workers"] = workers
 
+    # Самопроверка TLS: в логе сразу видно, проходит ли проверка сертификата MAX
+    tls_ok, tls_detail = await asyncio.to_thread(check_max_api_tls)
+    (logger.info if tls_ok else logger.error)("Проверка TLS до MAX Bot API: %s", tls_detail)
+
     webhook_full = f"{WEBHOOK_URL.rstrip('/')}/webhook"
     ok = await api.set_webhook(webhook_full, WEBHOOK_SECRET)
-    logger.info("Вебхук %s: %s", webhook_full, "OK" if ok else "FAIL")
+    if ok:
+        logger.info("Вебхук %s: OK", webhook_full)
+    else:
+        logger.error(
+            "Вебхук %s: FAIL. Если в ошибке CERTIFICATE_VERIFY_FAILED — "
+            "см. docs/AMVERA-DEPLOY.md, раздел 3 (сертификаты НУЦ Минцифры)",
+            webhook_full,
+        )
 
     _start_background_tasks()
 
