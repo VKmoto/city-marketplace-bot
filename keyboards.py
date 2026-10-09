@@ -148,11 +148,24 @@ def kb_moderation(
     ])
 
 
-def kb_moderator_menu() -> dict:
-    return inline_kb([
+def kb_moderator_menu(has_multiple_channels: bool = False) -> dict:
+    rows: list[list[tuple[str, str]]] = [
         [("📋 Модерация", "modq_open"), ("📊  Статистика", "mod_stats")],
         [("📢  Мой канал", "mod_channel"), ("⚙️  Настройки", "mod_settings")],
-    ])
+    ]
+    if has_multiple_channels:
+        rows.append([("🔀 Сменить канал", "mod_switch")])
+    return inline_kb(rows)
+
+
+def kb_moderator_channels(channels: list[dict]) -> dict:
+    """Выбор канала для модератора, который ведёт несколько каналов."""
+    rows: list[list[tuple[str, str]]] = []
+    for ch in _cap(channels):
+        mark = "⏸ " if ch.get("is_paused") else ""
+        rows.append([(f"{mark}{ch['title']} — {ch['city']}", f"mod_ch:{ch['channel_id']}")])
+    rows.append([("⬅️  В меню", "mod_menu")])
+    return inline_kb(rows)
 
 
 def kb_moderator_channel() -> dict:

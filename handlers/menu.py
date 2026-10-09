@@ -5,6 +5,7 @@ from max_api import MaxAPI
 from models import is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
+from utils.common import render, send_new
 
 logger = logging.getLogger("bot.menu")
 
@@ -33,11 +34,14 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
     if not user_id:
         return
     fsm.clear(user_id)
-    await api.send_message(
-        user_id=user_id,
-        text="👋  Привет! Я бот городской барахолки.\nВыбери, что хочешь сделать:",
-        attachments=[_menu_keyboard(user_id)],
+    # Запоминаем mid меню: дальше экраны редактируют это же сообщение, а не плодят новые.
+    new_id = await send_new(
+        user_id, api,
+        "👋  Привет! Я бот городской барахолки.\nВыбери, что хочешь сделать:",
+        _menu_keyboard(user_id),
     )
+    if new_id:
+        fsm.set_msg_id(user_id, new_id)
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -47,8 +51,5 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     if not user_id:
         return
     if payload == "start_menu":
-        await api.send_message(
-            user_id=user_id,
-            text="Выбери раздел:",
-            attachments=[_menu_keyboard(user_id)],
-        )
+        _, _, msg_id = fsm.get_state(user_id)
+        await render(user_id, api, msg_id, "Выбери раздел:", _menu_keyboard(user_id))
