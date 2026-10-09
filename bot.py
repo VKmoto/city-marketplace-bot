@@ -49,6 +49,77 @@ async def handle_webhook(request: web.Request) -> web.Response:
     return web.Response(status=200, text="ok")
 
 
+async def handle_payment_notification(request: web.Request) -> web.Response:
+    """HTTP-уведомление платёжного провайдера (ЮMoney / ЮKassa).
+
+    Подпись проверяем сразу (это быстро и без БД), а работу с базой отдаём воркеру,
+    чтобы синхронные запросы не блокировали сервер.
+    """
+    from utils import payments
+
+    provider = request.match_info.get("provider", "")
+    data: dict = {}
+    try:
+        data = dict(await request.post())
+    except Exception:
+        logger.debug("Уведомление %s пришло не формой", provider)
+    if not data:
+        try:
+            payload = await request.json()
+            data = dict(payload) if isinstance(payload, dict) else {}
+        except Exception:
+            data = {}
+
+    if not payments.check_notification(provider, data):
+        logger.warning("Отклонено уведомление от %s: подпись не совпала", provider)
+        return web.Response(status=403, text="bad signature")
+
+    request.app["workers"].submit(process_payment_notification, provider, data)
+    return web.Response(text="OK")
+
+
+async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -> None:
+    """Выполняется в потоке-воркере: подтверждает оплату и включает продвижение."""
+    from utils import payments
+    from models import (
+        activate_promotion,
+        get_payment_by_external_id,
+        mark_payment_succeeded,
+    )
+
+    if not payments.should_activate(provider, data):
+        # предварительная проверка заказа (checkOrder в старом протоколе ЮKassa)
+        logger.info("Уведомление %s не подтверждает оплату — пропускаю", provider)
+        return
+
+    external_id = payments.extract_external_id(provider, data)
+    payment = get_payment_by_external_id(external_id) if external_id else None
+    if not payment:
+        logger.warning("Платёж по external_id=%s не найден", external_id)
+        return
+
+    amount = payments.extract_amount(provider, data)
+    if amount is not None and float(payment["amount"]) != float(amount):
+        logger.error(
+            "Сумма в уведомлении (%s) не совпала с заявкой #%s (%s)",
+            amount, payment["payment_id"], payment["amount"],
+        )
+        return
+
+    if mark_payment_succeeded(payment["payment_id"]):
+        days = payment.get("days") or 0
+        if days > 0:
+            activate_promotion(payment["listing_id"], days)
+        logger.info("Оплата подтверждена (%s), заявка #%s", provider, payment["payment_id"])
+        try:
+            await api.send_message(
+                user_id=payment["user_id"],
+                text=f"⭐ Оплата получена: объявление поднято в каталоге на {days} дн.",
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить продавца об оплате")
+
+
 def _extract_user_id(update: dict):
     for path in (
         ("callback", "user", "user_id"),
@@ -152,8 +223,8 @@ def _maintenance_thread() -> None:
 
 
 async def _maintenance_loop() -> None:
-    """Раз в сутки: предупреждаем о скором снятии объявлений и удаляем просроченные."""
-    from models import autodelete_old_listings
+    """Раз в сутки: предупреждаем о скором снятии, удаляем просроченные, снимаем продвижение."""
+    from models import autodelete_old_listings, expire_promotions
 
     api = MaxAPI(BOT_TOKEN)
     try:
@@ -161,7 +232,8 @@ async def _maintenance_loop() -> None:
             try:
                 await _warn_about_expiring(api)
                 n = autodelete_old_listings()
-                logger.info("Автоудаление: %s", n)
+                expired = expire_promotions()
+                logger.info("Автоудаление: %s, снято продвижение: %s", n, expired)
             except Exception:
                 logger.exception("Ошибка обслуживания объявлений")
             await asyncio.sleep(DAY_SECONDS)
@@ -243,6 +315,7 @@ async def _hourly_summary_loop() -> None:
 def create_app() -> web.Application:
     app = web.Application()
     app.router.add_post("/webhook", handle_webhook)
+    app.router.add_post("/payments/{provider}", handle_payment_notification)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)

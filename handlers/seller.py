@@ -5,9 +5,12 @@ import logging
 from typing import Optional
 
 from config import (
+    ADMIN_USER_ID,
     MAX_CITIES_PER_LISTING,
     MAX_PHOTOS_PER_LISTING,
     MAX_LISTINGS_PER_SELLER,
+    PROMOTION_ENABLED,
+    PROMOTION_PRICES,
 )
 from max_api import MaxAPI
 from models import (
@@ -30,6 +33,8 @@ from models import (
     get_listing_channel_ids,
     get_listing_post_targets,
     update_listing_field,
+    create_payment,
+    get_pending_payment_for_listing,
     log_action,
 )
 from keyboards import (
@@ -41,6 +46,7 @@ from keyboards import (
     kb_listing_preview,
     kb_listing_manage,
     kb_listing_edit_fields,
+    kb_promo_durations,
     kb_back,
     inline_kb,
 )
@@ -341,6 +347,26 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _start_field_edit(user_id, api, msg_id, lid, field)
         return
 
+    # ---------- ПРОДВИЖЕНИЕ ОБЪЯВЛЕНИЯ ----------
+    if payload.startswith("promo_menu:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        await _render_promo_durations(user_id, api, msg_id, lid)
+        return
+
+    if payload.startswith("promo:"):
+        parts = payload.split(":")
+        if len(parts) != 3:
+            return
+        try:
+            lid, days = int(parts[1]), int(parts[2])
+        except ValueError:
+            return
+        await _request_promotion(user_id, api, msg_id, lid, days)
+        return
+
     if payload.startswith("mydel:"):
         try:
             lid = int(payload.split(":", 1)[1])
@@ -364,6 +390,89 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             mark_listing_sold(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
+
+
+async def _render_promo_durations(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    """Продавец выбирает, на сколько дней поднять объявление."""
+    if not PROMOTION_ENABLED:
+        await render(user_id, api, msg_id, "⬆️ Платное продвижение пока не подключено.", kb_back())
+        return
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        return
+    if listing["status"] not in ("active", "pending"):
+        await render(
+            user_id, api, msg_id,
+            "Поднять можно только актуальное объявление — не проданное и не удалённое.",
+            kb_back(),
+        )
+        return
+    pending = get_pending_payment_for_listing(listing_id)
+    if pending:
+        await render(
+            user_id, api, msg_id,
+            f"Заявка на продвижение уже создана: {pending['days']} дн. за {pending['amount']} ₽.\n"
+            "Ждёт подтверждения оплаты администратором.",
+            kb_back(),
+        )
+        return
+    await render(
+        user_id, api, msg_id,
+        "⬆️ Поднять объявление в каталоге\n\nНа сколько дней?",
+        kb_promo_durations(listing_id, PROMOTION_PRICES),
+    )
+
+
+async def _request_promotion(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int, days: int
+) -> None:
+    """Создаёт заявку на продвижение: оплату подтверждает админ (пока нет провайдера)."""
+    if not PROMOTION_ENABLED:
+        await render(user_id, api, msg_id, "⬆️ Платное продвижение пока не подключено.", kb_back())
+        return
+    price = PROMOTION_PRICES.get(days)
+    if price is None:
+        return
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        return
+    if get_pending_payment_for_listing(listing_id):
+        await render(user_id, api, msg_id, "Заявка уже создана и ждёт подтверждения оплаты.", kb_back())
+        return
+
+    payment_id = create_payment(listing_id, user_id, price, days)
+    log_action(
+        user_id, audit.ACTION_PROMO_REQUEST, "listing", listing_id,
+        details=f"{days} дн. за {price} ₽ (заявка #{payment_id})",
+    )
+
+    if ADMIN_USER_ID:
+        try:
+            await api.send_message(
+                user_id=ADMIN_USER_ID,
+                text=(
+                    "💰 Новая заявка на продвижение\n\n"
+                    f"📦 {listing['title']}\n"
+                    f"⬆️ {days} дн. · {price} ₽\n"
+                    f"👤 Продавец: {user_id}\n"
+                    f"🆔 Заявка #{payment_id}"
+                ),
+                attachments=[inline_kb([[("💰 Открыть платежи", "admin_payments")]])],
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить админа о заявке на продвижение")
+
+    await render(
+        user_id, api, msg_id,
+        f"⬆️ Заявка создана: {days} дн. за {price} ₽.\n\n"
+        "Оплату подтверждает администратор вручную. Когда подключим онлайн-оплату, "
+        "поднятие будет включаться автоматически.",
+        kb_back(),
+    )
 
 
 EDIT_PROMPTS = {
@@ -777,7 +886,7 @@ async def _render_listing_manage(
     text += f"\n📊  Статус: {listing['status']}"
     if note:
         text = f"{note}\n\n{text}"
-    kb = kb_listing_manage(listing_id)
+    kb = kb_listing_manage(listing_id, promotion=PROMOTION_ENABLED)
     attachments = photos_to_attachments(photos) + [kb]
     if msg_id:
         await api.update_message(msg_id, text, attachments=attachments)

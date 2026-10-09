@@ -40,6 +40,11 @@ from models import (
     is_user_blocked,
     set_user_blocked,
     get_user,
+    list_pending_payments,
+    get_payment,
+    mark_payment_succeeded,
+    mark_payment_cancelled,
+    activate_promotion,
     get_stats_global,
     get_stats_for_channel,
     get_listing_photos,
@@ -65,6 +70,8 @@ from keyboards import (
     kb_reports,
     kb_report_card,
     kb_user_card,
+    kb_payments,
+    kb_payment_card,
     kb_back,
     inline_kb,
     kb_channel_header,
@@ -520,6 +527,29 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _render_user_card(user_id, api, msg_id, target)
         return
 
+    # === ПЛАТЕЖИ И ПРОДВИЖЕНИЕ ===
+    if payload == "admin_payments":
+        await _render_payments(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_pay:"):
+        payment_id = _int_tail(payload)
+        if payment_id is not None:
+            await _render_payment_card(user_id, api, msg_id, payment_id)
+        return
+
+    if payload.startswith("admin_pay_ok:"):
+        payment_id = _int_tail(payload)
+        if payment_id is not None:
+            await _confirm_payment(user_id, api, msg_id, payment_id)
+        return
+
+    if payload.startswith("admin_pay_no:"):
+        payment_id = _int_tail(payload)
+        if payment_id is not None:
+            await _cancel_payment(user_id, api, msg_id, payment_id)
+        return
+
     # === ЖУРНАЛ ДЕЙСТВИЙ ===
     if payload == "admin_audit":
         rows = get_audit_log(limit=15)
@@ -654,6 +684,93 @@ async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) 
         )
     except Exception:
         logger.exception("Не удалось уведомить продавца %s", listing.get("seller_id"))
+
+
+async def _render_payments(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    rows = list_pending_payments(limit=10)
+    if not rows:
+        await edit(msg_id, api, "💰 Заявок на оплату нет.", kb_admin_menu())
+        return
+    await edit(msg_id, api, f"💰 Заявки на продвижение ({len(rows)}):", kb_payments(rows))
+
+
+async def _render_payment_card(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
+) -> None:
+    payment = get_payment(payment_id)
+    if not payment:
+        await _render_payments(user_id, api, msg_id)
+        return
+    listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
+    text = (
+        f"💰 Заявка #{payment_id}\n\n"
+        f"📦 {listing['title'] if listing else 'объявление удалено'}\n"
+        f"⬆️ Срок: {payment.get('days')} дн.\n"
+        f"💵 Сумма: {payment.get('amount')} ₽\n"
+        f"👤 Продавец: {payment.get('user_id')}\n"
+        f"📊  Статус: {payment.get('status')}\n"
+        f"🆔 Идентификатор: {payment.get('external_id')}"
+    )
+    await edit(msg_id, api, text, kb_payment_card(payment_id))
+
+
+async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) -> None:
+    seller_id = payment.get("user_id")
+    if not seller_id:
+        return
+    listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
+    title = listing["title"] if listing else "объявление"
+    if activated:
+        text = (
+            f"⭐ Оплата подтверждена: объявление «{title}» поднято в каталоге "
+            f"на {payment.get('days')} дн."
+        )
+    else:
+        text = (
+            f"❌ Заявка на продвижение объявления «{title}» отклонена.\n"
+            "Если это ошибка — напиши администратору."
+        )
+    try:
+        await api.send_message(user_id=seller_id, text=text)
+    except Exception:
+        logger.exception("Не удалось уведомить продавца %s о продвижении", seller_id)
+
+
+async def _confirm_payment(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
+) -> None:
+    """Подтверждает оплату и включает продвижение (идемпотентно)."""
+    payment = get_payment(payment_id)
+    if not payment:
+        await _render_payments(user_id, api, msg_id)
+        return
+    if not mark_payment_succeeded(payment_id):
+        await edit(msg_id, api, "Эта заявка уже обработана.", kb_payment_card(payment_id))
+        return
+    days = payment.get("days") or 0
+    if days > 0:
+        activate_promotion(payment["listing_id"], days)
+    log_action(
+        user_id, audit.ACTION_PROMO_ACTIVATED, "listing", payment["listing_id"],
+        details=f"заявка #{payment_id}, {days} дн.",
+    )
+    await _notify_seller_promotion(api, payment, activated=True)
+    await _render_payments(user_id, api, msg_id)
+
+
+async def _cancel_payment(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
+) -> None:
+    if not mark_payment_cancelled(payment_id):
+        await edit(msg_id, api, "Эта заявка уже обработана.", kb_payment_card(payment_id))
+        return
+    payment = get_payment(payment_id) or {}
+    log_action(
+        user_id, audit.ACTION_PAYMENT_CANCELLED, "listing", payment.get("listing_id"),
+        details=f"заявка #{payment_id}",
+    )
+    await _notify_seller_promotion(api, payment, activated=False)
+    await _render_payments(user_id, api, msg_id)
 
 
 async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None:

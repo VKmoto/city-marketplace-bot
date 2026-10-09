@@ -97,11 +97,42 @@ def kb_listing_preview() -> dict:
     ])
 
 
-def kb_listing_manage(listing_id: int) -> dict:
-    return inline_kb([
+def kb_listing_manage(listing_id: int, promotion: bool = False) -> dict:
+    rows: list[list[tuple[str, str]]] = [
         [("✏️  Редактировать", f"editf_menu:{listing_id}"), ("🗑 Удалить", f"mydel:{listing_id}")],
         [("✅ Продано", f"mysold:{listing_id}")],
-        [("⬅️  К списку", "my_listings")],
+    ]
+    if promotion:
+        rows.insert(0, [("⬆️ Поднять объявление", f"promo_menu:{listing_id}")])
+    rows.append([("⬅️  К списку", "my_listings")])
+    return inline_kb(rows)
+
+
+def kb_promo_durations(listing_id: int, prices: dict) -> dict:
+    """Сроки продвижения: подпись кнопки уже содержит цену."""
+    rows: list[list[tuple[str, str]]] = [
+        [(f"⬆️ {days} дн. — {price} ₽", f"promo:{listing_id}:{days}")]
+        for days, price in sorted(prices.items())
+    ]
+    rows.append([("⬅️  Назад", f"myedit:{listing_id}")])
+    return inline_kb(rows)
+
+
+def kb_payments(payments: list[dict]) -> dict:
+    """Заявки на оплату продвижения (админ)."""
+    rows: list[list[tuple[str, str]]] = []
+    for p in _cap(payments):
+        title = p.get("listing_title") or f"объявление #{p.get('listing_id')}"
+        rows.append([(f"💰 {title} · {p.get('amount')} ₽"[:60], f"admin_pay:{p['payment_id']}")])
+    rows.append([("⬅️  В меню", "admin_menu")])
+    return inline_kb(rows)
+
+
+def kb_payment_card(payment_id: int) -> dict:
+    return inline_kb([
+        [("✅ Подтвердить оплату", f"admin_pay_ok:{payment_id}")],
+        [("❌ Отклонить заявку", f"admin_pay_no:{payment_id}")],
+        [("⬅️  К платежам", "admin_payments")],
     ])
 
 
@@ -145,6 +176,7 @@ def kb_admin_menu() -> dict:
         [("📢  Каналы", "admin_channels"), ("🗂 Категории", "admin_cats")],
         [("👤  Модераторы", "admin_mods"), ("👥  Пользователи", "admin_users")],
         [("🚩 Жалобы", "admin_reports"), ("📜 Журнал действий", "admin_audit")],
+        [("💰 Платежи", "admin_payments")],
         [("⚙️  Настройки", "admin_settings")],
     ])
 

@@ -27,6 +27,13 @@ def _env_int(name: str, default: int) -> int:
         raise RuntimeError(f"{name} должен быть целым числом, а сейчас '{raw}'") from exc
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on", "да")
+
+
 # === Опциональные с дефолтами ===
 PORT = _env_int("PORT", 80)
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -91,6 +98,19 @@ MAX_CITIES_PER_LISTING = 5           # лимит городов на одно �
 MAX_PHOTOS_PER_LISTING = 5           # лимит фото на объявление
 LISTING_AUTODELETE_DAYS = 30         # автоудаление через 30 дней
 LISTING_EXPIRY_WARNING_DAYS = 3      # за сколько дней предупреждать продавца
+
+# === Продвижение и оплата ===
+# Пока платёжный провайдер не подключён, оплату подтверждает админ вручную:
+# продавец создаёт заявку, админ нажимает «Подтвердить оплату» — продвижение включается.
+# Когда появится PAYMENT_PROVIDER, тот же контур заработает автоматически
+# через HTTP-уведомления провайдера (эндпоинт /payments/<provider>).
+PROMOTION_ENABLED = _env_bool("PROMOTION_ENABLED", True)
+PROMOTION_PRICES = {3: 99, 7: 199, 30: 599}   # дней: цена, ₽
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yoomoney | yookassa
+# Секреты провайдеров (нужны только при включённой автоматической оплате)
+YOOMONEY_NOTIFICATION_SECRET = os.getenv("YOOMONEY_NOTIFICATION_SECRET", "")
+YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "")
+YOOKASSA_PAYMENT_PASSWORD = os.getenv("YOOKASSA_PAYMENT_PASSWORD", "")
 LISTINGS_PER_PAGE = 5                # объявлений на страницу каталога
 MODERATION_QUEUE_ALERT = 5           # напоминание модератору, если очередь > 5
 ADMIN_HOURLY_SUMMARY = True          # присылать админу сводку раз в час

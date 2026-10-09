@@ -33,6 +33,7 @@ CALLBACK_ROUTES = [
     ("listing_edit", "seller"),
     ("listing_cancel", "seller"),
     ("editf", "seller"),
+    ("promo", "seller"),
     ("myedit:", "seller"),
     ("mydel:", "seller"),
     ("mysold:", "seller"),

@@ -13,7 +13,7 @@
 - **MAX Bot API** (`platform-api2.max.ru`) — вебхуки, сообщения, inline-клавиатуры, закрепы.
 
 ```
-bot.py            # aiohttp-сервер: /webhook, фоновые задачи (обслуживание, часовая сводка)
+bot.py            # aiohttp-сервер: /webhook, /payments/<provider>, фоновые задачи
 max_api.py        # тонкий асинхронный клиент MAX Bot API (ретраи, нормализация ошибок)
 config.py         # конфиг из переменных окружения + валидация
 database.py       # пул psycopg2 + схема БД (миграции message_id, is_blocked, expiry_warned_at)
@@ -23,7 +23,7 @@ handlers/         # router, menu, seller, buyer, moderator, admin, relay
 middlewares/      # проверка секрета вебхука, rate limiter (Redis, sliding window)
 utils/            # fsm (Redis), worker (потоки апдейтов), common (хелперы MAX API),
                   # notify (уведомления и тихий режим), audit (журнал действий),
-                  # search_parser
+                  # payments (подписи ЮMoney/ЮKassa, продвижение), search_parser
 tools/            # check_connections.py — диагностика подключений к БД и Redis
 ```
 
@@ -141,7 +141,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 169 тестов
+python -m pytest        # 191 тест
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,
@@ -150,7 +150,7 @@ python -m pytest        # 169 тестов
 несколько каналов у модератора и проверки прав, владельца канала и его команду,
 журнал действий, уведомления с тихим режимом, жалобы и авто-паузу, блокировку
 продавца, правку объявления с обновлением поста, предупреждение об истечении срока,
-пул воркеров апдейтов.
+продвижение и подписи платёжных уведомлений, пул воркеров апдейтов.
 
 Что не покрыто: SQL из `models.py` и пул `database.py` — для них нужен реальный
 PostgreSQL (см. `docs/AUDIT.md`).

@@ -1,6 +1,7 @@
 """Функции работы с БД. Все запросы параметризованы (защита от SQL-инъекций)."""
 import json
 import logging
+import uuid
 from typing import Optional
 from database import db_cursor
 from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
@@ -1157,3 +1158,124 @@ def is_user_blocked(user_id: int) -> bool:
 def set_user_blocked(user_id: int, blocked: bool) -> None:
     with db_cursor() as cur:
         cur.execute("UPDATE users SET is_blocked = %s WHERE user_id = %s", (blocked, user_id))
+
+
+# ==================== Продвижение и платежи ====================
+
+def activate_promotion(listing_id: int, days: int) -> None:
+    """Включает продвижение объявления на N дней (продлевает, если уже активно)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listings
+            SET is_promoted = TRUE,
+                promoted_until = GREATEST(COALESCE(promoted_until, NOW()), NOW())
+                                 + make_interval(days => %s::int)
+            WHERE listing_id = %s
+            """,
+            (days, listing_id),
+        )
+
+
+def expire_promotions() -> int:
+    """Снимает продвижение с истёкших объявлений. Возвращает их число."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listings SET is_promoted = FALSE, promoted_until = NULL
+            WHERE is_promoted = TRUE AND promoted_until IS NOT NULL AND promoted_until < NOW()
+            """
+        )
+        return cur.rowcount
+
+
+def create_payment(
+    listing_id: int,
+    user_id: int,
+    amount,
+    days: int,
+    provider: str = "manual",
+    external_id: Optional[str] = None,
+) -> int:
+    if external_id is None:
+        external_id = f"p{uuid.uuid4().hex[:12]}"
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO payments (listing_id, user_id, amount, days, provider, external_id)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING payment_id
+            """,
+            (listing_id, user_id, amount, days, provider, external_id),
+        )
+        return cur.fetchone()["payment_id"]
+
+
+def get_pending_payment_for_listing(listing_id: int) -> Optional[dict]:
+    """Незакрытая заявка на продвижение этого объявления (чтобы не плодить дубли)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM payments
+            WHERE listing_id = %s AND status = 'pending'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (listing_id,),
+        )
+        return cur.fetchone()
+
+
+def get_payment(payment_id: int) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM payments WHERE payment_id = %s", (payment_id,))
+        return cur.fetchone()
+
+
+def get_payment_by_external_id(external_id: str) -> Optional[dict]:
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM payments WHERE external_id = %s", (external_id,))
+        return cur.fetchone()
+
+
+def list_pending_payments(limit: int = 10) -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.*, l.title AS listing_title, u.username
+            FROM payments p
+            LEFT JOIN listings l ON l.listing_id = p.listing_id
+            LEFT JOIN users u ON u.user_id = p.user_id
+            WHERE p.status = 'pending'
+            ORDER BY p.created_at ASC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def mark_payment_succeeded(payment_id: int) -> bool:
+    """Идемпотентно подтверждает оплату. False — платёж уже обработан."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE payments SET status = 'succeeded', paid_at = NOW()
+            WHERE payment_id = %s AND status = 'pending'
+            RETURNING payment_id
+            """,
+            (payment_id,),
+        )
+        return cur.fetchone() is not None
+
+
+def mark_payment_cancelled(payment_id: int) -> bool:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE payments SET status = 'cancelled'
+            WHERE payment_id = %s AND status = 'pending'
+            RETURNING payment_id
+            """,
+            (payment_id,),
+        )
+        return cur.fetchone() is not None

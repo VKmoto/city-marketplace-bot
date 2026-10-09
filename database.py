@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS listings (
     contact_info VARCHAR(255),
     status VARCHAR(20) DEFAULT 'pending',
     is_promoted BOOLEAN DEFAULT FALSE,
+    promoted_until TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
     moderated_at TIMESTAMP,
     moderated_by BIGINT REFERENCES users(user_id),
@@ -83,9 +84,12 @@ CREATE TABLE IF NOT EXISTS payments (
     listing_id INT REFERENCES listings(listing_id),
     user_id BIGINT REFERENCES users(user_id),
     amount DECIMAL(10,2),
+    days INT DEFAULT 0,
+    provider VARCHAR(30) DEFAULT 'manual',
     status VARCHAR(20) DEFAULT 'pending',
     external_id VARCHAR(255),
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    paid_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS dialogs (
@@ -154,6 +158,9 @@ CREATE INDEX IF NOT EXISTS idx_audit_channel ON audit_log(channel_id, created_at
 CREATE INDEX IF NOT EXISTS idx_mutes_until ON moderation_mutes(until);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_reports_listing_reporter ON reports(listing_id, reporter_id);
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_external ON payments(external_id);
+CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_listings_promoted ON listings(is_promoted, promoted_until);
 """
 
 
@@ -221,6 +228,13 @@ def init_db() -> None:
             cur.execute(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE"
             )
+            # Продвижение объявлений и реквизиты платежей
+            cur.execute("ALTER TABLE listings ADD COLUMN IF NOT EXISTS promoted_until TIMESTAMP")
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS days INT DEFAULT 0")
+            cur.execute(
+                "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider VARCHAR(30) DEFAULT 'manual'"
+            )
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP")
         conn.commit()
         logger.info("Схема БД инициализирована")
     except Exception:
