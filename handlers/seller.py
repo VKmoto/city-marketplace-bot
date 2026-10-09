@@ -39,6 +39,7 @@ from keyboards import (
     inline_kb,
 )
 from utils import fsm
+from utils import notify
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
@@ -476,6 +477,27 @@ async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> N
     await api.update_message(msg_id, text, attachments=attachments)
 
 
+async def _notify_moderators(api: MaxAPI, seller_id: int, data: dict) -> None:
+    """Сообщает владельцу и модераторам городов о новом объявлении в очереди.
+
+    Продавца пропускаем: он и так знает, что только что подал объявление.
+    У кого включён тихий режим — уведомление не получит (utils/notify.py).
+    """
+    title = data.get("title") or "объявление"
+    price = fmt_price(data.get("price"))
+    for ch_id in data.get("selected_cities") or []:
+        try:
+            await notify.notify_channel_staff(
+                api, ch_id,
+                f"📥 Новое объявление в очереди «{notify.channel_label(ch_id)}»\n\n"
+                f"📦 {title}\n💰 {price}",
+                attachments=[inline_kb([[("📋 Открыть очередь", "modq_open")]])],
+                skip_user_id=seller_id,
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить модераторов канала %s", ch_id)
+
+
 async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
     if not data.get("selected_cities") or not data.get("title"):
@@ -500,6 +522,8 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         attach_listing_to_channel(listing_id, ch_id)
     for i, photo_payload in enumerate(data.get("photos", []) or []):
         add_listing_photo(listing_id, photo_payload, i)
+
+    await _notify_moderators(api, user_id, data)
 
     fsm.clear(user_id)
     await edit(

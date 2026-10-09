@@ -48,11 +48,13 @@ class S:
     ADMIN_CH_ADD_ID = "admin_ch_add_id"
     ADMIN_CH_ADD_CITY = "admin_ch_add_city"
     ADMIN_CH_RENAME = "admin_ch_rename"
+    ADMIN_CH_OWNER = "admin_ch_owner"
     ADMIN_MOD_ADD_ID = "admin_mod_add_id"
     ADMIN_REJECT_REASON = "admin_reject_reason"
     MOD_PAUSE_REASON = "mod_pause_reason"
     MOD_CH_RENAME = "mod_ch_rename"
     MOD_REJECT_REASON = "mod_reject_reason"
+    MOD_TEAM_ADD = "mod_team_add"
 
 
 def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:

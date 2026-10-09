@@ -9,7 +9,13 @@ from config import ADMIN_USER_ID
 from max_api import MaxAPI
 from models import (
     is_moderator_of,
+    is_channel_owner,
     get_moderator_channels,
+    get_channel,
+    get_channel_moderators,
+    assign_moderator,
+    remove_moderator,
+    get_user,
     get_listings_for_moderation,
     get_pending_listings_count,
     get_listing,
@@ -24,18 +30,28 @@ from models import (
     mark_channel_messages_deleted,
     end_channel_cooperation,
     get_stats_for_channel,
+    get_channel_audit,
+    log_action,
+    set_mute,
+    clear_mute,
+    get_mute_until,
+    is_muted,
 )
 from keyboards import (
     kb_moderator_menu,
     kb_moderator_channels,
+    kb_channel_moderators,
     kb_moderation,
     kb_moderator_channel,
     kb_confirm_leave,
     kb_back,
     kb_moderator_settings,
+    kb_mute_settings,
     inline_kb,
 )
 from utils import fsm
+from utils import audit
+from utils import notify
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
@@ -126,8 +142,6 @@ async def _deny_channel(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> Non
 
 def get_chat_title(channel_id: int) -> str:
     """Название канала для уведомлений (без падения, если канала нет)."""
-    from models import get_channel
-
     try:
         ch = get_channel(channel_id)
         return ch["title"] if ch else str(channel_id)
@@ -152,8 +166,110 @@ async def _render_panel(
     await render(
         user_id, api, msg_id,
         _panel_text(chans, active_id),
-        kb_moderator_menu(has_multiple_channels=len(chans) > 1),
+        kb_moderator_menu(
+            has_multiple_channels=len(chans) > 1,
+            is_owner=is_channel_owner(user_id, active_id),
+        ),
     )
+
+
+async def _render_channel_moderators(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Экран управления модераторами канала (только для владельца)."""
+    info = get_channel_moderators(channel_id)
+    owner_id = info.get("owner_user_id")
+    owner_line = (
+        f"👑 Владелец: {info.get('owner_username') or owner_id}"
+        if owner_id
+        else "👑 Владелец не назначен (назначить может админ)"
+    )
+    mods = info.get("moderators") or []
+    text = f"👥 Модераторы канала\n{owner_line}\n\nНазначенных модераторов: {len(mods)}"
+    if mods:
+        text += "\nНажми на модератора, чтобы снять его."
+    else:
+        text += "\nПока никого — добавь кнопкой ниже."
+    await render(user_id, api, msg_id, text, kb_channel_moderators(mods))
+
+
+async def _render_mute_screen(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Экран тихого режима модератора канала."""
+    text = (
+        "🔔 Уведомления о новых объявлениях\n\n"
+        f"Канал: «{get_chat_title(channel_id)}»\n"
+        f"{notify.mute_status_text(user_id, channel_id)}\n\n"
+        "На сколько выключить уведомления?"
+    )
+    await render(
+        user_id, api, msg_id, text,
+        kb_mute_settings("mod_mute", "mod_settings", is_muted(user_id, channel_id)),
+    )
+
+
+async def _apply_mute(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, payload: str
+) -> None:
+    """Включает или выключает тихий режим по согласованным правилам."""
+    try:
+        hours = int(payload.split(":", 1)[1])
+    except ValueError:
+        return
+
+    if hours > 0:
+        set_mute(user_id, channel_id, hours)
+        log_action(
+            user_id, audit.ACTION_QUIET_ON, "channel", channel_id, channel_id,
+            details=f"тихий режим {hours} ч",
+        )
+        if not is_channel_owner(user_id, channel_id):
+            # Модератор обязан сообщить владельцу; владелец выключает уведомления только себе.
+            owner_id = (get_channel_moderators(channel_id) or {}).get("owner_user_id")
+            if owner_id:
+                await notify.notify_owner_about_mute(
+                    api, owner_id, user_id, channel_id, get_mute_until(user_id, channel_id)
+                )
+    else:
+        clear_mute(user_id, channel_id)
+        log_action(user_id, audit.ACTION_QUIET_OFF, "channel", channel_id, channel_id)
+
+    await _render_mute_screen(user_id, api, msg_id, channel_id)
+
+
+async def _deny_owner(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Настройки канала и управление модераторами — только для владельца канала."""
+    logger.warning("Пользователь %s пытался менять настройки чужого канала", user_id)
+    await render(
+        user_id, api, msg_id,
+        "Это доступно только владельцу канала. Ты можешь проверять объявления.",
+        kb_back(),
+    )
+
+
+async def _notify_new_moderator(api: MaxAPI, target_user_id: int, channel_id: int) -> None:
+    try:
+        await api.send_message(
+            user_id=target_user_id,
+            text=(
+                f"🛡 Тебя назначили модератором канала «{get_chat_title(channel_id)}».\n\n"
+                "Открой панель модератора кнопкой ниже."
+            ),
+            attachments=[inline_kb([[("🛡 Открыть панель", "mod_open")]])],
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить модератора %s", target_user_id)
+
+
+async def _notify_removed_moderator(api: MaxAPI, target_user_id: int, channel_id: int) -> None:
+    try:
+        await api.send_message(
+            user_id=target_user_id,
+            text=f"Права модератора канала «{get_chat_title(channel_id)}» сняты владельцем.",
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить снятого модератора %s", target_user_id)
 
 
 async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
@@ -163,7 +279,10 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
         fsm.set_state(user_id, S.IDLE)
         await render(
             user_id, api, msg_id, "Очередь пуста. Отдыхай! ☕",
-            kb_moderator_menu(has_multiple_channels=len(_channels(user_id)) > 1),
+            kb_moderator_menu(
+                has_multiple_channels=len(_channels(user_id)) > 1,
+                is_owner=is_channel_owner(user_id, channel_id),
+            ),
         )
         return
     listing = pending[0]
@@ -180,29 +299,32 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
 
 
 async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
-    from models import get_channel
     ch = get_channel(channel_id)
     if not ch:
         return
+    is_owner = is_channel_owner(user_id, channel_id)
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
     text = (
         f"📢  {ch['title']}\n"
         f"🌍 Город: {ch['city']}\n"
-        f"📊  Статус: {status}"
+        f"📊  Статус: {status}\n"
+        f"🎭 Твоя роль: {'владелец канала' if is_owner else 'модератор'}"
     )
     if ch.get("pause_reason"):
         text += f"\n💬  Причина паузы: {ch['pause_reason']}"
-    await render(user_id, api, msg_id, text, kb_moderator_channel())
+    if not is_owner:
+        text += "\n\nНастройки канала меняет владелец."
+    await render(user_id, api, msg_id, text, kb_moderator_channel(is_owner))
 
 
 async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
-    from models import get_channel
     ch = get_channel(channel_id)
     if not ch:
         return
 
     mark_channel_messages_deleted(channel_id)
     end_channel_cooperation(channel_id, user_id)
+    log_action(user_id, audit.ACTION_CHANNEL_LEAVE, "channel", channel_id, channel_id)
 
     # Попытка выйти из канала
     try:
@@ -325,6 +447,9 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "mod_channel_pause":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
         fsm.set_state(user_id, S.MOD_PAUSE_REASON)
         fsm.update_data(user_id, channel_id=channel_id)
         await edit(
@@ -335,12 +460,18 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "mod_channel_rename":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
         fsm.set_state(user_id, S.MOD_CH_RENAME)
         fsm.update_data(user_id, channel_id=channel_id)
         await edit(msg_id, api, "Введи новое название канала:", kb_back())
         return
 
     if payload == "mod_channel_leave":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
         await edit(
             msg_id, api,
             "Вы уверены? Это действие:\n"
@@ -353,11 +484,73 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "mod_leave_confirm":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
         await _leave_cooperation(user_id, api, msg_id, channel_id)
+        return
+
+    # === МОДЕРАТОРЫ КАНАЛА (только владелец канала) ===
+    if payload in ("mod_team", "mod_team_add") or payload.startswith("mod_team_del:"):
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        if payload == "mod_team":
+            await _render_channel_moderators(user_id, api, msg_id, channel_id)
+            return
+        if payload == "mod_team_add":
+            fsm.set_state(user_id, S.MOD_TEAM_ADD)
+            fsm.update_data(user_id, mod_channel_id=channel_id)
+            await edit(
+                msg_id, api,
+                "Пришли user_id нового модератора.\n"
+                "Он должен хотя бы раз открыть бота — иначе не получит уведомление.",
+                kb_back(),
+            )
+            return
+        try:
+            target = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        if remove_moderator(target, channel_id):
+            log_action(user_id, audit.ACTION_MOD_REMOVE, "user", target, channel_id)
+            await _notify_removed_moderator(api, target, channel_id)
+            await _render_channel_moderators(user_id, api, msg_id, channel_id)
+        else:
+            await render(
+                user_id, api, msg_id,
+                "Владельца канала снять нельзя — у него доступ по определению.",
+                kb_back(),
+            )
+        return
+
+    # === ЖУРНАЛ КАНАЛА (только владелец) ===
+    if payload == "mod_audit":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        rows = get_channel_audit(channel_id, limit=10)
+        if not rows:
+            await render(user_id, api, msg_id, "📜 По этому каналу пока нет записей.", kb_back())
+            return
+        await render(
+            user_id, api, msg_id,
+            "📜 Журнал канала:\n\n" + audit.format_log(rows),
+            kb_back(),
+        )
         return
 
     if payload == "mod_settings":
         await edit(msg_id, api, "⚙️  Настройки модератора", kb_moderator_settings())
+        return
+
+    # === УВЕДОМЛЕНИЯ И ТИХИЙ РЕЖИМ ===
+    if payload == "mod_notify":
+        await _render_mute_screen(user_id, api, msg_id, channel_id)
+        return
+
+    if payload.startswith("mod_mute:"):
+        await _apply_mute(user_id, api, msg_id, channel_id, payload)
         return
 
 
@@ -390,6 +583,10 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
         release_listing_claim(listing_id, channel_id)
+        log_action(
+            user_id, audit.ACTION_PUBLISH_FAIL, "listing", listing_id, channel_id,
+            details=str(resp.get("error")),
+        )
         await edit(
             msg_id, api,
             "⚠️  Не удалось опубликовать объявление в канал. Попробуй ещё раз.",
@@ -402,6 +599,7 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
         set_listing_message_id(listing_id, channel_id, channel_msg_id)
 
     approve_listing_in_channel(listing_id, channel_id, user_id)
+    log_action(user_id, audit.ACTION_APPROVE, "listing", listing_id, channel_id)
 
     try:
         await api.send_message(
@@ -433,10 +631,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             await edit(msg_id, api, "❌ Слишком короткая причина. Ещё раз:", kb_back())
             return
         ch_id = data.get("channel_id") or channel_id
-        if not _owns(user_id, ch_id):
-            await _deny_channel(user_id, api, msg_id)
+        if not is_channel_owner(user_id, ch_id):
+            await _deny_owner(user_id, api, msg_id)
             return
         set_channel_paused(ch_id, True, reason=text)
+        log_action(user_id, audit.ACTION_CHANNEL_PAUSE, "channel", ch_id, ch_id, details=text)
         if ADMIN_USER_ID:
             try:
                 await api.send_message(
@@ -454,12 +653,46 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             await edit(msg_id, api, "❌ Слишком короткое. Ещё раз:", kb_back())
             return
         ch_id = data.get("channel_id") or channel_id
-        if not _owns(user_id, ch_id):
-            await _deny_channel(user_id, api, msg_id)
+        if not is_channel_owner(user_id, ch_id):
+            await _deny_owner(user_id, api, msg_id)
             return
         update_channel_title(ch_id, text)
+        log_action(user_id, audit.ACTION_CHANNEL_RENAME, "channel", ch_id, ch_id, details=text)
         fsm.set_state(user_id, S.IDLE)
         await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if state == S.MOD_TEAM_ADD:
+        try:
+            target = int(text.strip())
+        except ValueError:
+            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+            return
+        ch_id = data.get("mod_channel_id") or channel_id
+        if not is_channel_owner(user_id, ch_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        if target == user_id:
+            fsm.set_state(user_id, S.IDLE)
+            await render(
+                user_id, api, msg_id,
+                "Ты владелец канала — доступ уже есть по умолчанию.",
+                kb_back(),
+            )
+            return
+        if not get_user(target):
+            await edit(
+                msg_id, api,
+                "❌ Этот пользователь ещё не открывал бота. Попроси его нажать «Начать» "
+                "в профиле бота и пришли user_id снова.",
+                kb_back(),
+            )
+            return
+        assign_moderator(target, ch_id)
+        log_action(user_id, audit.ACTION_MOD_ASSIGN, "user", target, ch_id)
+        fsm.set_state(user_id, S.IDLE)
+        await _notify_new_moderator(api, target, ch_id)
+        await _render_channel_moderators(user_id, api, msg_id, ch_id)
         return
 
     if state == S.MOD_REJECT_REASON:
@@ -475,6 +708,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         if listing_id:
             listing = get_listing(listing_id)
             reject_listing_in_channel(listing_id, ch_id, text, user_id)
+            log_action(user_id, audit.ACTION_REJECT, "listing", listing_id, ch_id, details=text)
             if listing:
                 try:
                     await api.send_message(

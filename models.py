@@ -38,10 +38,31 @@ def is_admin(user_id: int) -> bool:
 
 
 def is_moderator_of(user_id: int, channel_id: int) -> bool:
+    """Может ли пользователь модерировать канал: он владелец канала или назначенный модератор."""
     with db_cursor() as cur:
         cur.execute(
-            "SELECT 1 FROM moderators WHERE user_id = %s AND channel_id = %s",
-            (user_id, channel_id),
+            """
+            SELECT 1 FROM channels c
+            WHERE c.channel_id = %s
+              AND (
+                    c.owner_user_id = %s
+                 OR EXISTS (
+                        SELECT 1 FROM moderators m
+                        WHERE m.channel_id = c.channel_id AND m.user_id = %s
+                    )
+              )
+            """,
+            (channel_id, user_id, user_id),
+        )
+        return cur.fetchone() is not None
+
+
+def is_channel_owner(user_id: int, channel_id: int) -> bool:
+    """Владелец ли этот пользователь у канала (владельцу доступны все функции модератора)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM channels WHERE channel_id = %s AND owner_user_id = %s",
+            (channel_id, user_id),
         )
         return cur.fetchone() is not None
 
@@ -55,9 +76,20 @@ def add_channel(channel_id: int, title: str, city: str, owner_user_id: Optional[
             INSERT INTO channels (channel_id, title, city, owner_user_id)
             VALUES (%s, %s, %s, %s)
             ON CONFLICT (channel_id) DO UPDATE
-                SET title = EXCLUDED.title, city = EXCLUDED.city
+                SET title = EXCLUDED.title,
+                    city = EXCLUDED.city,
+                    owner_user_id = COALESCE(EXCLUDED.owner_user_id, channels.owner_user_id)
             """,
             (channel_id, title, city, owner_user_id),
+        )
+
+
+def set_channel_owner(channel_id: int, owner_user_id: Optional[int]) -> None:
+    """Назначает (или снимает, если None) владельца канала."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET owner_user_id = %s WHERE channel_id = %s",
+            (owner_user_id, channel_id),
         )
 
 
@@ -108,12 +140,54 @@ def assign_moderator(user_id: int, channel_id: int) -> None:
         )
 
 
-def remove_moderator(user_id: int, channel_id: int) -> None:
+def remove_moderator(user_id: int, channel_id: int) -> bool:
+    """Снимает модератора с канала.
+
+    False — если пользователь является владельцем канала: владельца снять нельзя,
+    у него доступ к каналу по определению.
+    """
     with db_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM channels WHERE channel_id = %s AND owner_user_id = %s",
+            (channel_id, user_id),
+        )
+        if cur.fetchone():
+            return False
         cur.execute(
             "DELETE FROM moderators WHERE user_id = %s AND channel_id = %s",
             (user_id, channel_id),
         )
+        return True
+
+
+def get_channel_moderators(channel_id: int) -> dict:
+    """Владелец и назначенные модераторы канала."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT c.owner_user_id, ou.username AS owner_username
+            FROM channels c
+            LEFT JOIN users ou ON ou.user_id = c.owner_user_id
+            WHERE c.channel_id = %s
+            """,
+            (channel_id,),
+        )
+        owner = cur.fetchone() or {}
+        cur.execute(
+            """
+            SELECT m.user_id, u.username
+            FROM moderators m
+            LEFT JOIN users u ON u.user_id = m.user_id
+            WHERE m.channel_id = %s
+            ORDER BY m.assigned_at
+            """,
+            (channel_id,),
+        )
+        return {
+            "owner_user_id": owner.get("owner_user_id"),
+            "owner_username": owner.get("owner_username"),
+            "moderators": cur.fetchall(),
+        }
 
 
 def list_moderators() -> list[dict]:
@@ -616,16 +690,22 @@ def get_pending_count_all() -> int:
 
 
 def get_moderator_channels(user_id: int) -> list[dict]:
-    """Все каналы, за которые отвечает модератор."""
+    """Каналы, за которые отвечает пользователь: свои (как владелец) и выданные ему."""
     with db_cursor() as cur:
         cur.execute(
             """
             SELECT c.* FROM channels c
-            JOIN moderators m ON m.channel_id = c.channel_id
-            WHERE m.user_id = %s AND c.is_active = TRUE
+            WHERE c.is_active = TRUE
+              AND (
+                    c.owner_user_id = %s
+                 OR EXISTS (
+                        SELECT 1 FROM moderators m
+                        WHERE m.channel_id = c.channel_id AND m.user_id = %s
+                    )
+              )
             ORDER BY c.city
             """,
-            (user_id,),
+            (user_id, user_id),
         )
         return cur.fetchall()
 
@@ -712,3 +792,134 @@ def user_is_moderator(user_id: int) -> bool:
     with db_cursor() as cur:
         cur.execute("SELECT 1 FROM moderators WHERE user_id = %s LIMIT 1", (user_id,))
         return cur.fetchone() is not None
+
+
+# ==================== Журнал действий ====================
+
+def log_action(
+    actor_id: Optional[int],
+    action: str,
+    entity: Optional[str] = None,
+    entity_id=None,
+    channel_id: Optional[int] = None,
+    details: Optional[str] = None,
+) -> None:
+    """Пишет действие в журнал аудита.
+
+    Сбой журнала не должен ломать основной сценарий (одобрение объявления и т. п.),
+    поэтому ошибка только логируется.
+    """
+    try:
+        with db_cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO audit_log (actor_id, action, entity, entity_id, channel_id, details)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    actor_id,
+                    action,
+                    entity,
+                    None if entity_id is None else str(entity_id),
+                    channel_id,
+                    details,
+                ),
+            )
+    except Exception:
+        logger.exception("Не удалось записать действие %s в журнал аудита", action)
+
+
+def get_audit_log(limit: int = 15) -> list[dict]:
+    """Последние действия по всей системе (для админа)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.*, u.username
+            FROM audit_log a
+            LEFT JOIN users u ON u.user_id = a.actor_id
+            ORDER BY a.created_at DESC, a.log_id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def get_channel_audit(channel_id: int, limit: int = 10) -> list[dict]:
+    """Последние действия по конкретному каналу (для владельца канала)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.*, u.username
+            FROM audit_log a
+            LEFT JOIN users u ON u.user_id = a.actor_id
+            WHERE a.channel_id = %s
+            ORDER BY a.created_at DESC, a.log_id DESC
+            LIMIT %s
+            """,
+            (channel_id, limit),
+        )
+        return cur.fetchall()
+
+
+# ==================== Тихий режим уведомлений ====================
+# channel_id = 0 — «все каналы»: так админ выключает уведомления только себе,
+# никого об этом не уведомляя.
+
+def set_mute(user_id: int, channel_id: Optional[int], hours: int) -> None:
+    """Включает тихий режим на указанное число часов."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO moderation_mutes (user_id, channel_id, until)
+            VALUES (%s, %s, NOW() + make_interval(hours => %s))
+            ON CONFLICT (user_id, channel_id)
+                DO UPDATE SET until = EXCLUDED.until
+            """,
+            (user_id, channel_id or 0, hours),
+        )
+
+
+def clear_mute(user_id: int, channel_id: Optional[int]) -> None:
+    """Выключает тихий режим и для канала, и для «всех каналов»."""
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM moderation_mutes WHERE user_id = %s AND channel_id IN (%s, 0)",
+            (user_id, channel_id or 0),
+        )
+
+
+def get_mute_until(user_id: int, channel_id: Optional[int] = None):
+    """До какого времени включён тихий режим (None — уведомления приходят)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT MAX(until) AS until FROM moderation_mutes
+            WHERE user_id = %s AND channel_id IN (%s, 0) AND until > NOW()
+            """,
+            (user_id, channel_id or 0),
+        )
+        row = cur.fetchone()
+        return row["until"] if row else None
+
+
+def is_muted(user_id: int, channel_id: Optional[int] = None) -> bool:
+    return get_mute_until(user_id, channel_id) is not None
+
+
+def get_channel_staff(channel_id: int) -> list[dict]:
+    """Владелец и назначенные модераторы канала — те, кого нужно уведомлять."""
+    with db_cursor() as cur:
+        cur.execute("SELECT owner_user_id FROM channels WHERE channel_id = %s", (channel_id,))
+        row = cur.fetchone()
+        owner_id = row["owner_user_id"] if row else None
+        cur.execute("SELECT user_id FROM moderators WHERE channel_id = %s", (channel_id,))
+        moderator_ids = [r["user_id"] for r in cur.fetchall()]
+
+    staff: list[dict] = []
+    if owner_id:
+        staff.append({"user_id": owner_id, "is_owner": True})
+    for uid in moderator_ids:
+        if uid != owner_id:
+            staff.append({"user_id": uid, "is_owner": False})
+    return staff

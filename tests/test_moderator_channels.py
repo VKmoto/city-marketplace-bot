@@ -24,6 +24,12 @@ def _mock_models(monkeypatch, channels, owned=None):
         mod, "is_moderator_of",
         lambda uid, cid: _as_int(cid) in owned_ids,
     )
+    # этими тестами проверяется выбор канала, а не роль владельца
+    monkeypatch.setattr(mod, "is_channel_owner", lambda uid, cid: False)
+    monkeypatch.setattr(
+        mod, "get_channel",
+        lambda cid: next((dict(c) for c in channels if int(c["channel_id"]) == _as_int(cid)), None),
+    )
 
 
 def _as_int(value):

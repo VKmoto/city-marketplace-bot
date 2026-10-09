@@ -1,0 +1,61 @@
+"""Журнал действий: коды, названия и форматирование записей.
+
+Журнал отвечает на вопросы «кто это сделал и когда». Без него спорные ситуации
+(кто одобрил или отклонил объявление, кто снял модератора) неразрешимы.
+"""
+from typing import Optional
+
+ACTION_APPROVE = "listing_approve"
+ACTION_REJECT = "listing_reject"
+ACTION_PUBLISH_FAIL = "listing_publish_fail"
+ACTION_CHANNEL_PAUSE = "channel_pause"
+ACTION_CHANNEL_UNPAUSE = "channel_unpause"
+ACTION_CHANNEL_RENAME = "channel_rename"
+ACTION_CHANNEL_LEAVE = "channel_leave"
+ACTION_CHANNEL_ADD = "channel_add"
+ACTION_CHANNEL_DEL = "channel_del"
+ACTION_MOD_ASSIGN = "moderator_assign"
+ACTION_MOD_REMOVE = "moderator_remove"
+ACTION_OWNER_SET = "channel_owner_set"
+ACTION_QUIET_ON = "quiet_mode_on"
+ACTION_QUIET_OFF = "quiet_mode_off"
+
+_TITLES = {
+    ACTION_APPROVE: "✅ Объявление одобрено",
+    ACTION_REJECT: "❌ Объявление отклонено",
+    ACTION_PUBLISH_FAIL: "⚠️ Публикация не удалась",
+    ACTION_CHANNEL_PAUSE: "⏸ Канал на паузе",
+    ACTION_CHANNEL_UNPAUSE: "▶️ Канал включён",
+    ACTION_CHANNEL_RENAME: "✏️ Канал переименован",
+    ACTION_CHANNEL_LEAVE: "🚪 Сотрудничество прекращено",
+    ACTION_CHANNEL_ADD: "➕ Канал добавлен",
+    ACTION_CHANNEL_DEL: "🗑 Канал удалён",
+    ACTION_MOD_ASSIGN: "👤 Модератор назначен",
+    ACTION_MOD_REMOVE: "👤 Модератор снят",
+    ACTION_OWNER_SET: "👑 Владелец канала изменён",
+    ACTION_QUIET_ON: "🔕 Тихий режим включён",
+    ACTION_QUIET_OFF: "🔔 Тихий режим выключен",
+}
+
+
+def title(action: Optional[str]) -> str:
+    return _TITLES.get(action or "", action or "?")
+
+
+def format_entry(row: dict) -> str:
+    """Одна запись журнала в виде строки для сообщения в чате."""
+    who = row.get("username") or row.get("actor_id") or "?"
+    when = row.get("created_at")
+    stamp = when.strftime("%d.%m %H:%M") if hasattr(when, "strftime") else str(when or "")
+    line = f"{stamp} · {title(row.get('action'))} · {who}"
+    if row.get("entity"):
+        line += f" · {row['entity']} #{row['entity_id']}"
+    if row.get("details"):
+        line += f"\n     {row['details']}"
+    return line
+
+
+def format_log(rows: list[dict], limit_chars: int = 3900) -> str:
+    """Склеивает записи в один текст, не превышая лимит сообщения MAX."""
+    text = "\n".join(format_entry(r) for r in rows)
+    return text[:limit_chars]

@@ -134,6 +134,7 @@ def kb_admin_menu() -> dict:
         [("📋 Модерация", "admin_mod"), ("📊  Статистика", "admin_stats")],
         [("📢  Каналы", "admin_channels"), ("🗂 Категории", "admin_cats")],
         [("👤  Модераторы", "admin_mods"), ("⚙️  Настройки", "admin_settings")],
+        [("📜 Журнал действий", "admin_audit")],
     ])
 
 def kb_moderation(
@@ -148,13 +149,25 @@ def kb_moderation(
     ])
 
 
-def kb_moderator_menu(has_multiple_channels: bool = False) -> dict:
+def kb_moderator_menu(has_multiple_channels: bool = False, is_owner: bool = False) -> dict:
     rows: list[list[tuple[str, str]]] = [
         [("📋 Модерация", "modq_open"), ("📊  Статистика", "mod_stats")],
         [("📢  Мой канал", "mod_channel"), ("⚙️  Настройки", "mod_settings")],
     ]
+    if is_owner:
+        rows.append([("👥 Модераторы канала", "mod_team")])
     if has_multiple_channels:
         rows.append([("🔀 Сменить канал", "mod_switch")])
+    return inline_kb(rows)
+
+
+def kb_channel_moderators(moderators: list[dict]) -> dict:
+    """Управление модераторами канала (доступно владельцу канала)."""
+    rows: list[list[tuple[str, str]]] = [[("➕ Добавить модератора", "mod_team_add")]]
+    for m in _cap(moderators):
+        label = f"👤  {m['username'] or m['user_id']}"
+        rows.append([(label[:60], f"mod_team_del:{m['user_id']}")])
+    rows.append([("⬅️  В меню", "mod_menu")])
     return inline_kb(rows)
 
 
@@ -168,13 +181,18 @@ def kb_moderator_channels(channels: list[dict]) -> dict:
     return inline_kb(rows)
 
 
-def kb_moderator_channel() -> dict:
-    return inline_kb([
-        [("⏸ Поставить на паузу", "mod_channel_pause")],
-        [("✏️  Переименовать", "mod_channel_rename")],
-        [("🚪  Отказаться от сотрудничества", "mod_channel_leave")],
-        [("⬅️  В меню", "mod_menu")],
-    ])
+def kb_moderator_channel(is_owner: bool = False) -> dict:
+    """Карточка канала. Настройки канала — только владельцу, остальные только смотрят."""
+    rows: list[list[tuple[str, str]]] = []
+    if is_owner:
+        rows.extend([
+            [("⏸ Поставить на паузу", "mod_channel_pause")],
+            [("✏️  Переименовать", "mod_channel_rename")],
+            [("📜 Журнал канала", "mod_audit")],
+            [("🚪  Отказаться от сотрудничества", "mod_channel_leave")],
+        ])
+    rows.append([("⬅️  В меню", "mod_menu")])
+    return inline_kb(rows)
 
 
 def kb_confirm_leave() -> dict:
@@ -220,6 +238,7 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     return inline_kb([
         [(toggle, f"admin_ch_toggle:{channel_id}")],
         [("✏️  Переименовать", f"admin_ch_ren:{channel_id}")],
+        [("👑 Владелец канала", f"admin_ch_owner:{channel_id}")],
         [("🗑 Удалить", f"admin_ch_del:{channel_id}")],
         [("⬅️  Назад", "admin_channels")],
     ])
@@ -259,14 +278,28 @@ def kb_moderator_card(user_id: int, channel_id: int) -> dict:
 def kb_settings() -> dict:
     return inline_kb([
         [("📊  Отчёт раз в час", "admin_set_summary")],
+        [("🔔 Тихий режим (сводка)", "admin_notify")],
         [("⬅️  В меню", "admin_menu")],
     ])
 
 
 def kb_moderator_settings() -> dict:
     return inline_kb([
+        [("🔔 Уведомления", "mod_notify")],
         [("⬅️  В меню", "mod_menu")],
     ])
+
+
+def kb_mute_settings(prefix: str, back_payload: str, is_muted_now: bool = False) -> dict:
+    """Тихий режим: 1 / 3 / 24 часа. prefix — mod_mute или admin_mute."""
+    rows: list[list[tuple[str, str]]] = [
+        [("🔕 На 1 час", f"{prefix}:1"), ("🔕 На 3 часа", f"{prefix}:3")],
+        [("🔕 На 24 часа", f"{prefix}:24")],
+    ]
+    if is_muted_now:
+        rows.append([("🔔 Включить уведомления", f"{prefix}:0")])
+    rows.append([("⬅️  Назад", back_payload)])
+    return inline_kb(rows)
 
 
 def kb_moderation_reject_confirm() -> dict:

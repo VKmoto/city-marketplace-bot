@@ -104,6 +104,28 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TIMESTAMP DEFAULT NOW()
 );
 
+-- Журнал действий: кто одобрил, отклонил, снял модератора, поставил канал на паузу.
+-- Без внешних ключей: запись в журнал не должна падать из-за отсутствия пользователя.
+CREATE TABLE IF NOT EXISTS audit_log (
+    log_id SERIAL PRIMARY KEY,
+    actor_id BIGINT,
+    action VARCHAR(50) NOT NULL,
+    entity VARCHAR(30),
+    entity_id TEXT,
+    channel_id BIGINT,
+    details TEXT,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Тихий режим уведомлений. channel_id = 0 означает «все каналы» (использует админ).
+CREATE TABLE IF NOT EXISTS moderation_mutes (
+    user_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL DEFAULT 0,
+    until TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    PRIMARY KEY (user_id, channel_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
 CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
 CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings(seller_id);
@@ -111,6 +133,9 @@ CREATE INDEX IF NOT EXISTS idx_listing_channels_status ON listing_channels(statu
 CREATE INDEX IF NOT EXISTS idx_dialogs_buyer_listing ON dialogs(buyer_id, listing_id);
 CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_dialog ON messages(dialog_id);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_channel ON audit_log(channel_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mutes_until ON moderation_mutes(until);
 """
 
 

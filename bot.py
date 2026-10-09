@@ -164,7 +164,12 @@ def _summary_thread() -> None:
 
 async def _hourly_summary_loop() -> None:
     """Раз в час присылает админу сводку по очереди модерации."""
-    from models import get_pending_count_all, get_active_channels, get_pending_listings_count
+    from models import (
+        get_pending_count_all,
+        get_active_channels,
+        get_pending_listings_count,
+        is_muted,
+    )
     from keyboards import inline_kb
 
     api = MaxAPI(BOT_TOKEN)
@@ -183,11 +188,14 @@ async def _hourly_summary_loop() -> None:
                     lines.append("Очередь пуста ✅")
                 lines.append("")
                 lines.append("Открыть панель — кнопка ниже.")
-                await api.send_message(
-                    user_id=ADMIN_USER_ID,
-                    text="\n".join(lines),
-                    attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
-                )
+                if is_muted(ADMIN_USER_ID):
+                    logger.info("У админа включён тихий режим — сводка пропущена")
+                else:
+                    await api.send_message(
+                        user_id=ADMIN_USER_ID,
+                        text="\n".join(lines),
+                        attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
+                    )
             except Exception:
                 logger.exception("Ошибка сводки")
             await asyncio.sleep(HOUR_SECONDS)
