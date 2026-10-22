@@ -125,6 +125,23 @@ def phone_text(contact_info: Optional[str]) -> str:
     return tel.replace("tel:", "") if tel else ""
 
 
+def phone_list(contact_info: Optional[str]) -> list[str]:
+    """Все телефоны из контакта в виде +7XXXXXXXXXX (MAX сам делает их кликабельными)."""
+    text = contact_info or ""
+    result: list[str] = []
+    for chunk in re.findall(r"\+?\d[\d\s()\-]{5,}\d", text):
+        tel = extract_phone(chunk)
+        if tel:
+            number = tel.replace("tel:", "")
+            if number not in result:
+                result.append(number)
+    if not result:
+        single = extract_phone(text)
+        if single:
+            result.append(single.replace("tel:", ""))
+    return result
+
+
 def extract_profile_link(contact_info: Optional[str]) -> str:
     """Ссылка на профиль MAX из контакта продавца.
 

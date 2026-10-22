@@ -331,20 +331,22 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, phone: str = "", report_link: str = "") -> dict:
+def _listing_post_keyboard(listing: dict, has_phone: bool = False, report_link: str = "") -> dict:
     """Клавиатура поста в канале.
 
-    «Позвонить мне» — ссылка tel: с телефоном продавца (если он его дал).
+    «Позвонить мне» — действие (в кнопках-ссылках MAX разрешает только http/https,
+    `tel:` отклоняет с 400), номер приходит отдельным сообщением и в MAX кликабелен.
     «Пожаловаться» — ссылка в бота сразу на причины жалобы.
-    Если ни телефона, ни ссылки нет, кнопка остаётся прежней ретрансляцией.
+    Если ни телефона, ни ссылки нет, остаются прежние кнопки-действия.
     """
     listing_id = listing["listing_id"]
     rows: list[list[dict]] = []
-    if phone:
-        rows.append([{"type": "link", "text": "📞 Позвонить мне", "url": phone}])
+    if has_phone:
+        rows.append([{"type": "callback", "text": "📞 Позвонить мне",
+                      "payload": f"call:{listing_id}"}])
     if report_link:
         rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
-    if not phone and not report_link:
+    if not has_phone and not report_link:
         rows.append([{"type": "callback", "text": "💬  Связаться с продавцом",
                       "payload": f"contact:{listing_id}"}])
         rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
@@ -1143,17 +1145,17 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         listing_id, listing.get("contact_info"), phone, report_link,
     )
     attachments = photos_to_attachments(photos) + [
-        _listing_post_keyboard(listing, phone, report_link)
+        _listing_post_keyboard(listing, bool(phone), report_link)
     ]
 
     resp = await api.send_message(
         chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
     )
-    if isinstance(resp, dict) and "error" in resp and (phone or report_link):
-        # Ссылка в кнопке могла не понравиться MAX — публикуем без них, чтобы
+    if isinstance(resp, dict) and "error" in resp and report_link:
+        # Ссылка в кнопке могла не понравиться MAX — публикуем без неё, чтобы
         # объявление всё равно вышло
         logger.warning(
-            "Пост %s с кнопками-ссылками отклонён (%s) — публикую с кнопками-действиями",
+            "Пост %s с кнопкой-ссылкой отклонён (%s) — публикую с кнопками-действиями",
             listing_id, resp.get("error"),
         )
         attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]

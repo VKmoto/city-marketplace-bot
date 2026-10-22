@@ -47,6 +47,7 @@ from utils.common import (
     extract_phone,
     extract_profile_link,
     fmt_price,
+    phone_list,
     photos_to_attachments,
     send_new,
     edit,
@@ -232,7 +233,7 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     if not listing.get("contact_shared"):
         text += f"📞  {listing['contact_info']}"
 
-    kb = kb_catalog_listing(listing_id, phone, report_link)
+    kb = kb_catalog_listing(listing_id, bool(phone), report_link)
     attachments = photos_to_attachments(photos) + [kb]
 
     await render(user_id, api, msg_id, text, attachments=attachments)
@@ -416,6 +417,26 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 user_id, api, msg_id,
                 "⚠️ Объявление не открылось. Возвращаю в главное меню — выбери раздел.",
             )
+        return
+
+    # === ПОЗВОНИТЬ ПРОДАВЦУ ===
+    if payload.startswith("call:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        listing = get_listing(lid)
+        numbers = phone_list((listing or {}).get("contact_info"))
+        if not numbers:
+            await _warn_and_menu(
+                user_id, api, msg_id, "⚠️ В этом объявлении нет телефона."
+            )
+            return
+        # MAX сам делает номер в тексте кликабельным — нажатие откроет звонок
+        await notify.send_service(
+            api, user_id,
+            "📞 Позвони продавцу:\n" + "\n".join(numbers),
+        )
         return
 
     # === СВЯЗАТЬСЯ С ПРОДАВЦОМ ===

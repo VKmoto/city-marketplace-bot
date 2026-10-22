@@ -132,14 +132,24 @@ def test_card_failure_does_not_eat_the_tap(monkeypatch, fake_redis):
 # ==================== Кнопки поста ====================
 
 def test_post_has_call_button_and_report_link():
+    """tel: MAX не принимает — звонок это действие, жалоба ссылка."""
     kb = admin._listing_post_keyboard(
-        {"listing_id": 5}, "tel:+79384044419", "https://max.ru/bot?start=report_5"
+        {"listing_id": 5}, True, "https://max.ru/bot?start=report_5"
     )
     rows = _buttons(kb)
-    assert rows[0][0]["type"] == "link" and rows[0][0]["url"] == "tel:+79384044419"
+    assert rows[0][0]["type"] == "callback"
+    assert rows[0][0]["payload"] == "call:5"
     assert "Позвонить" in rows[0][0]["text"]
+    assert rows[1][0]["type"] == "link"
     assert rows[1][0]["url"] == "https://max.ru/bot?start=report_5"
     assert "Пожаловаться" in rows[1][0]["text"]
+
+
+def test_post_keyboard_has_no_tel_links():
+    """Только http/https: tel: в кнопке-ссылке даёт 400 от MAX."""
+    kb = admin._listing_post_keyboard({"listing_id": 5}, True, "https://max.ru/x")
+    urls = [b.get("url", "") for row in _buttons(kb) for b in row]
+    assert all(u.startswith("https://") for u in urls if u)
 
 
 def test_post_without_phone_keeps_report_only():
@@ -159,16 +169,17 @@ def test_post_falls_back_to_relay_when_nothing_known():
 # ==================== Карточка ====================
 
 def test_card_has_call_button():
-    kb = kb_catalog_listing(7, "tel:+79384044419", "https://max.ru/bot?start=report_7")
+    kb = kb_catalog_listing(7, True, "https://max.ru/bot?start=report_7")
     rows = _buttons(kb)
-    assert rows[0][0]["url"] == "tel:+79384044419"
+    assert rows[0][0]["payload"] == "call:7"
+    assert rows[1][0]["url"] == "https://max.ru/bot?start=report_7"
     assert rows[-1][0]["payload"] == "back_to_list", "назад всегда действием"
 
 
 def test_card_without_phone_has_no_call_button():
-    kb = kb_catalog_listing(7, "", "https://max.ru/bot?start=report_7")
-    types = [b["text"] for row in _buttons(kb) for b in row]
-    assert not any("Позвонить" in t for t in types)
+    kb = kb_catalog_listing(7, False, "https://max.ru/bot?start=report_7")
+    texts = [b["text"] for row in _buttons(kb) for b in row]
+    assert not any("Позвонить" in t for t in texts)
 
 
 def test_card_screen_shows_call_button(monkeypatch, fake_redis):
@@ -184,4 +195,34 @@ def test_card_screen_shows_call_button(monkeypatch, fake_redis):
     _run(buyer._render_card_screen(UID, api, "m-1", 7))
 
     kb = api.update_message.await_args.kwargs["attachments"][0]
-    assert _buttons(kb)[0][0]["url"] == "tel:+79384044419"
+    assert _buttons(kb)[0][0]["payload"] == "call:7"
+
+
+def test_call_button_sends_clickable_number(monkeypatch, fake_redis):
+    """Нажатие «Позвонить» присылает номер сообщением — MAX делает его кликабельным."""
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: {
+        "listing_id": lid, "contact_info": "+7 938 404-44-19",
+    })
+    api = _api()
+    fsm.clear(UID)
+
+    _run(buyer.on_callback({"payload": "call:7", "user": {"user_id": UID}}, api))
+
+    text = api.send_message.await_args.kwargs["text"]
+    assert "+79384044419" in text
+
+
+def test_call_button_without_phone_returns_to_menu(monkeypatch, fake_redis):
+    called = {}
+
+    async def fake_warn(user_id, api, msg_id, warning):
+        called["warning"] = warning
+
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: {"listing_id": lid, "contact_info": ""})
+    monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
+    api = _api()
+    fsm.clear(UID)
+
+    _run(buyer.on_callback({"payload": "call:7", "user": {"user_id": UID}}, api))
+
+    assert "нет телефона" in called.get("warning", "")
