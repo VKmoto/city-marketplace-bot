@@ -1138,6 +1138,10 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     photos = get_listing_photos(listing_id)
     phone = extract_phone(listing.get("contact_info"))
     report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
+    logger.info(
+        "Пост %s: contact=%r phone=%r report=%r",
+        listing_id, listing.get("contact_info"), phone, report_link,
+    )
     attachments = photos_to_attachments(photos) + [
         _listing_post_keyboard(listing, phone, report_link)
     ]

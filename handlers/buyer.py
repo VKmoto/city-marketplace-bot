@@ -219,7 +219,12 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
 
     photos = get_listing_photos(listing_id)
     phone = extract_phone(listing.get("contact_info"))
-    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
+    try:
+        bot_username = await api.get_username()
+    except Exception:
+        logger.exception("Не удалось получить username бота")
+        bot_username = ""
+    report_link = bot_deep_link(bot_username, f"report_{listing_id}")
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
@@ -400,7 +405,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         except ValueError:
             return
         fsm.update_data(user_id, current_listing_id=lid)
-        await _render_card_screen(user_id, api, msg_id, lid)
+        try:
+            await _render_card_screen(user_id, api, msg_id, lid)
+        except Exception:
+            # Карточка не должна «съедать» нажатие: лучше показать меню, чем ничего
+            logger.exception("Не удалось показать карточку %s", lid)
+            await _warn_and_menu(
+                user_id, api, msg_id, "⚠️ Не удалось открыть объявление. Попробуй ещё раз."
+            )
         return
 
     # === СВЯЗАТЬСЯ С ПРОДАВЦОМ ===

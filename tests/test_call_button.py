@@ -58,6 +58,30 @@ def test_phone_text_is_human_readable():
     assert phone_text("+7 938 404-44-19") == "+79384044419"
 
 
+def test_phone_with_odd_separators_found():
+    assert extract_phone("тел. 7 938 404 44 19 доб. 12") == "tel:+79384044419"
+
+
+def test_card_failure_does_not_eat_the_tap(monkeypatch, fake_redis):
+    """Если карточка не открылась, пользователь должен увидеть хоть что-то."""
+    called = {}
+
+    async def fake_card(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    async def fake_warn(user_id, api, msg_id, warning):
+        called["warning"] = warning
+
+    monkeypatch.setattr(buyer, "_render_card_screen", fake_card)
+    monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
+    api = _api()
+    fsm.clear(UID)
+
+    _run(buyer.on_callback({"payload": "buyer_card:7", "user": {"user_id": UID}}, api))
+
+    assert "Не удалось открыть объявление" in called.get("warning", "")
+
+
 # ==================== Кнопки поста ====================
 
 def test_post_has_call_button_and_report_link():

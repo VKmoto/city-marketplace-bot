@@ -153,10 +153,17 @@ class MaxAPI:
         return await self._request("GET", "/me")
 
     async def get_username(self) -> str:
-        """@username бота (кэшируется) — нужен для ссылок «открыть бота» в каналах."""
+        """@username бота (кэшируется) — нужен для ссылок «открыть бота» в каналах.
+
+        Ошибку сети не пробрасываем: без ссылки пост должен всё равно опубликоваться.
+        """
         if not self._bot_username:
-            me = await self._request("GET", "/me")
-            self._bot_username = str(me.get("username") or "")
+            try:
+                me = await self._request("GET", "/me")
+                self._bot_username = str((me or {}).get("username") or "")
+            except Exception:
+                logger.exception("Не удалось получить username бота")
+                return ""
         return self._bot_username
 
     async def bot_link(self) -> str:

@@ -95,18 +95,27 @@ def extract_phone(contact_info: Optional[str]) -> str:
     """Первый телефон из контакта в виде tel:+7XXXXXXXXXX (для кнопки «Позвонить»).
 
     Контакт может содержать несколько номеров и любой текст: берём первый номер,
-    который вообще похож на телефон.
+    который вообще похож на телефон. Если строкой с разделителями не нашли —
+    пробуем вытащить просто последовательность цифр.
     """
-    match = _PHONE_RE.search(contact_info or "")
-    if not match:
+    text = contact_info or ""
+    match = _PHONE_RE.search(text)
+    digits = re.sub(r"\D", "", match.group(0)) if match else ""
+    if len(digits) < 10:
+        # запасной путь: в тексте могут быть нестандартные разделители
+        for chunks in re.findall(r"[+\d][\d\s\-().]{8,}", text):
+            candidate = re.sub(r"\D", "", chunks)
+            if len(candidate) >= 10:
+                digits = candidate
+                break
+    if len(digits) < 10:
         return ""
-    digits = re.sub(r"\D", "", match.group(0))
     if len(digits) == 11 and digits[0] in "78":
         digits = "7" + digits[1:]
     elif len(digits) == 10:
         digits = "7" + digits
-    if len(digits) < 10:
-        return ""
+    elif len(digits) > 11:
+        digits = digits[-11:]
     return "tel:+" + digits
 
 
