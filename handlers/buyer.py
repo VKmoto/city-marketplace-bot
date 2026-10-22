@@ -151,7 +151,7 @@ def _build_list_keyboard(listings: list, page: int, total: int) -> dict:
     if nav:
         rows.append(nav)
 
-    rows.append([("⬅️  К подкатегориям", "buyer_back_sub"), ("🔍 Поиск", "buyer_search")])
+    rows.append([("⬅️  Назад", "buyer_back_sub"), ("🔍 Поиск", "buyer_search")])
     return inline_kb(rows)
 
 

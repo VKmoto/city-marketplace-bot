@@ -45,7 +45,7 @@ def kb_cities_toggle(cities: list[dict], selected_ids: list[int]) -> dict:
             row = []
     if row:
         rows.append(row)
-    rows.append([("➡️  Далее", "cities_done"), ("⬅️  Отмена", "cancel")])
+    rows.append([("➡️  Далее", "cities_done"), ("⬅️  Назад", "cancel")])
     return inline_kb(rows)
 
 
@@ -75,7 +75,8 @@ def kb_categories_with_search(categories: list[dict], city_id: int) -> dict:
             row = []
     if row:
         rows.append(row)
-    rows.append([("🔍 Поиск по словам", "buyer_search"), ("⬅️  Сменить город", "buyer_change_city")])
+    rows.append([("🔍 Поиск по словам", "buyer_search"), ("⬅️  Назад", "buyer_change_city")])
+    rows.append([("🏠 В главное меню", "start_menu")])
     return inline_kb(rows)
 
 
@@ -90,6 +91,7 @@ def kb_cities_for_buyer(cities: list[dict]) -> dict:
     if row:
         rows.append(row)
     rows.append([("🔍 Поиск по словам", "buyer_search")])
+    rows.append([("⬅️  Назад", "start_menu")])
     return inline_kb(rows)
 
 

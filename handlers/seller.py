@@ -270,15 +270,15 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # ---------- ВОЗВРАТ НАЗАД ----------
     if payload == "back":
-        if state in (S.SELLER_CATEGORY, S.SELLER_SUBCATEGORY):
+        if state in (S.SELLER_CATEGORY, S.SELLER_SUBCATEGORY, S.SELLER_TITLE):
             path = list(data.get("cat_path") or [])
             if path:
                 path.pop()
-            await _render_category_level(user_id, api, msg_id, path)
-        elif state == S.SELLER_TITLE:
-            path = list(data.get("cat_path") or [])
-            if path:
-                path.pop()
+            if not path:
+                # выше категорий только выбор города — это и есть предыдущий шаг
+                fsm.set_state(user_id, S.SELLER_CITY)
+                await _render_city_screen(user_id, api, msg_id)
+                return
             await _render_category_level(user_id, api, msg_id, path)
         elif state == S.SELLER_PRICE:
             fsm.set_state(user_id, S.SELLER_TITLE)
@@ -991,7 +991,7 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
         }.get(l["status"], "⚪")
         label = f"{status_mark} {l['title'][:30]}"
         rows.append([(label, f"myedit:{l['listing_id']}")])
-    rows.append([("⬅️  В главное меню", "start_menu")])
+    rows.append([("⬅️  Назад", "start_menu")])
     await render(
         user_id, api, edit_msg_id,
         f"📋 Мои объявления ({len(listings)}):", inline_kb(rows),
