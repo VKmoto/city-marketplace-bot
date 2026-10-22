@@ -470,10 +470,11 @@ async def _autopause_if_needed(api: MaxAPI, listing: dict, listing_id: int) -> N
 
     if ADMIN_USER_ID:
         try:
-            await api.send_message(
-                user_id=ADMIN_USER_ID,
-                text=text,
-                attachments=[inline_kb([[("🚩 Открыть жалобы", "admin_reports"), ("✅  ОК", "dismiss")]])],
+            await notify.send_service(
+                api, ADMIN_USER_ID, text,
+                keyboard=inline_kb([
+                    [("🚩 Открыть жалобы", "admin_reports"), ("✅  ОК", "dismiss")]
+                ]),
             )
         except Exception:
             logger.exception("Не удалось уведомить админа об авто-паузе")

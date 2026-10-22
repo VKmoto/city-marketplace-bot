@@ -76,10 +76,16 @@ def listing_post_text(listing: dict) -> str:
     return text
 
 
-def _attachments(keyboard: Optional[dict], attachments: Optional[list]) -> Optional[list]:
+def _attachments(keyboard: Optional[dict], attachments: Optional[list]) -> list:
+    """Вложения экрана. Пустой список означает «кнопок нет» — и это отправляется.
+
+    Важно: MAX сохраняет старую клавиатуру, если не передать attachments вообще.
+    Поэтому «нет кнопок» нужно отправлять явным пустым списком, иначе у нового
+    текста остаются кнопки предыдущего экрана.
+    """
     if attachments is not None:
         return attachments
-    return [keyboard] if keyboard else None
+    return [keyboard] if keyboard else []
 
 
 async def send_new(

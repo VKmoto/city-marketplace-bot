@@ -489,16 +489,18 @@ async def _request_promotion(
 
     if ADMIN_USER_ID:
         try:
-            await api.send_message(
-                user_id=ADMIN_USER_ID,
-                text=(
+            await notify.send_service(
+                api, ADMIN_USER_ID,
+                (
                     "💰 Новая заявка на продвижение\n\n"
                     f"📦 {listing['title']}\n"
                     f"⬆️ {days} дн. · {price} ₽\n"
                     f"👤 Продавец: {user_id}\n"
                     f"🆔 Заявка #{payment_id}"
                 ),
-                attachments=[inline_kb([[("💰 Открыть платежи", "admin_payments"), ("✅  ОК", "dismiss")]])],
+                keyboard=inline_kb([
+                    [("💰 Открыть платежи", "admin_payments"), ("✅  ОК", "dismiss")]
+                ]),
             )
         except Exception:
             logger.exception("Не удалось уведомить админа о заявке на продвижение")

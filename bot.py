@@ -27,14 +27,14 @@ from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
-from keyboards import kb_dismiss
 from utils import fsm
+from utils import notify
 from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
 
 logger = logging.getLogger("bot")
 
-RATE_LIMIT_REQUESTS = 15
+RATE_LIMIT_REQUESTS = 30
 RATE_LIMIT_WINDOW = 30
 WEBHOOK_CHECK_SECONDS = 15 * 60
 DAY_SECONDS = 24 * 60 * 60
@@ -165,10 +165,9 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
             activate_promotion(payment["listing_id"], days)
         logger.info("Оплата подтверждена (%s), заявка #%s", provider, payment["payment_id"])
         try:
-            await api.send_message(
-                user_id=payment["user_id"],
-                text=f"⭐ Оплата получена: объявление поднято в каталоге на {days} дн.",
-                attachments=[kb_dismiss()],
+            await notify.send_service(
+                api, payment["user_id"],
+                f"⭐ Оплата получена: объявление поднято в каталоге на {days} дн.",
             )
         except Exception:
             logger.exception("Не удалось уведомить продавца об оплате")
@@ -190,14 +189,28 @@ def _extract_user_id(update: dict):
     return None
 
 
+def _update_kind(update: dict) -> str:
+    """Тип апдейта — для логов и для решения, ограничивать ли его."""
+    if "callback" in update:
+        return "callback"
+    if "message" in update:
+        return "message"
+    if "bot_started" in update:
+        return "bot_started"
+    return "other"
+
+
 async def process_update(api: MaxAPI, update: dict) -> None:
     """Выполняется в потоке-воркере: синхронные БД и Redis здесь не блокируют сервер."""
     user_id = _extract_user_id(update)
-    if user_id and is_rate_limited(
+    kind = _update_kind(update)
+    # «Начать» не ограничиваем: пользователь может нажать несколько раз подряд, а
+    # меню обязано появиться. Лимит защищает от флуда кнопок и текста, не от старта.
+    if user_id and kind != "bot_started" and is_rate_limited(
         user_id, "update",
         max_requests=RATE_LIMIT_REQUESTS, window_seconds=RATE_LIMIT_WINDOW,
     ):
-        logger.warning("Rate limit для user_id=%s", user_id)
+        logger.warning("Rate limit для user_id=%s (%s)", user_id, kind)
         return
     await dispatch_update(update, api)
 
@@ -440,19 +453,25 @@ async def _warn_about_expiring(api: MaxAPI) -> int:
         days_left = listing.get("days_left")
         when = f"через {days_left} дн." if days_left and days_left > 0 else "сегодня"
         try:
-            await api.send_message(
-                user_id=listing["seller_id"],
-                text=(
+            delivered = await notify.send_service(
+                api, listing["seller_id"],
+                (
                     f"⏳ Объявление «{listing['title']}» снимается {when}.\n\n"
                     f"Объявления живут {LISTING_AUTODELETE_DAYS} дней. "
                     "Если товар ещё актуален, подай объявление заново."
                 ),
-                attachments=[kb_dismiss()],
             )
-            mark_expiry_warned(listing["listing_id"])
-            warned += 1
         except Exception:
             logger.exception("Не удалось предупредить продавца %s", listing.get("seller_id"))
+            continue
+        if not delivered:
+            # Отправка не удалась — не помечаем, попробуем в следующий прогон
+            logger.warning(
+                "Предупреждение о снятии не доставлено продавцу %s", listing.get("seller_id")
+            )
+            continue
+        mark_expiry_warned(listing["listing_id"])
+        warned += 1
     if warned:
         logger.info("Предупреждений об истечении отправлено: %s", warned)
     return warned
@@ -490,12 +509,8 @@ async def _hourly_summary_loop() -> None:
                 if is_muted(ADMIN_USER_ID):
                     logger.info("У админа включён тихий режим — сводка пропущена")
                 else:
-                    # Сводка — сервисное сообщение: только «ОК», по нажатию удаляется
-                    await api.send_message(
-                        user_id=ADMIN_USER_ID,
-                        text="\n".join(lines),
-                        attachments=[kb_dismiss()],
-                    )
+                    # Сводка — сервисное сообщение: «ОК» и автоудаление при действии
+                    await notify.send_service(api, ADMIN_USER_ID, "\n".join(lines))
             except Exception:
                 logger.exception("Ошибка сводки")
             await asyncio.sleep(HOUR_SECONDS)

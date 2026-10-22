@@ -116,6 +116,20 @@ def test_regular_user_menu_has_no_admin_button(monkeypatch, fake_redis):
     assert "seller_start" in labels
 
 
+def test_repeated_start_edits_the_same_message(monkeypatch, fake_redis):
+    """MAX присылает bot_started на каждое «Начать» — меню не должно размножаться."""
+    _patch_roles(monkeypatch)
+    api = _api("menu-6")
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "live-1")
+
+    _run(menu.on_bot_started({"user": {"user_id": ADMIN_USER_ID}}, api))
+
+    api.send_message.assert_not_awaited()
+    assert api.update_message.await_args.args[0] == "live-1"
+    assert fsm.get_state(ADMIN_USER_ID)[2] == "live-1"
+
+
 # ==================== Перезапуск приложения ====================
 
 def test_startup_sends_menu_to_admin(monkeypatch, fake_redis):

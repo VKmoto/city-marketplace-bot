@@ -226,6 +226,28 @@ def clear_msg_id(user_id: int) -> None:
             item["data"].pop("msg_id", None)
 
 
+def add_service_msg(user_id: int, msg_id) -> None:
+    """Запоминает id сервисного сообщения — его удалим при следующем действии.
+
+    Так сводки и уведомления становятся «эфемерными»: живут до следующего нажатия.
+    """
+    if not msg_id:
+        return
+    _, data, _ = get_state(user_id)
+    ids = [str(x) for x in (data.get("service_ids") or [])]
+    ids.append(str(msg_id))
+    update_data(user_id, service_ids=ids[-10:])
+
+
+def pop_service_msgs(user_id: int) -> list[str]:
+    """Возвращает и очищает список сервисных сообщений пользователя."""
+    _, data, _ = get_state(user_id)
+    ids = [str(x) for x in (data.get("service_ids") or [])]
+    if ids:
+        update_data(user_id, service_ids=[])
+    return ids
+
+
 def clear(user_id: int) -> None:
     """Сбрасывает состояние пользователя."""
     key = f"fsm:{user_id}"

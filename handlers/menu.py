@@ -67,7 +67,10 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
     user_id = user.get("user_id")
     if not user_id:
         return
-    await send_main_menu(user_id, api, GREETING, reset=True)
+    # Повторные «Начать» не должны плодить меню: если есть живой экран — обновляем его
+    _, _, msg_id = fsm.get_state(user_id)
+    fsm.clear(user_id)
+    await render(user_id, api, msg_id, GREETING, _menu_keyboard(user_id))
 
 
 async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
@@ -84,20 +87,35 @@ async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
     return False
 
 
+async def cleanup_service_messages(api: MaxAPI, user_id: int) -> None:
+    """Удаляет ранее присланные сервисные сообщения.
+
+    Вызывается при любом действии пользователя: сводки и уведомления «живут» до
+    следующего нажатия кнопки, поэтому чат не зарастает старыми сводками.
+    """
+    for mid in fsm.pop_service_msgs(user_id):
+        try:
+            await api.delete_message(mid)
+        except Exception:
+            logger.warning("Не удалось удалить сервисное сообщение %s", mid)
+
+
 async def _dismiss(callback: dict, api: MaxAPI, user_id: int) -> None:
     """Закрывает сервисное сообщение: удаляет его и не трогает живой экран."""
     message = callback.get("message") or {}
     mid = extract_message_id({"message": message})
-    if not mid:
-        return
-    try:
-        deleted = await api.delete_message(mid)
-    except Exception:
-        deleted = False
-        logger.exception("Не удалось удалить сервисное сообщение %s", mid)
-    if not deleted:
-        # Удалить не получилось — хотя бы убираем кнопки, чтобы сообщение не мешало
-        await api.update_message(mid, "✅ Закрыто.")
+    ids = fsm.pop_service_msgs(user_id)
+    if mid and str(mid) not in ids:
+        ids.append(str(mid))
+    for item in ids:
+        try:
+            deleted = await api.delete_message(item)
+        except Exception:
+            deleted = False
+            logger.exception("Не удалось удалить сервисное сообщение %s", item)
+        if not deleted and str(item) == str(mid):
+            # Удалить не получилось — хотя бы убираем кнопки
+            await api.update_message(item, "✅ Закрыто.")
     _, _, live = fsm.get_state(user_id)
     if live and str(live) == str(mid):
         fsm.clear_msg_id(user_id)

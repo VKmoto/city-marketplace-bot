@@ -82,6 +82,15 @@ async def handle_callback(callback: dict, api) -> None:
 
     _safe_upsert_user(user_id, user)
 
+    # Любое действие убирает ранее присланные сервисные сообщения (сводки,
+    # уведомления): они «эфемерные» и не должны копиться в чате
+    if payload != "dismiss":
+        try:
+            from handlers import menu
+            await menu.cleanup_service_messages(api, user_id)
+        except Exception:
+            logger.exception("Не удалось убрать сервисные сообщения")
+
     state, data, _ = fsm.get_state(user_id)
 
     # Универсальная кнопка "back" — возвращаем в тот модуль, который нарисовал

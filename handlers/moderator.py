@@ -243,13 +243,15 @@ async def _deny_owner(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
 
 async def _notify_new_moderator(api: MaxAPI, target_user_id: int, channel_id: int) -> None:
     try:
-        await api.send_message(
-            user_id=target_user_id,
-            text=(
+        await notify.send_service(
+            api, target_user_id,
+            (
                 f"🛡 Тебя назначили модератором канала «{get_chat_title(channel_id)}».\n\n"
                 "Открой панель модератора кнопкой ниже."
             ),
-            attachments=[inline_kb([[("🛡 Открыть панель", "mod_open"), ("✅  ОК", "dismiss")]])],
+            keyboard=inline_kb([
+                [("🛡 Открыть панель", "mod_open"), ("✅  ОК", "dismiss")]
+            ]),
         )
     except Exception:
         logger.exception("Не удалось уведомить модератора %s", target_user_id)

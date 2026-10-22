@@ -48,9 +48,10 @@ def _memory_is_limited(key: str, now: float, max_requests: int, window_seconds: 
         window = _windows.setdefault(key, deque())
         while window and window[0] <= now - window_seconds:
             window.popleft()
-        limited = len(window) >= max_requests
+        if len(window) >= max_requests:
+            return True
         window.append(now)
-        return limited
+        return False
 
 
 def is_rate_limited(user_id: int, action: str, max_requests: int = 10, window_seconds: int = 30) -> bool:
@@ -64,16 +65,18 @@ def is_rate_limited(user_id: int, action: str, max_requests: int = 10, window_se
     if redis_guard.ready():
         try:
             client = get_redis()
-            pipe = client.pipeline()
-            pipe.zremrangebyscore(key, 0, now - window_seconds)
-            pipe.zcard(key)
+            # Сначала считаем, и только если лимит не превышен — записываем запрос.
+            # Иначе каждая отклонённая попытка сама продлевает окно, и пользователь
+            # «залипает» в блокировке, пока не перестанет нажимать.
+            client.zremrangebyscore(key, 0, now - window_seconds)
+            if int(client.zcard(key)) >= max_requests:
+                return True
             # Член множества должен быть уникальным: time.time() на Windows имеет
             # разрешение ~15.6 мс, поэтому несколько запросов подряд дают одну и ту же
             # строку, ZADD перезаписывает запись и лимит никогда не срабатывает.
-            pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
-            pipe.expire(key, window_seconds)
-            _, count, _, _ = pipe.execute()
-            return int(count) >= max_requests
+            client.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
+            client.expire(key, window_seconds)
+            return False
         except (redis.RedisError, OSError) as exc:
             redis_guard.mark_broken(exc)
 

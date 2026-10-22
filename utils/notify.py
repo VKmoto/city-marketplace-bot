@@ -25,6 +25,39 @@ def channel_label(channel_id: int) -> str:
         return str(channel_id)
 
 
+async def send_service(
+    api: MaxAPI,
+    user_id: int,
+    text: str,
+    keyboard: Optional[dict] = None,
+) -> bool:
+    """Отправляет сервисное сообщение: с кнопкой «ОК» и автоудалением.
+
+    Возвращает True, если сообщение ушло. Сервисные сообщения (сводки, уведомления)
+    «эфемерные»: они удаляются по «ОК» и при следующем действии пользователя,
+    поэтому не копятся в чате.
+    """
+    from utils import fsm
+    from utils.common import extract_message_id
+
+    if keyboard is None:
+        from keyboards import kb_dismiss
+
+        keyboard = kb_dismiss()
+    try:
+        resp = await api.send_message(user_id=user_id, text=text, attachments=[keyboard])
+    except Exception:
+        logger.exception("Не удалось отправить сервисное сообщение %s", user_id)
+        return False
+    mid = extract_message_id(resp)
+    if mid:
+        try:
+            fsm.add_service_msg(user_id, mid)
+        except Exception:
+            logger.exception("Не удалось запомнить сервисное сообщение %s", mid)
+    return True
+
+
 async def notify_channel_staff(
     api: MaxAPI,
     channel_id: int,
@@ -36,6 +69,9 @@ async def notify_channel_staff(
 
     Возвращает число доставленных уведомлений.
     """
+    from utils import fsm
+    from utils.common import extract_message_id
+
     sent = 0
     for person in get_channel_staff(channel_id):
         uid = person["user_id"]
@@ -45,8 +81,11 @@ async def notify_channel_staff(
             logger.debug("Тихий режим у %s в канале %s — уведомление пропущено", uid, channel_id)
             continue
         try:
-            await api.send_message(user_id=uid, text=text, attachments=attachments)
+            resp = await api.send_message(user_id=uid, text=text, attachments=attachments)
             sent += 1
+            mid = extract_message_id(resp)
+            if mid:
+                fsm.add_service_msg(uid, mid)
         except Exception:
             logger.exception("Не удалось уведомить %s в канале %s", uid, channel_id)
     return sent
