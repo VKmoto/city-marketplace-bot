@@ -871,7 +871,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
                 kb_back(),
             )
             return
-        fsm.update_data(user_id, contact_info=text)
+        fsm.update_data(user_id, contact_info=text, contact_shared=bool(shared))
         # Если в контакте есть ссылка на профиль MAX — запомним её для кнопки «Написать»
         profile_link = extract_profile_link(text)
         if profile_link:
@@ -1025,6 +1025,7 @@ async def _publish_listing_impl(user_id: int, api: MaxAPI, msg_id: Optional[str]
         description=data.get("description"),
         price=data.get("price"),
         contact_info=data["contact_info"],
+        contact_shared=bool(data.get("contact_shared")),
     )
     for ch_id in data["selected_cities"]:
         attach_listing_to_channel(listing_id, ch_id)

@@ -197,16 +197,17 @@ def breadcrumb(*parts) -> str:
 def listing_post_text(listing: dict, seller_link: str = "") -> str:
     """Текст поста объявления в канале — единый формат для публикации и правок.
 
-    Ссылка на продавца идёт в текст: MAX не принимает клавиатуру, где кнопки-ссылки
-    смешаны с кнопками-действиями («Must have only http/https links format in buttons»).
+    Если контакт пришёл кнопкой «Поделиться контактом» (одобренный номер), телефон в
+    тексте не дублируется: он остаётся в кнопке «📞 Позвонить мне».
     """
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}"
+    if not listing.get("contact_shared"):
+        text += f"📞  {listing['contact_info']}"
     if seller_link:
         text += f"\n💬  {seller_link}"
-    return text
+    return text.rstrip("\n")
 
 
 def _attachments(keyboard: Optional[dict], attachments: Optional[list]) -> list:

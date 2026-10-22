@@ -228,7 +228,9 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
-    text += f"📞  {listing['contact_info']}"
+    # Телефон из «Поделиться контактом» показываем только кнопкой «Позвонить»
+    if not listing.get("contact_shared"):
+        text += f"📞  {listing['contact_info']}"
 
     kb = kb_catalog_listing(listing_id, phone, report_link)
     attachments = photos_to_attachments(photos) + [kb]
@@ -408,10 +410,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         try:
             await _render_card_screen(user_id, api, msg_id, lid)
         except Exception:
-            # Карточка не должна «съедать» нажатие: лучше показать меню, чем ничего
+            # Карточка не должна «съедать» нажатие: возвращаем в меню с кнопками
             logger.exception("Не удалось показать карточку %s", lid)
             await _warn_and_menu(
-                user_id, api, msg_id, "⚠️ Не удалось открыть объявление. Попробуй ещё раз."
+                user_id, api, msg_id,
+                "⚠️ Объявление не открылось. Возвращаю в главное меню — выбери раздел.",
             )
         return
 
@@ -421,7 +424,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             lid = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _render_contact_screen(user_id, api, msg_id, lid)
+        try:
+            await _render_contact_screen(user_id, api, msg_id, lid)
+        except Exception:
+            logger.exception("Не удалось открыть контакты объявления %s", lid)
+            await _warn_and_menu(
+                user_id, api, msg_id,
+                "⚠️ Контакты не открылись. Возвращаю в главное меню — выбери раздел.",
+            )
         return
 
     # === ЖАЛОБА НА ОБЪЯВЛЕНИЕ ===
@@ -430,7 +440,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             lid = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _render_report_reasons(user_id, api, msg_id, lid)
+        try:
+            await _render_report_reasons(user_id, api, msg_id, lid)
+        except Exception:
+            logger.exception("Не удалось открыть причины жалобы %s", lid)
+            await _warn_and_menu(
+                user_id, api, msg_id,
+                "⚠️ Не получилось открыть жалобу. Возвращаю в главное меню.",
+            )
         return
 
     if payload.startswith("reportr:"):

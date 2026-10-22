@@ -4,10 +4,12 @@ from unittest.mock import AsyncMock
 
 import handlers.admin as admin
 import handlers.buyer as buyer
+import handlers.seller as seller
 from config import ADMIN_USER_ID
 from keyboards import kb_catalog_listing
 from utils import fsm
-from utils.common import extract_phone, phone_text
+from utils.common import extract_phone, listing_post_text, phone_text
+from utils.fsm import S
 
 UID = 94001
 
@@ -62,6 +64,51 @@ def test_phone_with_odd_separators_found():
     assert extract_phone("тел. 7 938 404 44 19 доб. 12") == "tel:+79384044419"
 
 
+# ==================== Телефон только в кнопке ====================
+
+def test_post_text_hides_shared_phone():
+    """Номер из «Поделиться контактом» дублировать в тексте не нужно."""
+    listing = {"title": "Велосипед", "price": 100, "contact_info": "+79384044419",
+               "contact_shared": True}
+    text = listing_post_text(listing)
+    assert "+79384044419" not in text
+
+
+def test_post_text_keeps_typed_contact():
+    listing = {"title": "Велосипед", "price": 100,
+               "contact_info": "+7 938 404-44-19, a@b.ru", "contact_shared": False}
+    text = listing_post_text(listing)
+    assert "+7 938 404-44-19" in text
+
+
+def test_shared_contact_marks_the_listing(monkeypatch, fake_redis):
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.SELLER_CONTACT)
+
+    _run(seller.on_message({
+        "sender": {"user_id": UID},
+        "body": {"attachments": [{"type": "contact", "payload": {
+            "vcf_info": "BEGIN:VCARD\r\nTEL;TYPE=cell:+79991234567\r\nEND:VCARD\r\n"}}]},
+    }, api))
+
+    _, data, _ = fsm.get_state(UID)
+    assert data.get("contact_shared") is True
+
+
+def test_typed_contact_is_not_marked_shared(monkeypatch, fake_redis):
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.SELLER_CONTACT)
+
+    _run(seller.on_message({"sender": {"user_id": UID}, "body": {"text": "+7 938 404-44-19"}}, api))
+
+    _, data, _ = fsm.get_state(UID)
+    assert data.get("contact_shared") is False
+
+
 def test_card_failure_does_not_eat_the_tap(monkeypatch, fake_redis):
     """Если карточка не открылась, пользователь должен увидеть хоть что-то."""
     called = {}
@@ -79,7 +126,7 @@ def test_card_failure_does_not_eat_the_tap(monkeypatch, fake_redis):
 
     _run(buyer.on_callback({"payload": "buyer_card:7", "user": {"user_id": UID}}, api))
 
-    assert "Не удалось открыть объявление" in called.get("warning", "")
+    assert "Возвращаю в главное меню" in called.get("warning", "")
 
 
 # ==================== Кнопки поста ====================

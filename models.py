@@ -363,15 +363,19 @@ def create_listing(
     description: Optional[str],
     price: Optional[float],
     contact_info: str,
+    contact_shared: bool = False,
 ) -> int:
     with db_cursor() as cur:
         cur.execute(
             """
-            INSERT INTO listings (seller_id, category_id, title, description, price, contact_info, status)
-            VALUES (%s, %s, %s, %s, %s, %s, 'pending')
+            INSERT INTO listings
+                (seller_id, category_id, title, description, price, contact_info,
+                 contact_shared, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending')
             RETURNING listing_id
             """,
-            (seller_id, category_id, title, description, price, contact_info),
+            (seller_id, category_id, title, description, price, contact_info,
+             bool(contact_shared)),
         )
         return cur.fetchone()["listing_id"]
 

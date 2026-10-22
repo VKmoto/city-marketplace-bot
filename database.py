@@ -245,6 +245,12 @@ def init_db() -> None:
             cur.execute("ALTER TABLE listing_photos ALTER COLUMN file_id TYPE TEXT")
             # Ссылка на профиль продавца запоминается один раз и живёт в его карточке
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_link TEXT")
+            # Контакт, полученный кнопкой «Поделиться контактом»: телефон показываем
+            # только кнопкой «Позвонить», в тексте он не дублируется
+            cur.execute(
+                "ALTER TABLE listings ADD COLUMN IF NOT EXISTS "
+                "contact_shared BOOLEAN DEFAULT FALSE"
+            )
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.
