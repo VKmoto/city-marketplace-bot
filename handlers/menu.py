@@ -87,17 +87,13 @@ def is_menu_command(text: str) -> bool:
 async def send_main_menu(
     user_id: int, api: MaxAPI, text: str = MENU_PROMPT, reset: bool = False
 ) -> None:
-    """Присылает главное меню новым сообщением и запоминает его mid."""
-    if reset:
-        fsm.clear(user_id)
-    new_id = await send_new(user_id, api, text, _menu_keyboard(user_id))
-    if new_id:
-        fsm.set_msg_id(user_id, new_id)
-    else:
-        # Сообщение не ушло (MAX отклонил запрос) — без этой строки в логе тишина
-        logger.warning(
-            "Не удалось отправить меню пользователю %s (MAX не вернул mid)", user_id
-        )
+    """Присылает главное меню, заменяя прежний экран.
+
+    Раньше меню всегда уходило новым сообщением, поэтому после каждого перезапуска
+    в чате копились одинаковые меню. Теперь прежний экран удаляется (его mid берётся
+    из FSM или из базы — она переживает перезапуск), а новое меню занимает его место.
+    """
+    await replace_screen(user_id, api, text, _menu_keyboard(user_id), reset=reset)
 
 
 async def on_bot_started(update: dict, api: MaxAPI) -> None:

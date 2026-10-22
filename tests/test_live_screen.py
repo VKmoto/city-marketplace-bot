@@ -66,14 +66,21 @@ def test_clear_allows_restore_again(monkeypatch, fake_redis):
     assert calls == [123, 123]
 
 
-def test_startup_does_not_send_menu(monkeypatch, fake_redis):
-    """Перезапуск не должен добавлять второе главное меню."""
+def test_startup_sends_menu_and_replaces_the_old_one(monkeypatch, fake_redis):
+    """Старт обязан прислать меню, но прежнее должно быть удалено."""
+    monkeypatch.setattr(models, "get_user_last_msg", lambda uid: "old-menu")
+    monkeypatch.setattr(models, "set_user_last_msg", lambda uid, mid: None)
+    monkeypatch.setattr(models, "is_admin", lambda uid: True)
     api = AsyncMock()
-    api.send_message.return_value = {"message": {"body": {"mid": "toast-1"}}}
+    api.send_message.return_value = {"message": {"body": {"mid": "new-menu"}}}
+    api.delete_message.return_value = True
     fsm.reset_memory()
 
     _run(bot_module._notify_admin_on_start(api))
 
+    api.send_message.assert_awaited_once()
     kwargs = api.send_message.await_args.kwargs
     assert kwargs["user_id"] == ADMIN_USER_ID
-    assert not kwargs.get("attachments"), "это плашка, а не меню"
+    assert "перезапущен" in kwargs["text"]
+    assert kwargs.get("attachments"), "меню должно приходить с кнопками"
+    api.delete_message.assert_awaited_once_with("old-menu"), "прежнее меню удаляем"
