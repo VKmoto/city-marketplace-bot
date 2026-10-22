@@ -193,10 +193,13 @@ def _extract_user_id(update: dict):
 
 def _update_kind(update: dict) -> str:
     """Тип апдейта — для логов и для решения, ограничивать ли его."""
+    kind = str(update.get("update_type") or "")
+    if kind:
+        return kind
     if "callback" in update:
-        return "callback"
+        return "message_callback"
     if "message" in update:
-        return "message"
+        return "message_created"
     if "bot_started" in update:
         return "bot_started"
     return "other"
@@ -217,19 +220,41 @@ async def process_update(api: MaxAPI, update: dict) -> None:
     await dispatch_update(update, api)
 
 
+def _update_type(update: dict) -> str:
+    """Тип апдейта MAX.
+
+    Основной источник — поле `update_type` (MAX присылает
+    `{"update_type": "bot_started", "timestamp": ..., "user": {...}}`).
+    Проверка по ключам оставлена для совместимости с ручными тестами.
+    """
+    kind = str(update.get("update_type") or "")
+    if kind:
+        return kind
+    if "callback" in update:
+        return "message_callback"
+    if "message" in update:
+        return "message_created"
+    if "bot_started" in update:
+        return "bot_started"
+    return ""
+
+
 async def dispatch_update(update: dict, api: MaxAPI) -> None:
+    kind = _update_type(update)
     try:
-        if "callback" in update:
+        if "callback" in update or kind == "message_callback":
             from handlers import router
-            await router.handle_callback(update["callback"], api)
-        elif "message" in update:
+            await router.handle_callback(update.get("callback") or {}, api)
+        elif "message" in update or kind == "message_created":
             from handlers import router
-            await router.handle_message(update["message"], api)
-        elif "bot_started" in update:
+            await router.handle_message(update.get("message") or {}, api)
+        elif "bot_started" in update or kind == "bot_started":
+            # Нажатие «Начать»: раньше эта ветка не срабатывала, потому что ключа
+            # bot_started в апдейте нет — есть только update_type
             from handlers import menu
             await menu.on_bot_started(update, api)
         else:
-            logger.debug("Апдейт: %s", list(update.keys()))
+            logger.info("Апдейт без обработчика: type=%r, ключи=%s", kind, list(update.keys()))
     except Exception:
         logger.exception("Ошибка обработки апдейта")
 
