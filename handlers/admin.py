@@ -51,6 +51,7 @@ from models import (
     get_stats_for_channel,
     get_listing_photos,
     get_any_listing_photo,
+    get_last_listing,
     approve_listing_in_channel,
     release_listing_claim,
     claim_listing_for_channel,
@@ -327,20 +328,23 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict) -> dict:
-    """Клавиатура поста в канале — только кнопки-действия.
+def _listing_post_keyboard(listing: dict, seller_link: str = "") -> dict:
+    """Клавиатура поста в канале.
 
-    MAX на постах в канале отвечает 400 `Must have only http/https links format in
-    buttons` на кнопки типа link (проверено дважды: и в смеси с колбэками, и в
-    клавиатуре только из ссылок). Поэтому ссылки идут в текст поста, а кнопки —
-    действия.
+    «Написать продавцу» — кнопка-ссылка на личный чат (диагностика показала, что
+    ссылки рядом с фото и с колбэками MAX принимает); «Пожаловаться» — действие.
+    Если ссылку собрать не удалось, кнопка становится прежней ретрансляцией.
     """
     listing_id = listing["listing_id"]
+    if seller_link:
+        contact = {"type": "link", "text": "💬  Написать продавцу", "url": seller_link}
+    else:
+        contact = {"type": "callback", "text": "💬  Связаться с продавцом",
+                   "payload": f"contact:{listing_id}"}
     return {
         "type": "inline_keyboard",
         "payload": {"buttons": [
-            [{"type": "callback", "text": "💬  Связаться с продавцом",
-              "payload": f"contact:{listing_id}"}],
+            [contact],
             [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
         ]},
     }
@@ -366,6 +370,22 @@ async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] 
     link_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
         {"type": "link", "text": "Ссылка", "url": f"https://max.ru/{bot}"},
     ]]}}
+    # Ссылка на реального продавца — главный подозреваемый в прошлых сбоях
+    seller = None
+    try:
+        last = get_last_listing()
+        if last:
+            seller = get_user(last["seller_id"])
+    except Exception:
+        logger.exception("Не удалось взять продавца для теста")
+    seller_name = (seller or {}).get("username")
+    seller_link = seller_profile_link(seller_name)
+    seller_kb = None
+    if seller_link:
+        seller_kb = {"type": "inline_keyboard", "payload": {"buttons": [
+            [{"type": "link", "text": "Написать продавцу", "url": seller_link}],
+            [{"type": "callback", "text": "Пожаловаться", "payload": "test_cb"}],
+        ]}}
     deep_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
         {"type": "link", "text": "Ссылка + start", "url": f"https://max.ru/{bot}?start=test"},
     ]]}}
@@ -388,6 +408,10 @@ async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] 
     if photo:
         variants.append(("ссылка + фото", link_kb, [photo]))
         variants.append(("колбэк + фото", callback_kb, [photo]))
+    if seller_kb:
+        variants.append(("ссылка на продавца " + seller_link, seller_kb, []))
+    else:
+        variants.append((f"ссылка на продавца: username={seller_name!r} нет", callback_kb, []))
 
     target = {"chat_id": channel_id} if channel_id else {"user_id": user_id}
     lines: list[str] = []
@@ -1112,13 +1136,24 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
     seller_link = seller_profile_link((seller or {}).get("username"))
-    kb = _listing_post_keyboard(listing)
-    attachments = photos_to_attachments(photos) + [kb]
+    attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing, seller_link)]
 
     resp = await api.send_message(
         chat_id=channel_id, text=listing_post_text(listing, seller_link),
         attachments=attachments,
     )
+    if isinstance(resp, dict) and "error" in resp and seller_link:
+        # Ссылка в кнопке могла не понравиться MAX (например, странный ник) —
+        # публикуем без неё, чтобы объявление всё равно вышло
+        logger.warning(
+            "Пост %s со ссылкой на продавца отклонён (%s) — публикую без ссылки-кнопки",
+            listing_id, resp.get("error"),
+        )
+        attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]
+        resp = await api.send_message(
+            chat_id=channel_id, text=listing_post_text(listing),
+            attachments=attachments,
+        )
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
         release_listing_claim(listing_id, channel_id)

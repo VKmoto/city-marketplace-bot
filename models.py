@@ -383,6 +383,13 @@ def add_listing_photo(listing_id: int, payload, sort_order: int) -> None:
         )
 
 
+def get_last_listing() -> Optional[dict]:
+    """Последнее объявление — нужно диагностике кнопок."""
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM listings ORDER BY listing_id DESC LIMIT 1")
+        return cur.fetchone()
+
+
 def get_any_listing_photo():
     """Любой сохранённый payload фото — для диагностики вложений."""
     with db_cursor() as cur:

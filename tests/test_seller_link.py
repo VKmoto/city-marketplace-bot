@@ -8,7 +8,7 @@ import handlers.menu as menu
 from config import ADMIN_USER_ID
 from keyboards import kb_catalog_listing
 from utils import fsm
-from utils.common import bot_deep_link, seller_profile_link
+from utils.common import bot_deep_link, safe_username, seller_profile_link
 from utils.fsm import S
 
 UID = 96001
@@ -72,6 +72,29 @@ def test_deep_link_format():
     assert bot_deep_link("bot1", "report_7") == "https://max.ru/bot1?start=report_7"
     assert bot_deep_link("@bot1") == "https://max.ru/bot1"
     assert bot_deep_link("") == ""
+
+
+def test_safe_username_makes_url_clean():
+    """MAX отклоняет ссылку с кириллицей/пробелами — ник чистим и кодируем."""
+    assert safe_username("seller1") == "seller1"
+    assert safe_username("@seller.1") == "seller.1"
+    assert " " not in safe_username(" Влад имир ")
+    assert "%" in safe_username("Владимир"), "не-ASCII должен кодироваться"
+    assert safe_username("") == ""
+    assert safe_username(None) == ""
+
+
+def test_post_keyboard_has_link_button():
+    kb = admin._listing_post_keyboard({"listing_id": 7}, "https://max.ru/seller1")
+    buttons = _buttons(kb)
+    assert buttons[0][0]["type"] == "link"
+    assert buttons[0][0]["url"] == "https://max.ru/seller1"
+    assert buttons[1][0]["type"] == "callback", "жалоба остаётся действием"
+
+
+def test_post_keyboard_without_link_uses_relay():
+    kb = admin._listing_post_keyboard({"listing_id": 7})
+    assert _buttons(kb)[0][0]["payload"] == "contact:7"
 
 
 def test_card_screen_has_link_in_text_and_callback_buttons(monkeypatch, fake_redis):

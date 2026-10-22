@@ -5,6 +5,7 @@
 """
 import logging
 from typing import Optional
+from urllib.parse import quote
 
 from max_api import MaxAPI
 from utils import fsm
@@ -69,19 +70,34 @@ def photos_to_attachments(photos: list) -> list[dict]:
     return result
 
 
+def safe_username(username: Optional[str]) -> str:
+    """Ник в виде, пригодном для URL: не-ASCII кодируются, мусор отбрасывается.
+
+    MAX отвечает «Must have only http/https links format in buttons», если в ссылке
+    кнопки оказался не-URL (кириллица, пробелы и т.п.) — поэтому ник чистим.
+    """
+    name = (username or "").strip().lstrip("@")
+    if not name:
+        return ""
+    name = name.replace(" ", "")
+    if all(ch.isascii() and (ch.isalnum() or ch in "._-") for ch in name):
+        return name
+    return quote(name, safe="")
+
+
 def seller_profile_link(username: Optional[str]) -> str:
     """Ссылка на личный чат с человеком в MAX (если известен его @username).
 
     Переписку покупателя и продавца лучше вести напрямую: бот не может удалять
     сообщения пользователя, и через него в чате копились бы огромные истории.
     """
-    name = (username or "").strip().lstrip("@")
+    name = safe_username(username)
     return f"https://max.ru/{name}" if name else ""
 
 
 def bot_deep_link(bot_username: str, payload: str = "") -> str:
     """Ссылка в бота с параметром запуска: https://max.ru/<bot>?start=<payload>."""
-    name = (bot_username or "").strip().lstrip("@")
+    name = safe_username(bot_username)
     if not name:
         return ""
     base = f"https://max.ru/{name}"
