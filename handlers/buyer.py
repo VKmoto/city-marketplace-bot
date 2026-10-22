@@ -15,6 +15,7 @@ from models import (
     get_category_descendants,
     get_channel,
     get_user,
+    get_user_profile_link,
     get_listing,
     get_listing_photos,
     get_listing_channel_ids,
@@ -218,8 +219,9 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
     seller_link = (
-        seller_profile_link((seller or {}).get("username"))
-        or extract_profile_link(listing.get("contact_info"))
+        extract_profile_link(listing.get("contact_info"))
+        or get_user_profile_link(listing["seller_id"])
+        or seller_profile_link((seller or {}).get("username"))
     )
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):

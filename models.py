@@ -28,6 +28,21 @@ def get_user(user_id: int) -> Optional[dict]:
         return cur.fetchone()
 
 
+def set_user_profile_link(user_id: int, link: str) -> None:
+    """Запоминает ссылку на профиль продавца — из неё делается кнопка «Написать»."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE users SET profile_link = %s WHERE user_id = %s", (link, user_id)
+        )
+
+
+def get_user_profile_link(user_id: int) -> str:
+    with db_cursor() as cur:
+        cur.execute("SELECT profile_link FROM users WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+    return (row or {}).get("profile_link") or ""
+
+
 def resolve_user_reference(value: str) -> Optional[int]:
     """Принимает «123», «@username» или «username» и возвращает user_id из базы.
 

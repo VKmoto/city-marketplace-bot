@@ -13,6 +13,8 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     user_id BIGINT PRIMARY KEY,
     username VARCHAR(255),
+    -- ссылка на профиль вида max.ru/u/<хеш>: у людей нет ника, и её знает только сам человек
+    profile_link TEXT,
     role VARCHAR(20) DEFAULT 'user',
     is_blocked BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT NOW()
@@ -241,6 +243,8 @@ def init_db() -> None:
             # Фото: file_id был VARCHAR(255), а payload от MAX длиннее — вставка падала
             # с StringDataRightTruncation, и объявление уходило без фото
             cur.execute("ALTER TABLE listing_photos ALTER COLUMN file_id TYPE TEXT")
+            # Ссылка на профиль продавца запоминается один раз и живёт в его карточке
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_link TEXT")
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.

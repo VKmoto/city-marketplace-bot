@@ -110,6 +110,7 @@ def test_card_screen_has_link_in_text_and_callback_buttons(monkeypatch, fake_red
     })
     monkeypatch.setattr(buyer, "get_listing_photos", lambda lid: [])
     monkeypatch.setattr(buyer, "get_user", lambda uid: {"username": "seller1"})
+    monkeypatch.setattr(buyer, "get_user_profile_link", lambda uid: "")
     api = _api()
     fsm.clear(UID)
 

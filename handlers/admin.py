@@ -42,6 +42,7 @@ from models import (
     is_user_blocked,
     set_user_blocked,
     get_user,
+    get_user_profile_link,
     list_pending_payments,
     get_payment,
     mark_payment_succeeded,
@@ -1139,8 +1140,9 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     # Ника у людей в MAX нет: ссылка на профиль — max.ru/u/<хеш>, её продавец
     # вставляет в контакт (Профиль → QR → «Поделиться»). Из неё и делаем кнопку.
     seller_link = (
-        seller_profile_link((seller or {}).get("username"))
-        or extract_profile_link(listing.get("contact_info"))
+        extract_profile_link(listing.get("contact_info"))
+        or get_user_profile_link(listing["seller_id"])
+        or seller_profile_link((seller or {}).get("username"))
     )
     attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing, seller_link)]
 

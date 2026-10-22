@@ -41,6 +41,7 @@ from models import (
     get_pending_payment_for_listing,
     get_payment,
     set_payment_external_id,
+    set_user_profile_link,
     log_action,
 )
 from keyboards import (
@@ -64,6 +65,7 @@ from utils import payments
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
+    extract_profile_link,
     fmt_price,
     listing_card_text,
     listing_post_text,
@@ -871,6 +873,13 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             )
             return
         fsm.update_data(user_id, contact_info=text)
+        # Если в контакте есть ссылка на профиль MAX — запомним её для кнопки «Написать»
+        profile_link = extract_profile_link(text)
+        if profile_link:
+            try:
+                set_user_profile_link(user_id, profile_link)
+            except Exception:
+                logger.exception("Не удалось сохранить ссылку на профиль %s", user_id)
         fsm.set_state(user_id, S.SELLER_PHOTOS, photos=[])
         await edit(
             msg_id, api,
