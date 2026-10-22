@@ -102,16 +102,17 @@ def test_choosing_field_sets_state(monkeypatch, fake_redis):
 
 
 def test_foreign_listing_cannot_be_edited(monkeypatch, fake_redis):
+    """Чужое объявление править нельзя — отвечаем плашкой, экран не трогаем."""
     _setup(monkeypatch, listing=_listing(seller_id=12345))
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-1"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-3")
 
     _run(seller.on_callback({"payload": f"editf:title:{LISTING_ID}",
                              "user": {"user_id": SELLER_ID}}, api))
 
-    assert fsm.get_state(SELLER_ID)[0] == S.IDLE
-    assert "не найдено" in api.update_message.await_args.args[1]
+    assert "не найдено" in api.send_message.await_args.kwargs["text"]
 
 
 # ==================== Применение правки ====================

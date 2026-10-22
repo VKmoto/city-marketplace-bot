@@ -142,20 +142,24 @@ def test_promo_menu_shows_durations(monkeypatch, fake_redis):
 
 
 def test_promo_menu_when_disabled(monkeypatch, fake_redis):
+    """Продвижение выключено — это плашка, а не отдельный экран."""
     _seller_setup(monkeypatch, enabled=False)
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-1"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-2")
 
     _run(seller.on_callback({"payload": f"promo_menu:{LISTING_ID}",
                              "user": {"user_id": SELLER_ID}}, api))
 
-    assert "не подключено" in api.update_message.await_args.args[1]
+    assert "не подключено" in api.send_message.await_args.kwargs["text"]
 
 
 def test_existing_request_is_not_duplicated(monkeypatch, fake_redis):
+    """Заявка уже есть — тоже плашка, второй экран не плодим."""
     created, _ = _seller_setup(monkeypatch, pending={"days": 7, "amount": 199})
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-2"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-3")
 
@@ -163,7 +167,7 @@ def test_existing_request_is_not_duplicated(monkeypatch, fake_redis):
                              "user": {"user_id": SELLER_ID}}, api))
 
     assert created == []
-    assert "уже создана" in api.update_message.await_args.args[1]
+    assert "уже создана" in api.send_message.await_args.kwargs["text"]
 
 
 def test_promotion_request_creates_payment_and_notifies_admin(monkeypatch, fake_redis):

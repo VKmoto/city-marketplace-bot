@@ -443,28 +443,30 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 async def _render_promo_durations(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
 ) -> None:
-    """Продавец выбирает, на сколько дней поднять объявление."""
+    """Продавец выбирает, на сколько дней поднять объявление.
+
+    Информационные ответы (нечего поднимать, заявка уже есть) — эфемерные плашки:
+    экран при этом остаётся прежним, человек не теряет навигацию.
+    """
     if not PROMOTION_ENABLED:
-        await render(user_id, api, msg_id, "⬆️ Платное продвижение пока не подключено.", kb_back())
+        await notify.send_warning(api, user_id, "⬆️ Платное продвижение пока не подключено.")
         return
     listing = _own_listing(user_id, listing_id)
     if not listing:
-        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
     if listing["status"] not in ("active", "pending"):
-        await render(
-            user_id, api, msg_id,
+        await notify.send_warning(
+            api, user_id,
             "Поднять можно только актуальное объявление — не проданное и не удалённое.",
-            kb_back(),
         )
         return
     pending = get_pending_payment_for_listing(listing_id)
     if pending:
-        await render(
-            user_id, api, msg_id,
-            f"Заявка на продвижение уже создана: {pending['days']} дн. за {pending['amount']} ₽.\n"
-            "Ждёт подтверждения оплаты администратором.",
-            kb_back(),
+        await notify.send_warning(
+            api, user_id,
+            f"Заявка на продвижение уже создана: {pending['days']} дн. за "
+            f"{pending['amount']} ₽. Ждёт подтверждения оплаты администратором.",
         )
         return
     await render(
@@ -477,19 +479,25 @@ async def _render_promo_durations(
 async def _request_promotion(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int, days: int
 ) -> None:
-    """Создаёт заявку на продвижение: оплату подтверждает админ (пока нет провайдера)."""
+    """Создаёт заявку на продвижение: оплату подтверждает админ (пока нет провайдера).
+
+    Отказы (выключено, объявление не найдено, заявка уже есть) — эфемерные плашки:
+    экран не меняем, чтобы человек не терял навигацию.
+    """
     if not PROMOTION_ENABLED:
-        await render(user_id, api, msg_id, "⬆️ Платное продвижение пока не подключено.", kb_back())
+        await notify.send_warning(api, user_id, "⬆️ Платное продвижение пока не подключено.")
         return
     price = PROMOTION_PRICES.get(days)
     if price is None:
         return
     listing = _own_listing(user_id, listing_id)
     if not listing:
-        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
     if get_pending_payment_for_listing(listing_id):
-        await render(user_id, api, msg_id, "Заявка уже создана и ждёт подтверждения оплаты.", kb_back())
+        await notify.send_warning(
+            api, user_id, "Заявка уже создана и ждёт подтверждения оплаты.",
+        )
         return
 
     payment_id = create_payment(listing_id, user_id, price, days)
@@ -650,7 +658,7 @@ async def _render_edit_fields(
 ) -> None:
     listing = _own_listing(user_id, listing_id)
     if not listing:
-        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
@@ -666,7 +674,7 @@ async def _start_field_edit(
     if not state:
         return
     if not _own_listing(user_id, listing_id):
-        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
     fsm.set_state(user_id, state)
     fsm.update_data(user_id, edit_listing_id=listing_id)
@@ -763,7 +771,7 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
     listing = _own_listing(user_id, listing_id)
     if not listing:
         fsm.set_state(user_id, S.IDLE)
-        await render(user_id, api, msg_id, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
 
     value, error = _validate_edit(field, text)
@@ -1090,7 +1098,7 @@ async def _render_listing_manage(
 ) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["seller_id"] != user_id:
-        await edit(msg_id, api, "⚠️  Объявление не найдено.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
