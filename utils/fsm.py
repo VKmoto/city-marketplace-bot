@@ -211,6 +211,21 @@ def set_msg_id(user_id: int, msg_id) -> None:
     _mem_write(key, {"msg_id": str(msg_id)})
 
 
+def clear_msg_id(user_id: int) -> None:
+    """Забывает mid живого экрана (сообщение удалено или закрыто кнопкой «ОК»)."""
+    key = f"fsm:{user_id}"
+    if redis_guard.ready():
+        try:
+            get_client().hdel(key, "msg_id")
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    with _memory_lock:
+        item = _memory.get(key)
+        if item:
+            item["data"].pop("msg_id", None)
+
+
 def clear(user_id: int) -> None:
     """Сбрасывает состояние пользователя."""
     key = f"fsm:{user_id}"

@@ -11,6 +11,7 @@ logger = logging.getLogger("bot.router")
 CALLBACK_ROUTES = [
     # Общие
     ("start_menu", "menu"),
+    ("dismiss", "menu"),
     ("seller_start", "seller"),
     ("my_listings", "seller"),
     # Покупатель (до seller: иначе back_to_list попадает в seller)

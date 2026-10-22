@@ -23,14 +23,15 @@ def test_first_click_sends_panel_and_remembers_it(monkeypatch, fake_redis):
     _setup(monkeypatch)
     api = AsyncMock()
     api.send_message.return_value = {"message": {"body": {"mid": "panel-1"}}}
+    api.update_message.return_value = True
     fsm.clear(ADMIN_USER_ID)
 
     _run(admin.on_callback(_callback(), api))
 
     api.send_message.assert_awaited_once()
     state = fsm.get_state(ADMIN_USER_ID)
-    assert state[2] == "panel-1"                       # текущий экран — панель
-    assert state[1]["admin_panel_msg_id"] == "panel-1"  # запомнили панель
+    assert state[2] == "panel-1", "панель становится живым экраном"
+    assert "admin_panel_msg_id" not in state[1], "отдельное сообщение для панели больше не нужно"
 
 
 def test_second_click_edits_the_same_message(monkeypatch, fake_redis):
@@ -50,21 +51,20 @@ def test_second_click_edits_the_same_message(monkeypatch, fake_redis):
     assert ids == {"panel-1"}
 
 
-def test_click_from_another_screen_replaces_panel(monkeypatch, fake_redis):
-    """Если пользователь на другом экране — новая панель, а старая удаляется."""
+def test_click_from_another_screen_edits_that_message(monkeypatch, fake_redis):
+    """Панель занимает текущий экран, а не создаёт второе сообщение."""
     _setup(monkeypatch)
     api = AsyncMock()
-    api.send_message.return_value = {"message": {"body": {"mid": "panel-2"}}}
+    api.update_message.return_value = True
     fsm.clear(ADMIN_USER_ID)
     fsm.set_msg_id(ADMIN_USER_ID, "other-screen")
-    fsm.update_data(ADMIN_USER_ID, admin_panel_msg_id="panel-1")
 
     _run(admin.on_callback(_callback(), api))
 
-    api.send_message.assert_awaited_once()
-    api.delete_message.assert_awaited_once_with("panel-1")
-    data = fsm.get_state(ADMIN_USER_ID)[1]
-    assert data["admin_panel_msg_id"] == "panel-2"
+    api.send_message.assert_not_awaited()
+    api.delete_message.assert_not_awaited()
+    assert api.update_message.await_args.args[0] == "other-screen"
+    assert fsm.get_state(ADMIN_USER_ID)[2] == "other-screen"
 
 
 def test_back_to_panel_edits_current_screen(monkeypatch, fake_redis):

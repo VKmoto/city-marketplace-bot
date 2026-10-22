@@ -53,6 +53,7 @@ from keyboards import (
     kb_listing_edit_fields,
     kb_promo_durations,
     kb_back,
+    kb_dismiss,
     inline_kb,
 )
 from utils import fsm
@@ -183,6 +184,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 user_id, api,
                 "🚫 Подача объявлений заблокирована администратором.\n"
                 "Если считаешь это ошибкой — напиши администратору.",
+                kb_dismiss(),
             )
             return
         if not can_create_listing(user_id):
@@ -190,9 +192,13 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 user_id, api,
                 f"❌ Достигнут лимит: {MAX_LISTINGS_PER_SELLER} активных объявлений.\n"
                 f"Удали одно из существующих через «📋 Мои объявления».",
+                kb_dismiss(),
             )
             return
 
+        # Берём mid живого экрана до сброса: подача начинается в том же сообщении,
+        # иначе на каждое нажатие появлялось новое сообщение с кнопками
+        _, _, live_msg_id = fsm.get_state(user_id)
         fsm.clear(user_id)
 
         # Определяем исходный канал из callback
@@ -204,7 +210,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 initial_cities = [source_chat_id]
 
         fsm.set_state(user_id, S.SELLER_CITY, selected_cities=initial_cities)
-        msg_id = await send_new(user_id, api, "Загружаю…")
+        msg_id = await render(user_id, api, live_msg_id, "Загружаю…")
         if msg_id is None:
             logger.error("Не удалось получить message_id PM для user=%s", user_id)
             fsm.clear(user_id)
@@ -492,7 +498,7 @@ async def _request_promotion(
                     f"👤 Продавец: {user_id}\n"
                     f"🆔 Заявка #{payment_id}"
                 ),
-                attachments=[inline_kb([[("💰 Открыть платежи", "admin_payments")]])],
+                attachments=[inline_kb([[("💰 Открыть платежи", "admin_payments"), ("✅  ОК", "dismiss")]])],
             )
         except Exception:
             logger.exception("Не удалось уведомить админа о заявке на продвижение")
@@ -909,7 +915,7 @@ async def _notify_moderators(api: MaxAPI, seller_id: int, data: dict) -> None:
                 api, ch_id,
                 f"📥 Новое объявление в очереди «{notify.channel_label(ch_id)}»\n\n"
                 f"📦 {title}\n💰 {price}",
-                attachments=[inline_kb([[("📋 Открыть очередь", "modq_open")]])],
+                attachments=[inline_kb([[("📋 Открыть очередь", "modq_open"), ("✅  ОК", "dismiss")]])],
                 skip_user_id=seller_id,
             )
         except Exception:
@@ -957,13 +963,15 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
 
 async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str] = None) -> None:
+    """Список объявлений продавца — в живом экране и с выходом в главное меню."""
+    back_row = ("⬅️  В главное меню", "start_menu")
     listings = get_seller_listings(user_id)
     if not listings:
-        text = "У тебя пока нет объявлений."
-        if edit_msg_id:
-            await edit(edit_msg_id, api, text)
-        else:
-            await send_new(user_id, api, text)
+        await render(
+            user_id, api, edit_msg_id,
+            "У тебя пока нет объявлений.\n\nПодать первое можно из главного меню.",
+            inline_kb([[back_row]]),
+        )
         return
     rows: list = []
     for l in listings[:10]:
@@ -972,12 +980,8 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
         }.get(l["status"], "⚪")
         label = f"{status_mark} {l['title'][:30]}"
         rows.append([(label, f"myedit:{l['listing_id']}")])
-    text = f"Твои объявления ({len(listings)}):"
-    kb = inline_kb(rows)
-    if edit_msg_id:
-        await edit(edit_msg_id, api, text, kb)
-    else:
-        await send_new(user_id, api, text, kb)
+    rows.append([back_row])
+    await render(user_id, api, edit_msg_id, f"Твои объявления ({len(listings)}):", inline_kb(rows))
 
 
 async def _render_listing_manage(

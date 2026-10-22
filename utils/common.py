@@ -121,6 +121,9 @@ async def render(
     """
     att = _attachments(keyboard, attachments)
     if msg_id and await api.update_message(msg_id, text, attachments=att):
+        # Экран остался тем же сообщением — держим mid в FSM, даже если состояние
+        # сценария к этому моменту успели сбросить (например, возврат в меню)
+        fsm.set_msg_id(user_id, msg_id)
         return msg_id
     new_id = await send_new(user_id, api, text, attachments=att)
     if new_id:

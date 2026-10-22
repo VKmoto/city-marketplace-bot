@@ -173,6 +173,15 @@ def kb_back() -> dict:
     return inline_kb([[("⬅️  Назад", "back")]])
 
 
+def kb_dismiss(label: str = "✅  ОК", payload: str = "dismiss") -> dict:
+    """Кнопка для сервисных сообщений: закрывает (удаляет) само сообщение.
+
+    Такие сообщения не должны превращаться во второй «экран» — их закрывают,
+    а живой экран (меню, панель, сценарий) остаётся один.
+    """
+    return inline_kb([[(label, payload)]])
+
+
 def kb_admin_menu() -> dict:
     return inline_kb([
         [("📋 Модерация", "admin_mod"), ("📊  Статистика", "admin_stats")],
@@ -181,6 +190,7 @@ def kb_admin_menu() -> dict:
         [("🚩 Жалобы", "admin_reports"), ("📜 Журнал действий", "admin_audit")],
         [("💰 Платежи", "admin_payments")],
         [("⚙️  Настройки", "admin_settings")],
+        [("⬅️  В главное меню", "start_menu")],
     ])
 
 def kb_moderation(
@@ -204,6 +214,7 @@ def kb_moderator_menu(has_multiple_channels: bool = False, is_owner: bool = Fals
         rows.append([("👥 Модераторы канала", "mod_team")])
     if has_multiple_channels:
         rows.append([("🔀 Сменить канал", "mod_switch")])
+    rows.append([("⬅️  В главное меню", "start_menu")])
     return inline_kb(rows)
 
 

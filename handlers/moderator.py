@@ -249,7 +249,7 @@ async def _notify_new_moderator(api: MaxAPI, target_user_id: int, channel_id: in
                 f"🛡 Тебя назначили модератором канала «{get_chat_title(channel_id)}».\n\n"
                 "Открой панель модератора кнопкой ниже."
             ),
-            attachments=[inline_kb([[("🛡 Открыть панель", "mod_open")]])],
+            attachments=[inline_kb([[("🛡 Открыть панель", "mod_open"), ("✅  ОК", "dismiss")]])],
         )
     except Exception:
         logger.exception("Не удалось уведомить модератора %s", target_user_id)

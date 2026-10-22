@@ -14,7 +14,7 @@ from max_api import MaxAPI
 from models import is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
-from utils.common import render, send_new
+from utils.common import extract_message_id, render, send_new
 from utils.fsm import S
 
 logger = logging.getLogger("bot.menu")
@@ -81,13 +81,39 @@ async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
     return False
 
 
+async def _dismiss(callback: dict, api: MaxAPI, user_id: int) -> None:
+    """Закрывает сервисное сообщение: удаляет его и не трогает живой экран."""
+    message = callback.get("message") or {}
+    mid = extract_message_id({"message": message})
+    if not mid:
+        return
+    try:
+        deleted = await api.delete_message(mid)
+    except Exception:
+        deleted = False
+        logger.exception("Не удалось удалить сервисное сообщение %s", mid)
+    if not deleted:
+        # Удалить не получилось — хотя бы убираем кнопки, чтобы сообщение не мешало
+        await api.update_message(mid, "✅ Закрыто.")
+    _, _, live = fsm.get_state(user_id)
+    if live and str(live) == str(mid):
+        fsm.clear_msg_id(user_id)
+
+
 async def on_callback(callback: dict, api: MaxAPI) -> None:
     payload = callback.get("payload") or ""
     user = callback.get("user") or {}
     user_id = user.get("user_id")
     if not user_id:
         return
+
+    if payload == "dismiss":
+        await _dismiss(callback, api, user_id)
+        return
+
     if payload in ("start_menu", "back"):
-        # "back" на экране главного меню просто перерисовывает меню
         _, _, msg_id = fsm.get_state(user_id)
+        if payload == "start_menu":
+            # Возврат в меню сбрасывает незавершённый сценарий
+            fsm.clear(user_id)
         await render(user_id, api, msg_id, "Выбери раздел:", _menu_keyboard(user_id))

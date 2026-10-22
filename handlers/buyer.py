@@ -246,13 +246,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === ВХОД ИЗ КАНАЛА ===
     if payload == "buyer_start":
+        # Каталог открывается в том же сообщении, что и меню: одно «живое» сообщение
+        live_msg_id = msg_id
         fsm.clear(user_id)
         source_chat_id = _extract_source_chat_id(callback)
-        msg_id = await send_new(user_id, api, "Загружаю…")
+        msg_id = await render(user_id, api, live_msg_id, "Загружаю…")
         if msg_id is None:
             logger.error("Не удалось отправить PM покупателю %s", user_id)
             return
-        fsm.set_msg_id(user_id, msg_id)
 
         if source_chat_id:
             # Автовыбор города — сразу к категориям
@@ -472,7 +473,7 @@ async def _autopause_if_needed(api: MaxAPI, listing: dict, listing_id: int) -> N
             await api.send_message(
                 user_id=ADMIN_USER_ID,
                 text=text,
-                attachments=[inline_kb([[("🚩 Открыть жалобы", "admin_reports")]])],
+                attachments=[inline_kb([[("🚩 Открыть жалобы", "admin_reports"), ("✅  ОК", "dismiss")]])],
             )
         except Exception:
             logger.exception("Не удалось уведомить админа об авто-паузе")

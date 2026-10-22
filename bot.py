@@ -26,6 +26,7 @@ from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
+from keyboards import kb_dismiss
 from utils import fsm
 from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
@@ -165,6 +166,7 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
             await api.send_message(
                 user_id=payment["user_id"],
                 text=f"⭐ Оплата получена: объявление поднято в каталоге на {days} дн.",
+                attachments=[kb_dismiss()],
             )
         except Exception:
             logger.exception("Не удалось уведомить продавца об оплате")
@@ -340,6 +342,7 @@ async def _warn_about_expiring(api: MaxAPI) -> int:
                     f"Объявления живут {LISTING_AUTODELETE_DAYS} дней. "
                     "Если товар ещё актуален, подай объявление заново."
                 ),
+                attachments=[kb_dismiss()],
             )
             mark_expiry_warned(listing["listing_id"])
             warned += 1
@@ -379,14 +382,14 @@ async def _hourly_summary_loop() -> None:
                 if total == 0:
                     lines.append("Очередь пуста ✅")
                 lines.append("")
-                lines.append("Открыть панель — кнопка ниже.")
                 if is_muted(ADMIN_USER_ID):
                     logger.info("У админа включён тихий режим — сводка пропущена")
                 else:
+                    # Сводка — сервисное сообщение: только «ОК», по нажатию удаляется
                     await api.send_message(
                         user_id=ADMIN_USER_ID,
                         text="\n".join(lines),
-                        attachments=[inline_kb([[("👑  Открыть админ-панель", "admin_open")]])],
+                        attachments=[kb_dismiss()],
                     )
             except Exception:
                 logger.exception("Ошибка сводки")

@@ -89,6 +89,7 @@ from utils.common import (
     photos_to_attachments,
     send_new,
     edit,
+    render,
 )
 
 logger = logging.getLogger("bot.admin")
@@ -229,38 +230,6 @@ async def _notify_seller_rejected(api: MaxAPI, listing: dict, reason: str) -> No
 
 # ==================== Обработка callback ====================
 
-async def _delete_quietly(api: MaxAPI, message_id) -> None:
-    """Удаляет сообщение бота, не падая при ошибке (нужно для замены панели)."""
-    try:
-        await api.delete_message(message_id)
-    except Exception:
-        logger.warning("Не удалось удалить сообщение %s", message_id)
-
-
-async def _show_admin_panel(
-    user_id: int, api: MaxAPI, msg_id: Optional[str], data: dict
-) -> None:
-    """Показывает админ-панель так, чтобы в чате всегда была ровно одна.
-
-    - если панель и есть текущий экран — просто обновляем её;
-    - если пользователь сейчас на другом экране — отправляем новую панель, а старую
-      удаляем, чтобы не копились дубликаты при повторных нажатиях.
-    """
-    panel_id = data.get("admin_panel_msg_id")
-
-    if panel_id and str(panel_id) == str(msg_id):
-        await edit(msg_id, api, "👑  Админ-панель", kb_admin_menu())
-        return
-
-    new_id = await send_new(user_id, api, "👑  Админ-панель", kb_admin_menu())
-    if not new_id:
-        return
-    fsm.set_msg_id(user_id, new_id)
-    fsm.update_data(user_id, admin_panel_msg_id=new_id)
-    if panel_id and str(panel_id) != str(new_id):
-        await _delete_quietly(api, panel_id)
-
-
 async def on_callback(callback: dict, api: MaxAPI) -> None:
     payload = callback.get("payload") or ""
     user = callback.get("user") or {}
@@ -297,10 +266,9 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === ВХОД ===
     if payload in ("admin_open", "admin_menu"):
-        if payload == "admin_menu":
-            await edit(msg_id, api, "👑  Админ-панель", kb_admin_menu())
-            return
-        await _show_admin_panel(user_id, api, msg_id, data)
+        # Панель — это тот же живой экран: из меню она заменяет его, «В главное меню»
+        # возвращает меню в то же сообщение, копии не появляются.
+        await render(user_id, api, msg_id, "👑  Админ-панель", kb_admin_menu())
         return
 
     # === МОДЕРАЦИЯ ===
@@ -499,7 +467,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                     f"🛡 Ты назначен модератором канала «{chan_title}».\n\n"
                     f"Открой панель модератора по кнопке ниже."
                 ),
-                attachments=[inline_kb([[("🛡 Открыть панель", "mod_open")]])],
+                attachments=[inline_kb([[("🛡 Открыть панель", "mod_open"), ("✅  ОК", "dismiss")]])],
             )
         except Exception:
             logger.exception("Не удалось уведомить модератора %s", uid)
@@ -856,7 +824,7 @@ async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None
                 "Тебе доступны все функции модератора: проверка объявлений, настройки "
                 "канала и назначение своих модераторов."
             ),
-            attachments=[inline_kb([[("🛡 Открыть панель модератора", "mod_open")]])],
+            attachments=[inline_kb([[("🛡 Открыть панель модератора", "mod_open"), ("✅  ОК", "dismiss")]])],
         )
     except Exception:
         logger.exception("Не удалось уведомить владельца канала %s", owner_id)
