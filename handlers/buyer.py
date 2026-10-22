@@ -214,13 +214,17 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
         return
 
     photos = get_listing_photos(listing_id)
+    seller = get_user(listing["seller_id"])
+    seller_link = seller_profile_link((seller or {}).get("username"))
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"
+    if seller_link:
+        # Ссылка в тексте: MAX не принимает клавиатуру со смешанными типами кнопок
+        text += f"\n💬  {seller_link}"
 
-    seller = get_user(listing["seller_id"])
-    kb = kb_catalog_listing(listing_id, seller_profile_link((seller or {}).get("username")))
+    kb = kb_catalog_listing(listing_id)
     attachments = photos_to_attachments(photos) + [kb]
 
     await render(user_id, api, msg_id, text, attachments=attachments)

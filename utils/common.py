@@ -88,12 +88,16 @@ def fmt_price(price) -> str:
         return str(price)
 
 
-def listing_card_text(listing: dict, photos_count: int = 0, show_seller_id: bool = False) -> str:
+def listing_card_text(
+    listing: dict, photos_count: int = 0, show_seller_id: bool = False, seller_link: str = ""
+) -> str:
     """Единый формат карточки объявления."""
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}\n"
+    if seller_link:
+        text += f"💬  {seller_link}\n"
     if show_seller_id:
         text += f"👤  seller_id: {listing['seller_id']}\n"
     if photos_count:
@@ -114,12 +118,18 @@ def breadcrumb(*parts) -> str:
     return " · ".join(str(p).strip() for p in parts if p)
 
 
-def listing_post_text(listing: dict) -> str:
-    """Текст поста объявления в канале — единый формат для публикации и правок."""
+def listing_post_text(listing: dict, seller_link: str = "") -> str:
+    """Текст поста объявления в канале — единый формат для публикации и правок.
+
+    Ссылка на продавца идёт в текст: MAX не принимает клавиатуру, где кнопки-ссылки
+    смешаны с кнопками-действиями («Must have only http/https links format in buttons»).
+    """
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"
+    if seller_link:
+        text += f"\n💬  {seller_link}"
     return text
 
 

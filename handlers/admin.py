@@ -325,25 +325,19 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, seller_username: Optional[str]) -> dict:
-    """Клавиатура поста в канале.
+def _listing_post_keyboard(listing: dict) -> dict:
+    """Клавиатура поста в канале — только кнопки-действия.
 
-    Если известен @username продавца — кнопка ведёт прямо в его личку: переписку
-    через бота вести неудобно, а удалять сообщения пользователя бот не может.
+    MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
+    («Must have only http/https links format in buttons»), поэтому ссылка на продавца
+    идёт в тексте поста, а не кнопкой.
     """
-    link = seller_profile_link(seller_username)
     listing_id = listing["listing_id"]
-    if link:
-        contact_button = {"type": "link", "text": "💬  Написать продавцу", "url": link}
-    else:
-        contact_button = {
-            "type": "callback", "text": "💬  Связаться с продавцом",
-            "payload": f"contact:{listing_id}",
-        }
     return {
         "type": "inline_keyboard",
         "payload": {"buttons": [
-            [contact_button],
+            [{"type": "callback", "text": "💬  Связаться с продавцом",
+              "payload": f"contact:{listing_id}"}],
             [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
         ]},
     }
@@ -1032,11 +1026,13 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
-    kb = _listing_post_keyboard(listing, (seller or {}).get("username"))
+    seller_link = seller_profile_link((seller or {}).get("username"))
+    kb = _listing_post_keyboard(listing)
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(
-        chat_id=channel_id, text=listing_post_text(listing), attachments=attachments
+        chat_id=channel_id, text=listing_post_text(listing, seller_link),
+        attachments=attachments,
     )
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))

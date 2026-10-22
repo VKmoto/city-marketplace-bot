@@ -344,29 +344,17 @@ def kb_stats() -> dict:
     ])
 
 
-def kb_catalog_listing(listing_id: int, seller_link: str = "") -> dict:
-    """Карточка в каталоге.
+def kb_catalog_listing(listing_id: int) -> dict:
+    """Карточка в каталоге. Ссылка на продавца — в тексте, кнопки только действия.
 
-    Если известен @username продавца — кнопка ведёт прямо в его личку (без бота):
-    переписку через бота вести неудобно, а удалять сообщения пользователя бот не может.
-    Иначе остаётся прежний путь через ретрансляцию.
+    MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
+    («Must have only http/https links format in buttons»).
     """
-    if seller_link:
-        contact = {"type": "link", "text": "💬  Написать продавцу", "url": seller_link}
-    else:
-        contact = {
-            "type": "callback",
-            "text": "💬  Связаться с продавцом",
-            "payload": f"contact:{listing_id}",
-        }
-    return {
-        "type": "inline_keyboard",
-        "payload": {"buttons": [
-            [contact],
-            [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
-            [{"type": "callback", "text": "⬅️  Назад к списку", "payload": "back_to_list"}],
-        ]},
-    }
+    return inline_kb([
+        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
+        [("🚩 Пожаловаться", f"report:{listing_id}")],
+        [("⬅️  Назад к списку", "back_to_list")],
+    ])
 
 
 def kb_report_reasons(listing_id: int, reasons: dict) -> dict:
