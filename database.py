@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS listing_channels (
 CREATE TABLE IF NOT EXISTS listing_photos (
     photo_id SERIAL PRIMARY KEY,
     listing_id INT REFERENCES listings(listing_id) ON DELETE CASCADE,
-    file_id VARCHAR(255),
+    -- TEXT, а не VARCHAR(255): сюда пишется JSON payload фото от MAX, он длиннее
+    file_id TEXT,
     sort_order INT DEFAULT 0
 );
 
@@ -237,6 +238,9 @@ def init_db() -> None:
                 "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider VARCHAR(30) DEFAULT 'manual'"
             )
             cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP")
+            # Фото: file_id был VARCHAR(255), а payload от MAX длиннее — вставка падала
+            # с StringDataRightTruncation, и объявление уходило без фото
+            cur.execute("ALTER TABLE listing_photos ALTER COLUMN file_id TYPE TEXT")
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.

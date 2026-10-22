@@ -85,3 +85,23 @@ def test_promoted_index_is_created_after_migrations():
         < init_db_body.index("idx_listings_promoted"), (
             "индекс idx_listings_promoted создаётся раньше, чем добавляется колонка"
         )
+
+
+# ==================== Фото объявления ====================
+
+def test_listing_photos_file_id_is_text():
+    """В file_id пишется JSON payload фото от MAX — он длиннее 255 символов."""
+    photos_table = SCHEMA_SQL.split("CREATE TABLE IF NOT EXISTS listing_photos", 1)[1]
+    photos_table = photos_table.split(");", 1)[0]
+    # комментарии в схеме не считаем: в них самих может упоминаться VARCHAR(255)
+    body = "\n".join(
+        line for line in photos_table.splitlines() if not line.strip().startswith("--")
+    )
+    assert "file_id TEXT" in body
+    assert "VARCHAR(255)" not in body, "payload фото не влезает в 255 символов"
+
+
+def test_photo_payload_migration_exists():
+    """Существующие базы должны получить TEXT миграцией при старте."""
+    source = inspect.getsource(database)
+    assert "ALTER COLUMN file_id TYPE TEXT" in source
