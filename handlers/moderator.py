@@ -695,10 +695,21 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         return
 
     if state == S.MOD_TEAM_ADD:
+        from models import resolve_user_reference
+
         try:
-            target = int(text.strip())
-        except ValueError:
-            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+            target = resolve_user_reference(text)
+        except Exception:
+            logger.exception("Не удалось найти пользователя по «%s»", text)
+            target = None
+        if not target:
+            await edit(
+                msg_id, api,
+                "❌ Не нашёл такого пользователя.\n\n"
+                "Пришли id числом или @username. Если человек ещё не писал боту, "
+                "попроси его нажать «Начать» — тогда бот узнает его id сам.",
+                kb_back(),
+            )
             return
         ch_id = data.get("mod_channel_id") or channel_id
         if not is_channel_owner(user_id, ch_id):

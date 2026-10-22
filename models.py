@@ -28,6 +28,26 @@ def get_user(user_id: int) -> Optional[dict]:
         return cur.fetchone()
 
 
+def resolve_user_reference(value: str) -> Optional[int]:
+    """Принимает «123», «@username» или «username» и возвращает user_id из базы.
+
+    Нужно, чтобы админу не приходилось просить у людей числовой id: достаточно
+    @username, если человек уже писал боту (его id сохраняется сам).
+    """
+    raw = (value or "").strip().lstrip("@")
+    if not raw:
+        return None
+    if raw.isdigit():
+        return int(raw)
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT user_id FROM users WHERE lower(username) = lower(%s) LIMIT 1",
+            (raw,),
+        )
+        row = cur.fetchone()
+        return row["user_id"] if row else None
+
+
 def set_user_role(user_id: int, role: str) -> None:
     with db_cursor() as cur:
         cur.execute("UPDATE users SET role = %s WHERE user_id = %s", (role, user_id))

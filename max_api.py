@@ -16,6 +16,19 @@ from utils.tls import build_ssl_context
 
 logger = logging.getLogger("bot.api")
 
+# События, на которые подписываемся.
+# bot_added/dialog_cleared/chat_title_changed нужны, чтобы не просить у людей id:
+# chat_id канала приходит в событии, а очистка диалога сбрасывает состояние экрана.
+WEBHOOK_UPDATE_TYPES = [
+    "message_created",
+    "message_callback",
+    "bot_started",
+    "bot_added",
+    "bot_removed",
+    "chat_title_changed",
+    "dialog_cleared",
+]
+
 
 class MaxAPI:
     def __init__(self, token: str):
@@ -106,7 +119,7 @@ class MaxAPI:
     async def set_webhook(self, url: str, secret: str) -> bool:
         body = {
             "url": url,
-            "update_types": ["message_created", "message_callback", "bot_started"],
+            "update_types": WEBHOOK_UPDATE_TYPES,
             "secret": secret,
         }
         result = await self._request("POST", "/subscriptions", json=body)
@@ -139,6 +152,10 @@ class MaxAPI:
         return await self._request("GET", "/me")
 
     # === Чат ===
+    async def get_chat(self, chat_id: int) -> dict:
+        """Информация о чате или канале: title и тип (GET /chats/{chatId})."""
+        return await self._request("GET", f"/chats/{chat_id}")
+
     async def leave_chat(self, chat_id: int) -> dict:
         return await self._request("DELETE", f"/chats/{chat_id}/members/me")
 

@@ -300,7 +300,9 @@ def test_admin_user_lookup_by_id(monkeypatch, fake_redis):
 
 
 def test_admin_user_lookup_rejects_garbage(monkeypatch, fake_redis):
+    """Теперь принимаем и @username — «не число» значит «такого пользователя нет»."""
     _admin_setup(monkeypatch)
+    monkeypatch.setattr(admin, "resolve_user_reference", lambda text: None)
     api = AsyncMock()
     fsm.clear(ADMIN_USER_ID)
     fsm.set_msg_id(ADMIN_USER_ID, "a-8")
@@ -309,7 +311,26 @@ def test_admin_user_lookup_rejects_garbage(monkeypatch, fake_redis):
     _run(admin.on_message({"sender": {"user_id": ADMIN_USER_ID},
                            "body": {"text": "не число"}}, api))
 
-    assert "должен быть числом" in api.update_message.await_args.args[1]
+    assert "Не нашёл такого пользователя" in api.update_message.await_args.args[1]
+
+
+def test_admin_user_lookup_accepts_username(monkeypatch, fake_redis):
+    """Админу достаточно @username — id бот уже знает из обращений человека."""
+    _admin_setup(monkeypatch)
+    monkeypatch.setattr(admin, "resolve_user_reference", lambda text: 555)
+    monkeypatch.setattr(admin, "get_user", lambda uid: {
+        "user_id": uid, "username": "seller1", "role": "user", "is_blocked": False,
+    })
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-9")
+    fsm.set_state(ADMIN_USER_ID, admin.S.ADMIN_USER_INPUT)
+
+    _run(admin.on_message({"sender": {"user_id": ADMIN_USER_ID},
+                           "body": {"text": "@seller1"}}, api))
+
+    text = api.update_message.await_args.args[1]
+    assert "555" in text and "seller1" in text
 
 
 # ==================== Заблокированный продавец ====================

@@ -239,6 +239,70 @@ def _update_type(update: dict) -> str:
     return ""
 
 
+async def _on_bot_added(update: dict, api: MaxAPI) -> None:
+    """Бота добавили в чат или канал: сразу предлагаем админу завести город.
+
+    Так админу не нужно узнавать chat_id в сторонних ботах: MAX присылает его
+    в самом событии (поле chat_id), остаётся только ввести название города.
+    """
+    chat_id = update.get("chat_id")
+    if not chat_id:
+        return
+    title = ""
+    try:
+        info = await api.get_chat(int(chat_id))
+        title = str(info.get("title") or "")
+    except Exception:
+        logger.exception("Не удалось получить данные чата %s", chat_id)
+    is_channel = bool(update.get("is_channel"))
+    logger.info(
+        "Бот добавлен в %s %s (%s)", "канал" if is_channel else "чат", chat_id, title or "без названия"
+    )
+    if not ADMIN_USER_ID:
+        return
+    from handlers import admin as admin_handler
+
+    await admin_handler.offer_new_channel(api, int(chat_id), title, is_channel=is_channel)
+
+
+async def _on_chat_title_changed(update: dict, api: MaxAPI) -> None:
+    """Пользователь переименовал канал — держим название в базе актуальным."""
+    chat_id = update.get("chat_id")
+    title = update.get("title") or (update.get("chat") or {}).get("title")
+    if not chat_id or not title:
+        return
+    from models import get_channel, update_channel_title
+
+    if get_channel(int(chat_id)):
+        update_channel_title(int(chat_id), str(title))
+        logger.info("Название канала %s обновлено: %s", chat_id, title)
+
+
+async def _on_bot_removed(update: dict, api: MaxAPI) -> None:
+    """Бота удалили из канала — город больше не обслуживается."""
+    chat_id = update.get("chat_id")
+    if not chat_id:
+        return
+    from models import deactivate_channel, get_channel
+
+    if get_channel(int(chat_id)):
+        deactivate_channel(int(chat_id))
+        logger.warning("Бот удалён из канала %s — канал деактивирован", chat_id)
+
+
+async def _on_dialog_cleared(update: dict, api: MaxAPI) -> None:
+    """Пользователь очистил переписку: забываем экран, чтобы следующий ушёл новым.
+
+    Раньше после очистки чата бот правил невидимое сообщение (PUT отвечал успехом),
+    и казалось, что он не отвечает.
+    """
+    user_id = _extract_user_id(update) or update.get("chat_id")
+    if not user_id:
+        return
+    fsm.clear(int(user_id))
+    logger.info("Диалог очищен, состояние экрана сброшено: %s", user_id)
+
+
 async def dispatch_update(update: dict, api: MaxAPI) -> None:
     kind = _update_type(update)
     try:
@@ -253,6 +317,16 @@ async def dispatch_update(update: dict, api: MaxAPI) -> None:
             # bot_started в апдейте нет — есть только update_type
             from handlers import menu
             await menu.on_bot_started(update, api)
+        elif kind == "bot_added":
+            await _on_bot_added(update, api)
+        elif kind == "chat_title_changed":
+            await _on_chat_title_changed(update, api)
+        elif kind == "bot_removed":
+            await _on_bot_removed(update, api)
+        elif kind == "dialog_cleared":
+            await _on_dialog_cleared(update, api)
+        elif kind in ("bot_stopped", "dialog_removed"):
+            logger.info("Пользователь остановил бота: %s", _extract_user_id(update))
         else:
             logger.info("Апдейт без обработчика: type=%r, ключи=%s", kind, list(update.keys()))
     except Exception:

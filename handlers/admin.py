@@ -9,6 +9,7 @@ from config import ADMIN_USER_ID, MAX_CATEGORY_LEVELS
 from max_api import MaxAPI
 from models import (
     is_admin,
+    resolve_user_reference,
     get_root_categories,
     get_subcategories,
     get_category_path,
@@ -96,6 +97,21 @@ from utils.common import (
 logger = logging.getLogger("bot.admin")
 
 ADMIN_CRUMB = "👑 Админ-панель"
+
+USER_NOT_FOUND = (
+    "❌ Не нашёл такого пользователя.\n\n"
+    "Пришли id числом или @username. Если человек ещё не писал боту, "
+    "попроси его нажать «Начать» — тогда бот узнает его id сам."
+)
+
+
+def _resolve_user(text: str) -> Optional[int]:
+    """id числом или @username → user_id (None, если не нашли)."""
+    try:
+        return resolve_user_reference(text)
+    except Exception:
+        logger.exception("Не удалось найти пользователя по «%s»", text)
+        return None
 
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
@@ -256,6 +272,23 @@ async def _notify_seller_rejected(api: MaxAPI, listing: dict, reason: str) -> No
 
 # ==================== Обработка callback ====================
 
+async def offer_new_channel(
+    api: MaxAPI, chat_id: int, title: str, is_channel: bool = True
+) -> None:
+    """Предлагает админу добавить канал одной кнопкой (chat_id пришёл из события)."""
+    label = title or str(chat_id)
+    kind = "канал" if is_channel else "чат"
+    await notify.send_service(
+        api, ADMIN_USER_ID,
+        f"➕ Бот добавлен в {kind} «{label}».\n\n"
+        "Добавить этот канал как город в каталоге? Название города введёшь следующим шагом.",
+        keyboard=inline_kb([
+            [("➕ Добавить канал", f"admin_ch_from_add:{chat_id}")],
+            [("Позже", "dismiss")],
+        ]),
+    )
+
+
 async def on_callback(callback: dict, api: MaxAPI) -> None:
     payload = callback.get("payload") or ""
     user = callback.get("user") or {}
@@ -323,6 +356,16 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     # === КАНАЛЫ ===
     if payload == "admin_channels":
         await _render_channels(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_ch_from_add:"):
+        # Канал добавлен через событие bot_added — остаётся ввести только город
+        chat_id = _int_tail(payload)
+        if chat_id is None:
+            return
+        fsm.update_data(user_id, new_channel_id=chat_id)
+        fsm.set_state(user_id, S.ADMIN_CH_ADD_CITY)
+        await edit(msg_id, api, "Введи название города для этого канала:", kb_back())
         return
 
     if payload == "admin_ch_add":
@@ -1001,7 +1044,6 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         fsm.set_state(user_id, S.ADMIN_CH_ADD_CITY)
         await edit(msg_id, api, "Теперь введи название города для этого канала:", kb_back())
         return
-
     if state == S.ADMIN_CH_ADD_CITY:
         ch_id = data.get("new_channel_id")
         if not ch_id:
@@ -1065,15 +1107,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         return
 
     if state == S.ADMIN_CH_OWNER:
-        try:
-            owner_id = int(text.strip())
-        except ValueError:
-            await edit(
-                msg_id, api,
-                "❌ user_id должен быть числом (0 — снять владельца). Ещё раз:",
-                kb_back(),
-            )
-            return
+        raw = text.strip()
+        if raw in ("0", "-", "снять"):
+            owner_id = 0
+        else:
+            found = _resolve_user(raw)
+            if not found:
+                await edit(msg_id, api, USER_NOT_FOUND + "\n\n0 — снять владельца.", kb_back())
+                return
+            owner_id = found
         ch_id = data.get("channel_id")
         if ch_id:
             set_channel_owner(ch_id, owner_id or None)
@@ -1089,20 +1131,18 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         return
 
     if state == S.ADMIN_USER_INPUT:
-        try:
-            target = int(text.strip())
-        except ValueError:
-            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+        target = _resolve_user(text)
+        if not target:
+            await edit(msg_id, api, USER_NOT_FOUND, kb_back())
             return
         fsm.set_state(user_id, S.IDLE)
         await _render_user_card(user_id, api, msg_id, target)
         return
 
     if state == S.ADMIN_MOD_ADD_ID:
-        try:
-            new_mod = int(text.strip())
-        except ValueError:
-            await edit(msg_id, api, "❌ user_id должен быть числом. Ещё раз:", kb_back())
+        new_mod = _resolve_user(text)
+        if not new_mod:
+            await edit(msg_id, api, USER_NOT_FOUND, kb_back())
             return
         fsm.update_data(user_id, new_moderator_id=new_mod)
         channels = get_all_channels_for_admin()
