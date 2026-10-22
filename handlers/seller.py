@@ -2,6 +2,7 @@
 Роль «Продавец». Полный FSM-сценарий подачи объявления + управление своими объявлениями.
 """
 import logging
+import re
 from typing import Optional
 
 from config import (
@@ -48,6 +49,7 @@ from keyboards import (
     kb_price,
     kb_skip_back,
     kb_photos,
+    kb_contact_input,
     kb_listing_preview,
     kb_listing_manage,
     kb_listing_edit_fields,
@@ -298,7 +300,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             )
         elif state == S.SELLER_PHOTOS:
             fsm.set_state(user_id, S.SELLER_CONTACT)
-            await edit(msg_id, api, "Напиши контакт для связи:", kb_back())
+            await edit(msg_id, api, CONTACT_PROMPT, kb_contact_input())
         return
 
     # ---------- ЭКРАН ЦЕНЫ ----------
@@ -313,7 +315,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         if state == S.SELLER_DESCRIPTION:
             fsm.update_data(user_id, description=None)
             fsm.set_state(user_id, S.SELLER_CONTACT)
-            await edit(msg_id, api, "Напиши контакт для связи:", kb_back())
+            await edit(msg_id, api, CONTACT_PROMPT, kb_contact_input())
         return
 
     # ---------- ЭКРАН ФОТО ----------
@@ -584,6 +586,26 @@ async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payme
 # Ограничение колонки contact_info VARCHAR(255): проверяем до вставки в БД,
 # иначе psycopg2 падает с DataError и продавец не понимает, что произошло.
 MAX_CONTACT_LENGTH = 255
+CONTACT_PROMPT = (
+    "Напиши контакт для связи: телефон или @username.\n"
+    "Можно указать контакт другого человека — например, если размещаешь чужое объявление.\n\n"
+    "Или нажми «📱 Поделиться контактом» — подставится твой номер из MAX."
+)
+# TEL;TYPE=cell:+79990000000 в vcf_info от кнопки «Поделиться контактом»
+_TEL_RE = re.compile(r"TEL[^:]*:\s*([+\d][\d\-\s()]{2,})", re.IGNORECASE)
+
+
+def _extract_shared_contact(message: dict) -> Optional[str]:
+    """Достаёт телефон из вложения-контакта (кнопка «Поделиться контактом»)."""
+    body = message.get("body") or {}
+    for att in body.get("attachments") or []:
+        if not isinstance(att, dict) or att.get("type") != "contact":
+            continue
+        payload = att.get("payload") or {}
+        match = _TEL_RE.search(str(payload.get("vcf_info") or ""))
+        if match:
+            return match.group(1).strip()
+    return None
 
 EDIT_PROMPTS = {
     S.SELLER_EDIT_TITLE: ("title", "Напиши новое название объявления (3–100 символов):"),
@@ -635,7 +657,9 @@ async def _start_field_edit(
         return
     fsm.set_state(user_id, state)
     fsm.update_data(user_id, edit_listing_id=listing_id)
-    await render(user_id, api, msg_id, EDIT_PROMPTS[state][1], kb_back())
+    # Для контакта доступна опция «Поделиться контактом», для остальных полей — «Назад»
+    keyboard = kb_contact_input() if field == "contact_info" else kb_back()
+    await render(user_id, api, msg_id, EDIT_PROMPTS[state][1], keyboard)
 
 
 def _validate_edit(field: str, text: str):
@@ -718,6 +742,9 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
 
     body = message.get("body") or {}
     text = (body.get("text") or "").strip()
+    if field == "contact_info":
+        # Правка контакта тоже принимает «Поделиться контактом»
+        text = _extract_shared_contact(message) or text
 
     listing_id = data.get("edit_listing_id")
     listing = _own_listing(user_id, listing_id)
@@ -814,11 +841,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
     if state == S.SELLER_DESCRIPTION:
         fsm.update_data(user_id, description=text or None)
         fsm.set_state(user_id, S.SELLER_CONTACT)
-        await edit(msg_id, api, "Напиши контакт для связи (например, @username или телефон):", kb_back())
+        await edit(msg_id, api, CONTACT_PROMPT, kb_contact_input())
         return
 
     # ---------- КОНТАКТ ----------
     if state == S.SELLER_CONTACT:
+        shared = _extract_shared_contact(message)
+        if shared:
+            # «Поделиться контактом» — опция: подставляем номер из MAX как текст
+            text = shared
         if len(text) < 3:
             await edit(
                 msg_id, api,
@@ -969,8 +1000,8 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         "✅ Объявление отправлено на модерацию.\n"
         "Ты получишь уведомление после проверки модератором.\n\n"
         "💡 Твои сообщения с данными остались в истории чата — бот не может удалять "
-        "сообщения пользователя (ограничение MAX). Если хочешь чистый чат, нажми "
-        "⋮ → «Стереть переписку»: бот это переживёт.",
+        "сообщения пользователя (ограничение MAX). Хочешь чистый чат: в этом чате нажми "
+        "⋮ в правом верхнем углу → «Стереть переписку». Бот это переживёт.",
     )
 
 

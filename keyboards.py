@@ -151,6 +151,21 @@ def kb_listing_edit_fields(listing_id: int) -> dict:
     ])
 
 
+def kb_contact_input(back_payload: str = "back") -> dict:
+    """Контакт для связи: можно написать текстом (в т.ч. чужой) или поделиться своим.
+
+    «Поделиться контактом» — необязательная опция: продавец может размещать чужое
+    объявление, поэтому основной способ — обычный текст (телефон или @username).
+    """
+    return {
+        "type": "inline_keyboard",
+        "payload": {"buttons": [
+            [{"type": "request_contact", "text": "📱 Поделиться контактом"}],
+            [{"type": "callback", "text": "⬅️  Назад", "payload": back_payload}],
+        ]},
+    }
+
+
 def kb_skip_back(skip_payload: str = "skip", back_payload: str = "back") -> dict:
     return inline_kb([
         [("⏭ Пропустить", skip_payload), ("⬅️  Назад", back_payload)],
