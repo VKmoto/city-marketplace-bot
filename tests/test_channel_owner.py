@@ -84,7 +84,7 @@ def test_plain_moderator_cannot_open_team(monkeypatch, fake_redis):
     fsm.clear(MODERATOR_ID)
     fsm.set_msg_id(MODERATOR_ID, "m-2")
     _run(mod.on_callback({"payload": "mod_team", "user": {"user_id": MODERATOR_ID}}, api))
-    text = api.update_message.await_args.args[1]
+    text = api.send_message.await_args.kwargs["text"]
     assert "только владельцу" in text
 
 

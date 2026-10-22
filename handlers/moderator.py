@@ -111,6 +111,23 @@ def _resolve_channel(user_id: int, data: dict) -> Optional[int]:
     return None
 
 
+async def _warn_and_panel(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], warning: str, channel_id: Optional[int] = None
+) -> None:
+    """Плашка с информацией + панель модератора (единый образец)."""
+    from handlers import menu as menu_handler
+
+    chans = _channels(user_id)
+    active = channel_id or _resolve_channel(user_id, fsm.get_state(user_id)[1])
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id, warning, _panel_text(chans, active or 0),
+        kb_moderator_menu(
+            has_multiple_channels=len(chans) > 1,
+            is_owner=is_channel_owner(user_id, active) if active else False,
+        ),
+    )
+
+
 def _panel_text(chans: list[dict], active_id: int) -> str:
     """Текст панели модератора: крошка «где я» + список каналов."""
     lines = [f"{MOD_CRUMB}"]
@@ -130,10 +147,11 @@ async def _deny_channel(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> Non
     """Канал больше не принадлежит модератору — сбрасываем сценарий."""
     logger.warning("Модератор %s потерял доступ к каналу", user_id)
     fsm.set_state(user_id, S.IDLE)
-    await render(
+    from handlers import menu as menu_handler
+
+    await menu_handler.show_warning_with_menu(
         user_id, api, msg_id,
         "⚠️  Этот канал больше тебе не доступен. Открой панель заново.",
-        kb_back(),
     )
 
 
@@ -241,10 +259,9 @@ async def _apply_mute(
 async def _deny_owner(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     """Настройки канала и управление модераторами — только для владельца канала."""
     logger.warning("Пользователь %s пытался менять настройки чужого канала", user_id)
-    await render(
+    await _warn_and_panel(
         user_id, api, msg_id,
         "Это доступно только владельцу канала. Ты можешь проверять объявления.",
-        kb_back(),
     )
 
 
@@ -279,13 +296,8 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
     if not pending:
         fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
         fsm.set_state(user_id, S.IDLE)
-        await render(
-            user_id, api, msg_id,
-            f"{breadcrumb(MOD_CRUMB, '📋 Модерация')}\nОчередь пуста. Отдыхай! ☕",
-            kb_moderator_menu(
-                has_multiple_channels=len(_channels(user_id)) > 1,
-                is_owner=is_channel_owner(user_id, channel_id),
-            ),
+        await _warn_and_panel(
+            user_id, api, msg_id, "📋 Модерация\n\nОчередь пуста. Отдыхай! ☕", channel_id
         )
         return
     listing = pending[0]
@@ -353,7 +365,12 @@ async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], c
         except Exception:
             logger.exception("Не удалось уведомить админа")
 
-    await edit(msg_id, api, "❌ Сотрудничество прекращено. Спасибо за работу!")
+    from handlers import menu as menu_handler
+
+    await menu_handler.show_warning_with_menu(
+        user_id, api, msg_id,
+        "❌ Сотрудничество прекращено. Спасибо за работу!",
+    )
 
 
 # ==================== Обработка callback ====================
@@ -540,13 +557,16 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _deny_owner(user_id, api, msg_id)
             return
         rows = get_channel_audit(channel_id, limit=10)
-        head = breadcrumb(MOD_CRUMB, "📜 Журнал канала")
         if not rows:
-            await render(
-                user_id, api, msg_id, f"{head}\nПо этому каналу пока нет записей.", kb_back()
+            await _warn_and_panel(
+                user_id, api, msg_id, "📜 По этому каналу пока нет записей.", channel_id
             )
             return
-        await render(user_id, api, msg_id, f"{head}\n\n" + audit.format_log(rows), kb_back())
+        await render(
+            user_id, api, msg_id,
+            f"{breadcrumb(MOD_CRUMB, '📜 Журнал канала')}\n\n" + audit.format_log(rows),
+            kb_back(),
+        )
         return
 
     if payload == "mod_settings":

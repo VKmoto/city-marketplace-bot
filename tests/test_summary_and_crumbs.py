@@ -116,7 +116,13 @@ def test_admin_channel_card_has_full_path(monkeypatch):
 
 
 def test_admin_audit_screen_has_breadcrumb(monkeypatch):
-    monkeypatch.setattr(admin, "get_audit_log", lambda limit=15: [])
+    from datetime import datetime
+
+    monkeypatch.setattr(admin, "get_audit_log", lambda limit=15: [{
+        "action": "listing_approve", "actor_id": 1, "username": "Владимир",
+        "entity": "listing", "entity_id": 7, "details": None,
+        "created_at": datetime(2026, 10, 22, 10, 0),
+    }])
     monkeypatch.setattr(admin, "is_admin", lambda uid: True)
     api = AsyncMock()
     fsm = admin.fsm
@@ -129,6 +135,23 @@ def test_admin_audit_screen_has_breadcrumb(monkeypatch):
 
     text = api.update_message.await_args.args[1]
     assert text.startswith("👑 Админ-панель · 📜 Журнал действий")
+
+
+def test_admin_audit_empty_state_is_a_warning(monkeypatch):
+    """Пустой журнал — плашкой снизу, а не отдельным экраном (меньше ходьбы)."""
+    monkeypatch.setattr(admin, "get_audit_log", lambda limit=15: [])
+    monkeypatch.setattr(admin, "is_admin", lambda uid: True)
+    api = AsyncMock()
+    fsm = admin.fsm
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "m1")
+
+    _run(admin.on_callback(
+        {"payload": "admin_audit", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
+    assert "пуст" in api.send_message.await_args.kwargs["text"]
+    assert "admin_open" not in str(api.send_message.await_args.kwargs.get("attachments"))
 
 
 def test_moderator_panel_has_breadcrumb():

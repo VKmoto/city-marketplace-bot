@@ -161,7 +161,8 @@ def test_plain_moderator_cannot_see_channel_journal(monkeypatch, fake_redis):
     _run(mod.on_callback({"payload": "mod_audit", "user": {"user_id": plain}}, api))
 
     assert called == []
-    assert "только владельцу" in api.update_message.await_args.args[1]
+    # отказ приходит плашкой без кнопок, панель остаётся с действиями
+    assert "только владельцу" in api.send_message.await_args.kwargs["text"]
 
 
 def test_admin_sees_global_journal(monkeypatch, fake_redis):
@@ -187,4 +188,4 @@ def test_admin_journal_empty_state(monkeypatch, fake_redis):
 
     _run(admin.on_callback({"payload": "admin_audit", "user": {"user_id": ADMIN_USER_ID}}, api))
 
-    assert "пуст" in api.update_message.await_args.args[1]
+    assert "пуст" in api.send_message.await_args.kwargs["text"]

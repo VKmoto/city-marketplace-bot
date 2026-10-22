@@ -53,7 +53,6 @@ from keyboards import (
     kb_listing_edit_fields,
     kb_promo_durations,
     kb_back,
-    kb_dismiss,
     inline_kb,
 )
 from utils import fsm
@@ -181,19 +180,17 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     # ---------- ВХОД ИЗ КАНАЛА ----------
     if payload == "seller_start":
         if is_user_blocked(user_id):
-            await send_new(
-                user_id, api,
+            await notify.send_warning(
+                api, user_id,
                 "🚫 Подача объявлений заблокирована администратором.\n"
                 "Если считаешь это ошибкой — напиши администратору.",
-                kb_dismiss(),
             )
             return
         if not can_create_listing(user_id):
-            await send_new(
-                user_id, api,
+            await notify.send_warning(
+                api, user_id,
                 f"❌ Достигнут лимит: {MAX_LISTINGS_PER_SELLER} активных объявлений.\n"
                 f"Удали одно из существующих через «📋 Мои объявления».",
-                kb_dismiss(),
             )
             return
 
@@ -253,7 +250,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     if payload == "cancel":
         fsm.clear(user_id)
-        await edit(msg_id, api, "❌ Подача объявления отменена.")
+        from handlers import menu as menu_handler
+
+        await menu_handler.show_warning_with_menu(
+            user_id, api, msg_id, "❌ Подача объявления отменена."
+        )
         return
 
     # ---------- ЭКРАН КАТЕГОРИИ (любой уровень дерева) ----------
@@ -334,7 +335,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     if payload == "listing_cancel":
         fsm.clear(user_id)
-        await edit(msg_id, api, "❌ Подача объявления отменена.")
+        from handlers import menu as menu_handler
+
+        await menu_handler.show_warning_with_menu(
+            user_id, api, msg_id, "❌ Подача объявления отменена."
+        )
         return
 
     if payload == "listing_edit":
@@ -957,8 +962,10 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     await _notify_moderators(api, user_id, data)
 
     fsm.clear(user_id)
-    await edit(
-        msg_id, api,
+    from handlers import menu as menu_handler
+
+    await menu_handler.show_warning_with_menu(
+        user_id, api, msg_id,
         "✅ Объявление отправлено на модерацию.\n"
         "Ты получишь уведомление после проверки модератором.",
     )

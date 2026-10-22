@@ -261,7 +261,7 @@ def test_confirm_is_idempotent(monkeypatch, fake_redis):
     _run(admin.on_callback({"payload": "admin_pay_ok:42", "user": {"user_id": ADMIN_USER_ID}}, api))
 
     assert activated == []
-    assert "уже обработана" in api.update_message.await_args.args[1]
+    assert "уже обработана" in api.send_message.await_args.kwargs["text"]
 
 
 def test_admin_rejects_payment(monkeypatch, fake_redis):

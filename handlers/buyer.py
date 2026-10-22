@@ -198,10 +198,17 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
     await render(user_id, api, msg_id, text, kb)
 
 
+async def _warn_and_menu(user_id: int, api: MaxAPI, msg_id: Optional[str], warning: str) -> None:
+    """Плашка с информацией + главное меню с кнопками (единый образец)."""
+    from handlers import menu as menu_handler
+
+    await menu_handler.show_warning_with_menu(user_id, api, msg_id, warning)
+
+
 async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["status"] != "active":
-        await render(user_id, api, msg_id, "❌ Объявление больше не актуально.", kb_back())
+        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление больше не актуально.")
         return
 
     photos = get_listing_photos(listing_id)
@@ -219,7 +226,7 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
 async def _render_contact_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
     listing = get_listing(listing_id)
     if not listing or listing["status"] != "active":
-        await render(user_id, api, msg_id, "❌ Объявление больше не актуально.", kb_back())
+        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление больше не актуально.")
         return
     fsm.update_data(user_id, listing_id=listing_id, seller_id=listing["seller_id"])
     fsm.set_state(user_id, S.BUYER_MSG_TO_SELLER)
@@ -406,8 +413,9 @@ async def _render_report_reasons(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
 ) -> None:
     listing = get_listing(listing_id)
+    listing = get_listing(listing_id)
     if not listing:
-        await render(user_id, api, msg_id, "❌ Объявление не найдено.", kb_back())
+        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление не найдено.")
         return
     await render(
         user_id, api, msg_id,
@@ -424,8 +432,9 @@ async def _register_report(
     if not reason:
         return
     listing = get_listing(listing_id)
+    listing = get_listing(listing_id)
     if not listing:
-        await render(user_id, api, msg_id, "❌ Объявление не найдено.", kb_back())
+        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление не найдено.")
         return
 
     channel_id = _extract_source_chat_id(callback)
@@ -577,8 +586,8 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         listing_id = data.get("listing_id")
         seller_id = data.get("seller_id")
         if not listing_id or not seller_id:
-            await edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())
             fsm.clear(user_id)
+            await _warn_and_menu(user_id, api, msg_id, "⚠️  Что-то потерялось. Начни заново.")
             return
 
         dialog_id = get_or_create_dialog(listing_id, user_id, seller_id)

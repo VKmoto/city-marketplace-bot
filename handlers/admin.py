@@ -104,16 +104,21 @@ def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
 
 # ==================== Вспомогательные экраны ====================
 
+async def _warn_and_panel(user_id: int, api: MaxAPI, msg_id: Optional[str], warning: str) -> None:
+    """Плашка с информацией + админ-панель с кнопками (единый образец)."""
+    from handlers import menu as menu_handler
+
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id, warning, "👑  Админ-панель", kb_admin_menu()
+    )
+
+
 async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     listing = get_any_pending_listing()
     if not listing:
         fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
         fsm.set_state(user_id, S.IDLE)
-        await edit(
-            msg_id, api,
-            f"{breadcrumb(ADMIN_CRUMB, '📋 Модерация')}\nОчередь пуста. Отдыхай! ☕",
-            kb_admin_menu(),
-        )
+        await _warn_and_panel(user_id, api, msg_id, "📋 Модерация\n\nОчередь пуста. Отдыхай! ☕")
         return
     photos = get_listing_photos(listing["listing_id"])
     text = f"{breadcrumb(ADMIN_CRUMB, '📋 Модерация')}\n\n" + _fmt_listing_card(listing, len(photos))
@@ -445,9 +450,13 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         ok = delete_category(cat_id)
         if not ok:
             path = get_category_path(cat_id)
-            await edit(
-                msg_id, api,
+            from handlers import menu as menu_handler
+
+            await menu_handler.notify_and_render(
+                user_id, api, msg_id,
                 "❌ Нельзя удалить категорию, в которой есть объявления.",
+                f"{breadcrumb(ADMIN_CRUMB, '🗂 Категории')}\n"
+                f"🗂  {' → '.join(n['name'] for n in path)}",
                 kb_category_card(
                     cat_id,
                     get_subcategories(cat_id),
@@ -615,11 +624,15 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     # === ЖУРНАЛ ДЕЙСТВИЙ ===
     if payload == "admin_audit":
         rows = get_audit_log(limit=15)
-        head = breadcrumb(ADMIN_CRUMB, "📜 Журнал действий")
         if not rows:
-            await edit(msg_id, api, f"{head}\nЖурнал пока пуст.", kb_back())
+            # Не заставляем ходить в журнал, чтобы узнать, что он пуст
+            await _warn_and_panel(user_id, api, msg_id, "📜 Журнал действий пока пуст.")
             return
-        await edit(msg_id, api, f"{head}\n\n" + audit.format_log(rows), kb_back())
+        await edit(
+            msg_id, api,
+            f"{breadcrumb(ADMIN_CRUMB, '📜 Журнал действий')}\n\n" + audit.format_log(rows),
+            kb_back(),
+        )
         return
 
     # === НАСТРОЙКИ ===
@@ -628,7 +641,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "admin_set_summary":
-        await edit(msg_id, api, "Настройка сводки фиксирована (раз в час).", kb_settings())
+        from handlers import menu as menu_handler
+
+        await menu_handler.notify_and_render(
+            user_id, api, msg_id,
+            "⚙️ Сводка приходит раз в час — настройка фиксирована.",
+            breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+            kb_settings(),
+        )
         return
 
     # === ТИХИЙ РЕЖИМ АДМИНА ===
@@ -676,11 +696,14 @@ def _int_tail(payload: str) -> Optional[int]:
 
 async def _render_reports(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     rows = get_new_reports(limit=10)
-    head = breadcrumb(ADMIN_CRUMB, "🚩 Жалобы")
     if not rows:
-        await edit(msg_id, api, f"{head}\nНовых жалоб нет.", kb_admin_menu())
+        await _warn_and_panel(user_id, api, msg_id, "🚩 Жалобы\n\nНовых жалоб нет.")
         return
-    await edit(msg_id, api, f"{head} ({len(rows)}):", kb_reports(rows))
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '🚩 Жалобы')} ({len(rows)}):",
+        kb_reports(rows),
+    )
 
 
 async def _render_report_card(
@@ -709,10 +732,9 @@ async def _render_user_card(
 ) -> None:
     target = get_user(target_id)
     if not target:
-        await edit(
-            msg_id, api,
+        await _warn_and_panel(
+            user_id, api, msg_id,
             "❌ Пользователь не найден — он ни разу не открывал бота.",
-            kb_admin_menu(),
         )
         return
     blocked = bool(target.get("is_blocked"))
@@ -754,11 +776,14 @@ async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) 
 
 async def _render_payments(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     rows = list_pending_payments(limit=10)
-    head = breadcrumb(ADMIN_CRUMB, "💰 Платежи")
     if not rows:
-        await edit(msg_id, api, f"{head}\nЗаявок на оплату нет.", kb_admin_menu())
+        await _warn_and_panel(user_id, api, msg_id, "💰 Платежи\n\nЗаявок на оплату нет.")
         return
-    await edit(msg_id, api, f"{head} ({len(rows)}):", kb_payments(rows))
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} ({len(rows)}):",
+        kb_payments(rows),
+    )
 
 
 async def _render_payment_card(
@@ -813,7 +838,14 @@ async def _confirm_payment(
         await _render_payments(user_id, api, msg_id)
         return
     if not mark_payment_succeeded(payment_id):
-        await edit(msg_id, api, "Эта заявка уже обработана.", kb_payment_card(payment_id))
+        from handlers import menu as menu_handler
+
+        await menu_handler.notify_and_render(
+            user_id, api, msg_id,
+            "Эта заявка уже обработана.",
+            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}",
+            kb_payments(list_pending_payments(limit=10)),
+        )
         return
     days = payment.get("days") or 0
     if days > 0:
@@ -830,7 +862,14 @@ async def _cancel_payment(
     user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
 ) -> None:
     if not mark_payment_cancelled(payment_id):
-        await edit(msg_id, api, "Эта заявка уже обработана.", kb_payment_card(payment_id))
+        from handlers import menu as menu_handler
+
+        await menu_handler.notify_and_render(
+            user_id, api, msg_id,
+            "Эта заявка уже обработана.",
+            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}",
+            kb_payments(list_pending_payments(limit=10)),
+        )
         return
     payment = get_payment(payment_id) or {}
     log_action(

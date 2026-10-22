@@ -8,6 +8,7 @@
 - любое сообщение вне сценария (FSM в состоянии idle) — «не понял, вот меню».
 """
 import logging
+from typing import Optional
 
 from config import ADMIN_USER_ID
 from max_api import MaxAPI
@@ -47,6 +48,26 @@ def main_menu_keyboard(user_id: int) -> dict:
     return _menu_keyboard(user_id)
 
 
+async def notify_and_render(
+    user_id: int,
+    api: MaxAPI,
+    msg_id,
+    warning: str,
+    text: str,
+    keyboard: Optional[dict] = None,
+) -> None:
+    """Плашка-предупреждение отдельным сообщением + экран с действиями.
+
+    Единый образец для «информации без действий»: сообщение уходит вниз, без кнопок,
+    и исчезает при следующем нажатии; кнопки остаются в действии (меню, панель,
+    список), а не приклеиваются к тексту предупреждения.
+    """
+    from utils import notify
+
+    await notify.send_warning(api, user_id, warning)
+    await render(user_id, api, msg_id, text, keyboard)
+
+
 async def show_warning_with_menu(
     user_id: int,
     api: MaxAPI,
@@ -54,16 +75,8 @@ async def show_warning_with_menu(
     warning: str,
     title: str = "Выбери раздел:",
 ) -> None:
-    """Предупреждение — отдельным эфемерным сообщением, действие — в меню.
-
-    Разделение ролей: меню — это действие (кнопки, живёт в одном сообщении),
-    предупреждение — эфемерная плашка без кнопок, которая исчезнет при следующем
-    нажатии. Поэтому предупреждение не превращается в тупик и не дублирует меню.
-    """
-    from utils import notify
-
-    await notify.send_warning(api, user_id, warning)
-    await render(user_id, api, msg_id, title, _menu_keyboard(user_id))
+    """Предупреждение отдельной плашкой, действие — главное меню."""
+    await notify_and_render(user_id, api, msg_id, warning, title, _menu_keyboard(user_id))
 
 
 def is_menu_command(text: str) -> bool:
