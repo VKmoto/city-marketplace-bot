@@ -42,6 +42,15 @@ def _menu_keyboard(user_id: int) -> dict:
     return kb_main_menu(is_admin=is_adm, is_moderator=is_mod)
 
 
+def main_menu_keyboard(user_id: int) -> dict:
+    """Главное меню пользователя — для предупреждений, которые показываются вместо меню.
+
+    Так предупреждение живёт в том же сообщении, что и меню, и отдельная кнопка
+    «В главное меню» не нужна (иначе она создаёт второе сообщение с меню).
+    """
+    return _menu_keyboard(user_id)
+
+
 def is_menu_command(text: str) -> bool:
     """Текст — команда «покажи меню» (например, /start или «меню»)?"""
     return (text or "").strip().lower().lstrip("/") in MENU_COMMANDS
@@ -58,7 +67,9 @@ async def send_main_menu(
         fsm.set_msg_id(user_id, new_id)
     else:
         # Сообщение не ушло (MAX отклонил запрос) — без этой строки в логе тишина
-        logger.warning("Не удалось отправить меню пользователю %s", user_id)
+        logger.warning(
+            "Не удалось отправить меню пользователю %s (MAX не вернул mid)", user_id
+        )
 
 
 async def on_bot_started(update: dict, api: MaxAPI) -> None:

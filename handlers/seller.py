@@ -966,14 +966,18 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
 
 async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str] = None) -> None:
-    """Список объявлений продавца — в живом экране и с выходом в главное меню."""
-    back_row = ("⬅️  В главное меню", "start_menu")
+    """Список объявлений продавца — в живом экране, с меню вместо отдельной кнопки."""
+    from handlers import menu as menu_handler
+
     listings = get_seller_listings(user_id)
     if not listings:
+        # Показываем предупреждение вместе с главным меню: отдельная кнопка
+        # «В главное меню» создавала второе сообщение с меню
         await render(
             user_id, api, edit_msg_id,
-            "У тебя пока нет объявлений.\n\nПодать первое можно из главного меню.",
-            inline_kb([[back_row]]),
+            "📋 Мои объявления\n\nУ тебя пока нет объявлений.\n"
+            "Подать первое можно из главного меню.",
+            menu_handler.main_menu_keyboard(user_id),
         )
         return
     rows: list = []
@@ -983,8 +987,11 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
         }.get(l["status"], "⚪")
         label = f"{status_mark} {l['title'][:30]}"
         rows.append([(label, f"myedit:{l['listing_id']}")])
-    rows.append([back_row])
-    await render(user_id, api, edit_msg_id, f"Твои объявления ({len(listings)}):", inline_kb(rows))
+    rows.append([("⬅️  В главное меню", "start_menu")])
+    await render(
+        user_id, api, edit_msg_id,
+        f"📋 Мои объявления ({len(listings)}):", inline_kb(rows),
+    )
 
 
 async def _render_listing_manage(

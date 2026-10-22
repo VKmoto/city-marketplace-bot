@@ -149,6 +149,10 @@ async def replace_screen(
     new_id = await send_new(user_id, api, text, keyboard, attachments)
     if new_id:
         fsm.set_msg_id(user_id, new_id)
+    else:
+        logger.warning(
+            "MAX не вернул mid нового сообщения — следующий экран уйдёт отдельным сообщением"
+        )
     return new_id
 
 
@@ -172,6 +176,10 @@ async def render(
         # сценария к этому моменту успели сбросить (например, возврат в меню)
         fsm.set_msg_id(user_id, msg_id)
         return msg_id
+    if msg_id:
+        # Правка не прошла (сообщение удалено или MAX отказал) — отправляем новое.
+        # Пишем об этом, иначе в логе видно только успешную доставку апдейта.
+        logger.warning("Не удалось обновить экран %s — отправляю новое сообщение", msg_id)
     new_id = await send_new(user_id, api, text, attachments=att)
     if new_id:
         fsm.set_msg_id(user_id, new_id)
