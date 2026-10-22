@@ -4,8 +4,8 @@
 (поля message_id у объекта Message нет).
 """
 import logging
+import re
 from typing import Optional
-from urllib.parse import quote
 
 from max_api import MaxAPI
 from utils import fsm
@@ -70,19 +70,19 @@ def photos_to_attachments(photos: list) -> list[dict]:
     return result
 
 
-def safe_username(username: Optional[str]) -> str:
-    """Ник в виде, пригодном для URL: не-ASCII кодируются, мусор отбрасывается.
+_HANDLE_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,64}$")
 
-    MAX отвечает «Must have only http/https links format in buttons», если в ссылке
-    кнопки оказался не-URL (кириллица, пробелы и т.п.) — поэтому ник чистим.
+
+def safe_username(username: Optional[str]) -> str:
+    """Годный для ссылки хендл или пустая строка.
+
+    Ссылка на профиль в MAX строится только из username-хендла. В поле `username`
+    иногда приходит отображаемое имя («Владимир Сухомлин») — из него адресуемой
+    ссылки нет, и MAX показывает по ней «Информация недоступна». Поэтому берём
+    только настоящий хендл, а иначе ссылку не строим вовсе.
     """
     name = (username or "").strip().lstrip("@")
-    if not name:
-        return ""
-    name = name.replace(" ", "")
-    if all(ch.isascii() and (ch.isalnum() or ch in "._-") for ch in name):
-        return name
-    return quote(name, safe="")
+    return name if _HANDLE_RE.match(name) else ""
 
 
 def seller_profile_link(username: Optional[str]) -> str:

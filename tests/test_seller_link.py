@@ -74,14 +74,20 @@ def test_deep_link_format():
     assert bot_deep_link("") == ""
 
 
-def test_safe_username_makes_url_clean():
-    """MAX отклоняет ссылку с кириллицей/пробелами — ник чистим и кодируем."""
+def test_safe_username_requires_real_handle():
+    """Ссылка строится только из хендла: из отображаемого имени она не работает."""
     assert safe_username("seller1") == "seller1"
     assert safe_username("@seller.1") == "seller.1"
-    assert " " not in safe_username(" Влад имир ")
-    assert "%" in safe_username("Владимир"), "не-ASCII должен кодироваться"
+    assert safe_username("Владимир Сухомлин") == "", "имя с пробелом — не хендл"
+    assert safe_username("ВладимирСухомлин") == "", "кириллица ссылкой не открывается"
+    assert safe_username("ab") == "", "слишком короткий"
     assert safe_username("") == ""
     assert safe_username(None) == ""
+
+
+def test_seller_link_absent_for_display_name():
+    assert seller_profile_link("Владимир Сухомлин") == ""
+    assert seller_profile_link("vkmoto") == "https://max.ru/vkmoto"
 
 
 def test_post_keyboard_has_link_button():
