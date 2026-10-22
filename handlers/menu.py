@@ -133,8 +133,13 @@ async def cleanup_service_messages(api: MaxAPI, user_id: int) -> None:
 
     Вызывается при любом действии пользователя: сводки и уведомления «живут» до
     следующего нажатия кнопки, поэтому чат не зарастает старыми сводками.
+    Живой экран не трогаем никогда: иначе можно остаться с пустым чатом.
     """
+    _, _, live = fsm.get_state(user_id)
     for mid in fsm.pop_service_msgs(user_id):
+        if live and str(live) == str(mid):
+            logger.warning("Сервисное сообщение совпало с живым экраном %s — не удаляю", mid)
+            continue
         try:
             await api.delete_message(mid)
         except Exception:
@@ -145,10 +150,15 @@ async def _dismiss(callback: dict, api: MaxAPI, user_id: int) -> None:
     """Закрывает сервисное сообщение: удаляет его и не трогает живой экран."""
     message = callback.get("message") or {}
     mid = extract_message_id({"message": message})
+    _, _, live = fsm.get_state(user_id)
     ids = fsm.pop_service_msgs(user_id)
     if mid and str(mid) not in ids:
         ids.append(str(mid))
     for item in ids:
+        if live and str(live) == str(item):
+            # Это не служебная плашка, а текущий экран — удалять нельзя
+            logger.warning("Попытка закрыть живой экран %s — пропускаю", item)
+            continue
         try:
             deleted = await api.delete_message(item)
         except Exception:
@@ -157,9 +167,6 @@ async def _dismiss(callback: dict, api: MaxAPI, user_id: int) -> None:
         if not deleted and str(item) == str(mid):
             # Удалить не получилось — хотя бы убираем кнопки
             await api.update_message(item, "✅ Закрыто.")
-    _, _, live = fsm.get_state(user_id)
-    if live and str(live) == str(mid):
-        fsm.clear_msg_id(user_id)
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:

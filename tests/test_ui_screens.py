@@ -65,7 +65,8 @@ def test_dismiss_deletes_service_message(monkeypatch, fake_redis):
     api.delete_message.assert_awaited_once_with("service-1")
 
 
-def test_dismiss_forgets_mid_when_it_was_the_live_screen(monkeypatch, fake_redis):
+def test_dismiss_never_deletes_the_live_screen(monkeypatch, fake_redis):
+    """Удаление живого экрана оставило бы пользователя с пустым чатом."""
     api = AsyncMock()
     api.delete_message.return_value = True
     fsm.clear(ADMIN_USER_ID)
@@ -73,7 +74,8 @@ def test_dismiss_forgets_mid_when_it_was_the_live_screen(monkeypatch, fake_redis
 
     _run(menu.on_callback(_callback("dismiss", mid="service-1"), api))
 
-    assert fsm.get_state(ADMIN_USER_ID)[2] is None, "следующий экран отправится новым сообщением"
+    api.delete_message.assert_not_awaited()
+    assert fsm.get_state(ADMIN_USER_ID)[2] == "service-1"
 
 
 def test_dismiss_keeps_the_live_screen(monkeypatch, fake_redis):

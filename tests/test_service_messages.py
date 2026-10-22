@@ -129,6 +129,20 @@ def test_cleanup_deletes_old_service_messages(fake_redis):
     assert fsm.pop_service_msgs(ADMIN_USER_ID) == []
 
 
+def test_cleanup_never_deletes_the_live_screen(fake_redis):
+    """Иначе чат может остаться пустым."""
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "live-1")
+    fsm.add_service_msg(ADMIN_USER_ID, "live-1")
+    fsm.add_service_msg(ADMIN_USER_ID, "toast-1")
+    api = AsyncMock()
+
+    _run(menu.cleanup_service_messages(api, ADMIN_USER_ID))
+
+    deleted = [c.args[0] for c in api.delete_message.await_args_list]
+    assert deleted == ["toast-1"]
+
+
 def test_any_button_press_removes_previous_summary(monkeypatch, fake_redis):
     """Предложение владельца: сводки не должны висеть после следующего нажатия."""
     fsm.clear(ADMIN_USER_ID)

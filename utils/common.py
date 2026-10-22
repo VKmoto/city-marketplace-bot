@@ -140,23 +140,29 @@ async def replace_screen(
     `reset=True` дополнительно сбрасывает сценарий (как «Начать»).
     `old_msg_id` — если состояние уже сброшено, старый экран передаётся явно,
     иначе его не удалить и в чате останутся два экрана.
+
+    Порядок важен: **сначала отправляем новый экран и только потом удаляем старый**.
+    Если отправка не удалась (MAX ответил ошибкой или 429), старый экран остаётся —
+    лучше дубликат, чем пустой чат.
     """
     _, _, live_id = fsm.get_state(user_id)
     old_id = old_msg_id or live_id
     if reset:
         fsm.clear(user_id)
-    if old_id:
+
+    new_id = await send_new(user_id, api, text, keyboard, attachments)
+    if not new_id:
+        logger.warning(
+            "MAX не вернул mid нового сообщения — старый экран оставляю, "
+            "следующий экран уйдёт отдельным сообщением"
+        )
+        return None
+    if old_id and str(old_id) != str(new_id):
         try:
             await api.delete_message(old_id)
         except Exception:
             logger.debug("Старый экран %s уже недоступен", old_id)
-    new_id = await send_new(user_id, api, text, keyboard, attachments)
-    if new_id:
-        fsm.set_msg_id(user_id, new_id)
-    else:
-        logger.warning(
-            "MAX не вернул mid нового сообщения — следующий экран уйдёт отдельным сообщением"
-        )
+    fsm.set_msg_id(user_id, new_id)
     return new_id
 
 

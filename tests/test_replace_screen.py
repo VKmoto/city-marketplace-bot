@@ -69,3 +69,17 @@ def test_no_old_screen_just_sends(fake_redis):
 
     api.delete_message.assert_not_awaited()
     assert new_id == "new-4"
+
+
+def test_failed_send_keeps_old_screen(fake_redis):
+    """Лучше дубликат, чем пустой чат: старый экран удаляем только после отправки."""
+    api = _api()
+    api.send_message.return_value = {"error": "http_429"}
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "old-5")
+
+    new_id = _run(replace_screen(UID, api, "Каталог"))
+
+    assert new_id is None
+    api.delete_message.assert_not_awaited(), "старый экран не должен исчезнуть"
+    assert fsm.get_state(UID)[2] == "old-5"
