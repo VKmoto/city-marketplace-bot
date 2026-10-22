@@ -106,13 +106,37 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
     «Начать» = показать меню заново. Старый экран удаляем и присылаем новый: после
     очистки переписки прежнее сообщение в чате отсутствует, но `PUT /messages`
     всё равно отвечает успехом — и пользователь не увидел бы ничего.
+
+    Если пришли по ссылке-кнопке «Пожаловаться» (start=report_<id>), сразу открываем
+    причины жалобы на это объявление.
     """
     user = update.get("user") or {}
     user_id = user.get("user_id")
     if not user_id:
         return
 
+    payload = str(update.get("payload") or update.get("start_payload") or "")
+    listing_id = _report_listing_from_payload(payload)
+    if listing_id:
+        _, _, msg_id = fsm.get_state(user_id)
+        await replace_screen(user_id, api, "Загружаю…", None, reset=True)
+        from handlers import buyer as buyer_handler
+
+        await buyer_handler._render_report_reasons(
+            user_id, api, fsm.get_state(user_id)[2], listing_id
+        )
+        return
+
     await replace_screen(user_id, api, GREETING, _menu_keyboard(user_id), reset=True)
+
+
+def _report_listing_from_payload(payload: str) -> Optional[int]:
+    """report_123 → 123 (ссылка-кнопка «Пожаловаться» в посте канала)."""
+    prefix = "report_"
+    if not payload.startswith(prefix):
+        return None
+    raw = payload[len(prefix):].strip()
+    return int(raw) if raw.isdigit() else None
 
 async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
     """Текст вне сценария: показываем меню, чтобы было чем продолжить.

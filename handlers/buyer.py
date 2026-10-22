@@ -42,6 +42,7 @@ from utils import notify
 from utils.fsm import S
 from utils.search_parser import parse_search_query
 from utils.common import (
+    bot_deep_link,
     fmt_price,
     photos_to_attachments,
     send_new,
@@ -216,15 +217,13 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
     seller_link = seller_profile_link((seller or {}).get("username"))
+    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"
-    if seller_link:
-        # Ссылка в тексте: MAX не принимает клавиатуру со смешанными типами кнопок
-        text += f"\n💬  {seller_link}"
 
-    kb = kb_catalog_listing(listing_id)
+    kb = kb_catalog_listing(listing_id, seller_link, report_link)
     attachments = photos_to_attachments(photos) + [kb]
 
     await render(user_id, api, msg_id, text, attachments=attachments)

@@ -4,10 +4,11 @@ from unittest.mock import AsyncMock
 
 import handlers.buyer as buyer
 import handlers.admin as admin
+import handlers.menu as menu
 from config import ADMIN_USER_ID
 from keyboards import kb_catalog_listing
 from utils import fsm
-from utils.common import listing_post_text, seller_profile_link
+from utils.common import bot_deep_link, seller_profile_link
 from utils.fsm import S
 
 UID = 96001
@@ -38,31 +39,49 @@ def test_profile_link_is_built_from_username():
 
 
 def test_card_contact_button_stays_callback():
-    """MAX не принимает клавиатуру со смешанными link и callback."""
     kb = kb_catalog_listing(7)
     contact = _buttons(kb)[0][0]
     assert contact["type"] == "callback"
     assert contact["payload"] == "contact:7"
 
 
-def test_card_keyboard_has_no_link_buttons():
+def test_card_keyboard_all_links_when_both_known():
+    """MAX не принимает смешанную клавиатуру: либо все ссылки, либо все колбэки."""
+    kb = kb_catalog_listing(
+        7, "https://max.ru/seller1", "https://max.ru/bot?start=report_7"
+    )
+    kinds = {b["type"] for row in _buttons(kb) for b in row}
+    assert kinds == {"link"}
+    assert _buttons(kb)[0][0]["url"] == "https://max.ru/seller1"
+    assert _buttons(kb)[1][0]["url"] == "https://max.ru/bot?start=report_7"
+
+
+def test_card_keyboard_falls_back_to_callbacks():
     kinds = {b["type"] for row in _buttons(kb_catalog_listing(7)) for b in row}
     assert kinds == {"callback"}
 
 
-def test_channel_post_keyboard_has_no_link_buttons():
+def test_channel_post_keyboard_all_links():
+    kb = admin._listing_post_keyboard(
+        {"listing_id": 7}, "https://max.ru/seller1", "https://max.ru/bot?start=report_7"
+    )
+    kinds = {b["type"] for row in _buttons(kb) for b in row}
+    assert kinds == {"link"}
+
+
+def test_channel_post_keyboard_callbacks_without_links():
     kb = admin._listing_post_keyboard({"listing_id": 7})
     kinds = {b["type"] for row in _buttons(kb) for b in row}
-    assert kinds == {"callback"}, "иначе MAX отвечает 400 proto.payload"
+    assert kinds == {"callback"}
 
 
-def test_post_text_contains_seller_link():
-    text = listing_post_text({"title": "Велосипед", "price": 100, "contact_info": "+7"},
-                             "https://max.ru/seller1")
-    assert "https://max.ru/seller1" in text
+def test_deep_link_format():
+    assert bot_deep_link("bot1", "report_7") == "https://max.ru/bot1?start=report_7"
+    assert bot_deep_link("@bot1") == "https://max.ru/bot1"
+    assert bot_deep_link("") == ""
 
 
-def test_card_screen_puts_seller_link_in_text(monkeypatch, fake_redis):
+def test_card_screen_uses_link_buttons(monkeypatch, fake_redis):
     monkeypatch.setattr(buyer, "get_listing", lambda lid: {
         "listing_id": lid, "title": "Велосипед", "price": 100,
         "description": "", "contact_info": "+7", "status": "active", "seller_id": 55,
@@ -70,14 +89,42 @@ def test_card_screen_puts_seller_link_in_text(monkeypatch, fake_redis):
     monkeypatch.setattr(buyer, "get_listing_photos", lambda lid: [])
     monkeypatch.setattr(buyer, "get_user", lambda uid: {"username": "seller1"})
     api = _api()
+    api.get_username.return_value = "city_bot"
     fsm.clear(UID)
 
     _run(buyer._render_card_screen(UID, api, "m-1", 7))
 
-    text = api.update_message.await_args.args[1]
-    assert "https://max.ru/seller1" in text
     kb = api.update_message.await_args.kwargs["attachments"][0]
-    assert _buttons(kb)[0][0]["type"] == "callback"
+    buttons = _buttons(kb)
+    assert buttons[0][0]["url"] == "https://max.ru/seller1"
+    assert buttons[1][0]["url"] == "https://max.ru/city_bot?start=report_7"
+    assert {b["type"] for row in buttons for b in row} == {"link"}
+
+
+def test_start_with_report_payload_opens_report(monkeypatch, fake_redis):
+    """Ссылка-кнопка «Пожаловаться» запускает бота сразу с причинами жалобы."""
+    called = {}
+
+    async def fake_reasons(user_id, api, msg_id, listing_id):
+        called["listing_id"] = listing_id
+
+    monkeypatch.setattr(buyer, "_render_report_reasons", fake_reasons)
+    api = _api()
+    fsm.clear(UID)
+
+    _run(menu.on_bot_started(
+        {"update_type": "bot_started", "user": {"user_id": UID}, "payload": "report_7"},
+        api,
+    ))
+
+    assert called["listing_id"] == 7
+
+
+def test_report_payload_parser():
+    assert menu._report_listing_from_payload("report_7") == 7
+    assert menu._report_listing_from_payload("report_") is None
+    assert menu._report_listing_from_payload("") is None
+    assert menu._report_listing_from_payload("menu") is None
 
 
 # ==================== «Назад к списку» ====================

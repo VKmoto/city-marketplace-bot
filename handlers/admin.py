@@ -83,6 +83,7 @@ from utils import audit
 from utils import notify
 from utils.fsm import S
 from utils.common import (
+    bot_deep_link,
     extract_message_id,
     fmt_price,
     listing_card_text,
@@ -325,14 +326,23 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict) -> dict:
-    """Клавиатура поста в канале — только кнопки-действия.
+def _listing_post_keyboard(listing: dict, seller_link: str = "", report_link: str = "") -> dict:
+    """Клавиатура поста в канале.
 
     MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
-    («Must have only http/https links format in buttons»), поэтому ссылка на продавца
-    идёт в тексте поста, а не кнопкой.
+    («Must have only http/https links format in buttons»). Поэтому: если знаем и
+    ссылку на продавца, и ссылку-запуск для жалобы — все кнопки ссылки; иначе только
+    действия.
     """
     listing_id = listing["listing_id"]
+    if seller_link and report_link:
+        return {
+            "type": "inline_keyboard",
+            "payload": {"buttons": [
+                [{"type": "link", "text": "💬  Написать продавцу", "url": seller_link}],
+                [{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}],
+            ]},
+        }
     return {
         "type": "inline_keyboard",
         "payload": {"buttons": [
@@ -1027,7 +1037,9 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
     seller_link = seller_profile_link((seller or {}).get("username"))
-    kb = _listing_post_keyboard(listing)
+    # Ссылка-жалоба тоже ссылка: «Пожаловаться» открывает бота и сразу причины жалобы
+    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
+    kb = _listing_post_keyboard(listing, seller_link, report_link)
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(

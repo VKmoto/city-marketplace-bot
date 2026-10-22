@@ -344,12 +344,23 @@ def kb_stats() -> dict:
     ])
 
 
-def kb_catalog_listing(listing_id: int) -> dict:
-    """Карточка в каталоге. Ссылка на продавца — в тексте, кнопки только действия.
+def kb_catalog_listing(
+    listing_id: int, seller_link: str = "", report_link: str = ""
+) -> dict:
+    """Карточка в каталоге.
 
     MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
-    («Must have only http/https links format in buttons»).
+    («Must have only http/https links format in buttons»). Поэтому либо все кнопки
+    ссылки (продавец + жалоба через запуск бота), либо все колбэки.
     """
+    if seller_link and report_link:
+        return {
+            "type": "inline_keyboard",
+            "payload": {"buttons": [
+                [{"type": "link", "text": "💬  Написать продавцу", "url": seller_link}],
+                [{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}],
+            ]},
+        }
     return inline_kb([
         [("💬  Связаться с продавцом", f"contact:{listing_id}")],
         [("🚩 Пожаловаться", f"report:{listing_id}")],

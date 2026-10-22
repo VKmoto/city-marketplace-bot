@@ -79,6 +79,15 @@ def seller_profile_link(username: Optional[str]) -> str:
     return f"https://max.ru/{name}" if name else ""
 
 
+def bot_deep_link(bot_username: str, payload: str = "") -> str:
+    """Ссылка в бота с параметром запуска: https://max.ru/<bot>?start=<payload>."""
+    name = (bot_username or "").strip().lstrip("@")
+    if not name:
+        return ""
+    base = f"https://max.ru/{name}"
+    return f"{base}?start={payload}" if payload else base
+
+
 def fmt_price(price) -> str:
     if price in (0, None):
         return "Бесплатно"
