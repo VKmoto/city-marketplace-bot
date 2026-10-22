@@ -19,6 +19,7 @@ from models import (
     get_active_channels,
     get_root_categories,
     get_subcategories,
+    get_category_path,
     get_channel,
     get_listing,
     get_listing_photos,
@@ -109,25 +110,54 @@ async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
 
 
 async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
-    cats = get_root_categories()
-    if not cats:
-        await edit(msg_id, api, "⚠️  Категории ещё не настроены администратором.", kb_back())
+    await _render_category_level(user_id, api, msg_id, [])
+
+
+async def _render_category_level(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], path: list
+) -> None:
+    """Показывает элементы текущего уровня дерева категорий.
+
+    `path` — цепочка выбранных узлов от корня. Показываем детей последнего узла;
+    если детей нет, узел считается листом и выбирается как категория объявления.
+    Так работает дерево любой глубины (ограничение — MAX_CATEGORY_LEVELS в админке).
+    """
+    node_id = path[-1] if path else None
+    children = get_subcategories(node_id) if node_id else get_root_categories()
+
+    if not children:
+        if node_id is None:
+            await edit(msg_id, api, "⚠️  Категории ещё не настроены администратором.", kb_back())
+            return
+        fsm.update_data(
+            user_id,
+            cat_path=path,
+            category_id=path[0],
+            subcategory_id=node_id,
+        )
+        fsm.set_state(user_id, S.SELLER_TITLE)
+        await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
         return
-    kb = kb_categories(cats, prefix="seller_cat")
-    await edit(msg_id, api, "Выбери категорию:", kb)
+
+    fsm.update_data(user_id, cat_path=path, category_id=path[0] if path else None)
+    fsm.set_state(user_id, S.SELLER_CATEGORY)
+    if node_id:
+        crumbs = " → ".join(node["name"] for node in get_category_path(node_id))
+        text = f"{crumbs}\n\nЧто именно? Выбери подкатегорию:"
+    else:
+        text = "Выбери категорию:"
+    await edit(msg_id, api, text, kb_categories(children, prefix="seller_cat"))
 
 
 async def _render_subcategory_screen(
     user_id: int, api: MaxAPI, msg_id: Optional[str], parent_id: int
 ) -> None:
-    subs = get_subcategories(parent_id)
-    if not subs:
-        # Если подкатегорий нет — сразу идём к названию
-        fsm.set_state(user_id, S.SELLER_TITLE)
-        await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
-        return
-    kb = kb_categories(subs, prefix="seller_subcat")
-    await edit(msg_id, api, "Выбери подкатегорию:", kb)
+    """Совместимость со старыми сообщениями: показываем детей выбранного узла."""
+    _, data, _ = fsm.get_state(user_id)
+    path = list(data.get("cat_path") or [])
+    if not path or path[-1] != parent_id:
+        path = [node["category_id"] for node in get_category_path(parent_id)]
+    await _render_category_level(user_id, api, msg_id, path)
 
 
 # ==================== Обработка callback ====================
@@ -220,41 +250,29 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await edit(msg_id, api, "❌ Подача объявления отменена.")
         return
 
-    # ---------- ЭКРАН КАТЕГОРИИ ----------
-    if payload.startswith("seller_cat:"):
+    # ---------- ЭКРАН КАТЕГОРИИ (любой уровень дерева) ----------
+    if payload.startswith(("seller_cat:", "seller_subcat:")):
         try:
-            cat_id = int(payload.split(":", 1)[1])
+            node_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        fsm.update_data(user_id, category_id=cat_id)
-        fsm.set_state(user_id, S.SELLER_SUBCATEGORY)
-        await _render_subcategory_screen(user_id, api, msg_id, cat_id)
-        return
-
-    # ---------- ЭКРАН ПОДКАТЕГОРИИ ----------
-    if payload.startswith("seller_subcat:"):
-        try:
-            sub_id = int(payload.split(":", 1)[1])
-        except ValueError:
-            return
-        fsm.update_data(user_id, subcategory_id=sub_id)
-        fsm.set_state(user_id, S.SELLER_TITLE)
-        await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())
+        path = list(data.get("cat_path") or [])
+        path.append(node_id)
+        await _render_category_level(user_id, api, msg_id, path)
         return
 
     # ---------- ВОЗВРАТ НАЗАД ----------
     if payload == "back":
-        if state == S.SELLER_SUBCATEGORY:
-            fsm.set_state(user_id, S.SELLER_CATEGORY)
-            await _render_category_screen(user_id, api, msg_id)
+        if state in (S.SELLER_CATEGORY, S.SELLER_SUBCATEGORY):
+            path = list(data.get("cat_path") or [])
+            if path:
+                path.pop()
+            await _render_category_level(user_id, api, msg_id, path)
         elif state == S.SELLER_TITLE:
-            parent = data.get("category_id")
-            if parent:
-                fsm.set_state(user_id, S.SELLER_SUBCATEGORY)
-                await _render_subcategory_screen(user_id, api, msg_id, parent)
-            else:
-                fsm.set_state(user_id, S.SELLER_CATEGORY)
-                await _render_category_screen(user_id, api, msg_id)
+            path = list(data.get("cat_path") or [])
+            if path:
+                path.pop()
+            await _render_category_level(user_id, api, msg_id, path)
         elif state == S.SELLER_PRICE:
             fsm.set_state(user_id, S.SELLER_TITLE)
             await edit(msg_id, api, "Напиши название объявления (3–100 символов):", kb_back())

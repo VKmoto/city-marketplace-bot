@@ -224,6 +224,59 @@ def get_subcategories(parent_id: int) -> list[dict]:
         return cur.fetchall()
 
 
+def get_category(category_id: int) -> Optional[dict]:
+    """Одна категория по id (None, если её нет)."""
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM categories WHERE category_id = %s", (category_id,))
+        return cur.fetchone()
+
+
+def get_category_path(category_id: int) -> list[dict]:
+    """Цепочка от корня до узла включительно.
+
+    Нужна для «хлебных крошек» и для уровня вложенности: len(path) — это уровень,
+    считая с 1. Дерево произвольной глубины, поэтому используется рекурсивный CTE.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            WITH RECURSIVE up AS (
+                SELECT category_id, name, emoji, parent_id, 0 AS depth
+                  FROM categories
+                 WHERE category_id = %s
+                UNION ALL
+                SELECT c.category_id, c.name, c.emoji, c.parent_id, up.depth + 1
+                  FROM categories c
+                  JOIN up ON c.category_id = up.parent_id
+            )
+            SELECT category_id, name, emoji, parent_id
+              FROM up
+             ORDER BY depth DESC
+            """,
+            (category_id,),
+        )
+        return cur.fetchall()
+
+
+def get_category_descendants(category_id: int) -> list[int]:
+    """Узел и все его потомки любой глубины — для фильтра «всё в разделе»."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            WITH RECURSIVE down AS (
+                SELECT category_id FROM categories WHERE category_id = %s
+                UNION ALL
+                SELECT c.category_id
+                  FROM categories c
+                  JOIN down ON c.parent_id = down.category_id
+            )
+            SELECT category_id FROM down
+            """,
+            (category_id,),
+        )
+        return [row["category_id"] for row in cur.fetchall()]
+
+
 def add_category(name: str, emoji: Optional[str] = None, parent_id: Optional[int] = None) -> int:
     with db_cursor() as cur:
         cur.execute(
@@ -541,10 +594,14 @@ def search_listings_in_channel(
     exclude_words: Optional[list[str]] = None,
     limit: int = 50,
     offset: int = 0,
+    category_ids: Optional[list[int]] = None,
 ) -> list[dict]:
     """
     Поиск активных объявлений в канале с поддержкой include/exclude слов.
     Все параметры параметризованы.
+
+    `category_ids` — раздел целиком: объявления самого узла и всех вложенных
+    (для кнопки «всё в разделе»). Если не задан, фильтр идёт по одному `category_id`.
     """
     # DISTINCT не нужен: в listing_channels первичный ключ (listing_id, channel_id),
     # а фильтр идёт по одному каналу — дублей строк не будет. С DISTINCT PostgreSQL
@@ -557,7 +614,10 @@ def search_listings_in_channel(
     """
     params: list = [channel_id]
 
-    if category_id is not None:
+    if category_ids:
+        query += " AND l.category_id = ANY(%s)"
+        params.append(list(category_ids))
+    elif category_id is not None:
         query += " AND l.category_id = %s"
         params.append(category_id)
 
@@ -584,6 +644,7 @@ def count_search_listings(
     category_id: Optional[int] = None,
     search_words: Optional[list[str]] = None,
     exclude_words: Optional[list[str]] = None,
+    category_ids: Optional[list[int]] = None,
 ) -> int:
     query = """
         SELECT COUNT(DISTINCT l.listing_id) AS c
@@ -592,7 +653,10 @@ def count_search_listings(
         WHERE lc.channel_id = %s AND lc.status = 'active'
     """
     params: list = [channel_id]
-    if category_id is not None:
+    if category_ids:
+        query += " AND l.category_id = ANY(%s)"
+        params.append(list(category_ids))
+    elif category_id is not None:
         query += " AND l.category_id = %s"
         params.append(category_id)
     if search_words:

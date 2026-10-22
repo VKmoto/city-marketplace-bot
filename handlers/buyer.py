@@ -11,6 +11,8 @@ from models import (
     get_active_channels,
     get_root_categories,
     get_subcategories,
+    get_category_path,
+    get_category_descendants,
     get_channel,
     get_listing,
     get_listing_photos,
@@ -90,6 +92,8 @@ async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[st
     if not cats:
         await render(user_id, api, msg_id, "⚠️  Категории ещё не настроены.", kb_back())
         return
+    fsm.update_data(user_id, cat_path=[])
+    fsm.set_state(user_id, S.BUYER_CATEGORY)
     kb = kb_categories_with_search(cats, city_id=channel_id or 0)
     await render(user_id, api, msg_id, f"📍  {city_name}\nВыбери категорию:", kb)
 
@@ -97,21 +101,32 @@ async def _render_category_screen(user_id: int, api: MaxAPI, msg_id: Optional[st
 async def _render_subcategory_screen(
     user_id: int, api: MaxAPI, msg_id: Optional[str], parent_id: int
 ) -> None:
+    """Показывает элементы выбранного уровня дерева категорий.
+
+    Пока у узла есть дети — показываем их (видно, что внутри). Плюс кнопка «всё
+    в разделе», чтобы смотреть объявления всего узла, не спускаясь до листьев.
+    """
     _, data, _ = fsm.get_state(user_id)
     channel = get_channel(data.get("city_channel_id"))
     city_name = channel["city"] if channel else "?"
+
     subs = get_subcategories(parent_id)
     if not subs:
-        # Если подкатегорий нет — сразу к списку объявлений в этой категории
+        # Лист дерева — сразу к списку объявлений этой категории
         fsm.update_data(user_id, subcategory_id=parent_id, page=0)
         fsm.set_state(user_id, S.BUYER_LIST)
         await _render_list_screen(user_id, api, msg_id)
         return
-    kb = inline_kb(
-        [[(f"{'📂'} {(c['emoji'] or '')} {c['name']}".strip(), f"buyer_subcat:{c['category_id']}")] for c in subs]
-        + [[("⬅️  Назад", "buyer_back")], [("🔍 Поиск по словам", "buyer_search")]]
-    )
-    await render(user_id, api, msg_id, f"📍  {city_name} / Подкатегория:", kb)
+
+    rows = [
+        [(f"📂  {(c['emoji'] or '')} {c['name']}".strip(), f"buyer_subcat:{c['category_id']}")]
+        for c in subs
+    ]
+    rows.append([("📋 Всё в этом разделе", f"buyer_all:{parent_id}")])
+    rows.append([("⬅️  Назад", "buyer_back"), ("🔍 Поиск по словам", "buyer_search")])
+
+    crumbs = " → ".join(node["name"] for node in get_category_path(parent_id))
+    await render(user_id, api, msg_id, f"📍  {city_name} / {crumbs}:", inline_kb(rows))
 
 
 def _build_list_keyboard(listings: list, page: int, total: int) -> dict:
@@ -140,10 +155,17 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
     exclude_words = data.get("exclude_words")
     page = data.get("page", 0)
 
-    total = count_search_listings(channel_id, category_id, search_words, exclude_words)
+    subtree = bool(data.get("subtree"))
+    # «Всё в разделе»: объявления самого узла и всех вложенных категорий
+    subtree_ids = get_category_descendants(category_id) if subtree and category_id else None
+
+    total = count_search_listings(
+        channel_id, category_id, search_words, exclude_words, category_ids=subtree_ids
+    )
     listings = search_listings_in_channel(
         channel_id, category_id, search_words, exclude_words,
         limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
+        category_ids=subtree_ids,
     )
 
     channel = get_channel(channel_id) if channel_id else None
@@ -152,6 +174,8 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
     if not listings:
         if search_words or exclude_words:
             text = "Результаты поиска: ничего не найдено."
+        elif subtree:
+            text = "Пока нет объявлений в этом разделе."
         else:
             text = "Пока нет объявлений в этой подкатегории."
         await render(user_id, api, msg_id, text, kb_back())
@@ -217,15 +241,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === Возврат к подкатегориям из списка ===
     if payload == "buyer_back_sub":
-        cat_id = data.get("category_id")
-        if cat_id:
-            fsm.set_state(user_id, S.BUYER_SUBCATEGORY)
-            fsm.update_data(user_id, subcategory_id=None, page=0,
-                            search_words=None, exclude_words=None)
-            await _render_subcategory_screen(user_id, api, msg_id, cat_id)
-        else:
-            fsm.set_state(user_id, S.BUYER_CATEGORY)
-            await _render_category_screen(user_id, api, msg_id)
+        await _back_one_level(user_id, api, msg_id, data, reset_list=True)
         return
 
     # === ВХОД ИЗ КАНАЛА ===
@@ -273,29 +289,46 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _render_city_screen(user_id, api, msg_id)
         return
 
-    # === ВЫБОР КАТЕГОРИИ ===
-    if payload.startswith("buyer_cat:"):
+    # === ВЫБОР КАТЕГОРИИ / ПОДКАТЕГОРИИ (любой уровень дерева) ===
+    if payload.startswith(("buyer_cat:", "buyer_subcat:")):
         try:
-            cat_id = int(payload.split(":", 1)[1])
+            node_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
+        is_root_pick = payload.startswith("buyer_cat:")
+        path = [] if is_root_pick else list(data.get("cat_path") or [])
+        path.append(node_id)
         fsm.update_data(
             user_id,
-            category_id=cat_id, subcategory_id=None,
+            cat_path=path,
+            category_id=path[0],
+            subcategory_id=None,
+            subtree=False,
             search_words=None, exclude_words=None, page=0,
         )
         fsm.set_state(user_id, S.BUYER_SUBCATEGORY)
-        await _render_subcategory_screen(user_id, api, msg_id, cat_id)
+        # _render_subcategory_screen сам решит: показать детей или список объявлений
+        await _render_subcategory_screen(user_id, api, msg_id, node_id)
         return
 
-    # === ВЫБОР ПОДКАТЕГОРИИ ===
-    if payload.startswith("buyer_subcat:"):
+    # === ВСЁ В РАЗДЕЛЕ (объявления узла и всех вложенных) ===
+    if payload.startswith("buyer_all:"):
         try:
-            sub_id = int(payload.split(":", 1)[1])
+            node_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        fsm.update_data(user_id, subcategory_id=sub_id, page=0,
-                        search_words=None, exclude_words=None)
+        path = list(data.get("cat_path") or [])
+        if not path or path[-1] != node_id:
+            path = [row["category_id"] for row in get_category_path(node_id)]
+        fsm.update_data(
+            user_id,
+            cat_path=path,
+            category_id=node_id,
+            subcategory_id=node_id,
+            subtree=True,
+            page=0,
+            search_words=None, exclude_words=None,
+        )
         fsm.set_state(user_id, S.BUYER_LIST)
         await _render_list_screen(user_id, api, msg_id)
         return
@@ -456,23 +489,39 @@ async def _autopause_if_needed(api: MaxAPI, listing: dict, listing_id: int) -> N
         logger.exception("Не удалось уведомить продавца об авто-паузе")
 
 
-async def _handle_back(user_id: int, api: MaxAPI, msg_id: Optional[str], state: str, data: dict) -> None:
-    """Универсальная навигация «назад» в зависимости от состояния."""
-    if state == S.BUYER_CATEGORY:
-        fsm.set_state(user_id, S.BUYER_CITY)
-        await _render_city_screen(user_id, api, msg_id)
+async def _back_one_level(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], data: dict, reset_list: bool = False
+) -> None:
+    """Поднимается на один уровень вверх по дереву категорий."""
+    path = list(data.get("cat_path") or [])
+    if path:
+        path.pop()
 
-    elif state == S.BUYER_SUBCATEGORY:
+    updates: dict = {"cat_path": path, "subtree": False}
+    if reset_list:
+        updates.update(subcategory_id=None, page=0, search_words=None, exclude_words=None)
+    fsm.update_data(user_id, **updates)
+
+    if path:
+        fsm.set_state(user_id, S.BUYER_SUBCATEGORY)
+        await _render_subcategory_screen(user_id, api, msg_id, path[-1])
+    else:
         fsm.set_state(user_id, S.BUYER_CATEGORY)
         await _render_category_screen(user_id, api, msg_id)
 
-    elif state == S.BUYER_LIST:
-        fsm.set_state(user_id, S.BUYER_SUBCATEGORY)
-        cat_id = data.get("category_id")
-        if cat_id:
-            await _render_subcategory_screen(user_id, api, msg_id, cat_id)
+
+async def _handle_back(user_id: int, api: MaxAPI, msg_id: Optional[str], state: str, data: dict) -> None:
+    """Универсальная навигация «назад» в зависимости от состояния."""
+    if state in (S.BUYER_CATEGORY, S.BUYER_SUBCATEGORY):
+        # на самом верхнем уровне «назад» ведёт к выбору города
+        if data.get("cat_path"):
+            await _back_one_level(user_id, api, msg_id, data)
         else:
-            await _render_category_screen(user_id, api, msg_id)
+            fsm.set_state(user_id, S.BUYER_CITY)
+            await _render_city_screen(user_id, api, msg_id)
+
+    elif state == S.BUYER_LIST:
+        await _back_one_level(user_id, api, msg_id, data, reset_list=True)
 
     elif state == S.BUYER_SEARCH:
         fsm.set_state(user_id, S.BUYER_CATEGORY)

@@ -1,4 +1,7 @@
 """Построители inline-клавиатур для MAX. Лимиты: 210 кнопок, 30 рядов, 7 в ряду."""
+from typing import Optional
+
+from config import MAX_CATEGORY_LEVELS
 
 MAX_BUTTONS_PER_ROW = 7
 MAX_ROWS = 30
@@ -259,13 +262,30 @@ def kb_categories_admin(categories: list[dict]) -> dict:
     return inline_kb(rows)
 
 
-def kb_category_card(category_id: int) -> dict:
-    return inline_kb([
-        [("➕ Добавить подкатегорию", f"admin_cat_sub:{category_id}")],
-        [("✏️  Переименовать", f"admin_cat_ren:{category_id}")],
-        [("🗑 Удалить", f"admin_cat_del:{category_id}")],
-        [("⬅️  Назад", "admin_cats")],
-    ])
+def kb_category_card(
+    category_id: int,
+    subs: Optional[list[dict]] = None,
+    level: int = 1,
+    parent_id: Optional[int] = None,
+    max_levels: int = MAX_CATEGORY_LEVELS,
+) -> dict:
+    """Карточка узла дерева категорий.
+
+    Подкатегории этого уровня показываются кнопками — по ним можно спускаться
+    дальше, поэтому видно, что внутри. «Добавить подкатегорию» скрывается,
+    когда достигнута максимальная вложенность.
+    """
+    rows: list[list[tuple[str, str]]] = []
+    for sub in _cap(list(subs or []), service_rows=4, per_row=1):
+        text = f"📂  {sub['emoji'] or ''} {sub['name']}".strip()
+        rows.append([(text, f"admin_cat_open:{sub['category_id']}")])
+    if level < max_levels:
+        rows.append([("➕ Добавить подкатегорию", f"admin_cat_sub:{category_id}")])
+    rows.append([("✏️  Переименовать", f"admin_cat_ren:{category_id}")])
+    rows.append([("🗑 Удалить", f"admin_cat_del:{category_id}")])
+    back = f"admin_cat_open:{parent_id}" if parent_id else "admin_cats"
+    rows.append([("⬅️  Назад", back)])
+    return inline_kb(rows)
 
 
 def kb_channels_admin(channels: list[dict]) -> dict:

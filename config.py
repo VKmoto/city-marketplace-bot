@@ -100,6 +100,10 @@ if (REDIS_URL or "").strip():
     _validate_dsn("REDIS_URL", REDIS_URL, ("redis", "rediss"), "redis://:password@host:6379/0")
 
 # === Бизнес-константы (из ТЗ) ===
+# Глубина дерева категорий: 1 — только корневые, 3 — корень → подкатегория → подподкатегория
+MAX_CATEGORY_LEVELS = _env_int("MAX_CATEGORY_LEVELS", 3)
+if MAX_CATEGORY_LEVELS < 1:
+    MAX_CATEGORY_LEVELS = 1
 MAX_LISTINGS_PER_SELLER = 5          # лимит активных объявлений на продавца
 MAX_CITIES_PER_LISTING = 5           # лимит городов на одно объявление
 MAX_PHOTOS_PER_LISTING = 5           # лимит фото на объявление

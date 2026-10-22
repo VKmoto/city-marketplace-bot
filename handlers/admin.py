@@ -5,12 +5,13 @@
 import logging
 from typing import Optional
 
-from config import ADMIN_USER_ID
+from config import ADMIN_USER_ID, MAX_CATEGORY_LEVELS
 from max_api import MaxAPI
 from models import (
     is_admin,
     get_root_categories,
     get_subcategories,
+    get_category_path,
     add_category,
     rename_category,
     delete_category,
@@ -169,13 +170,36 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
 
 async def _render_categories(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cats = get_root_categories()
-    await edit(msg_id, api, f"🗂 Категории ({len(cats)}):", kb_categories_admin(cats))
+    text = f"🗂 Категории ({len(cats)}):"
+    if cats:
+        text += "\nНажми на категорию — увидишь её подкатегории."
+    await edit(msg_id, api, text, kb_categories_admin(cats))
 
 
 async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[str], category_id: int) -> None:
+    """Карточка узла дерева: путь, подкатегории этого уровня и действия."""
+    path = get_category_path(category_id)
+    if not path:
+        await _render_categories(user_id, api, msg_id)
+        return
+
     subs = get_subcategories(category_id)
-    text = f"Категория #{category_id}.\nПодкатегорий: {len(subs)}"
-    await edit(msg_id, api, text, kb_category_card(category_id))
+    level = len(path)
+    breadcrumb = " → ".join(node["name"] for node in path)
+
+    text = f"🗂  {breadcrumb}\nУровень {level} из {MAX_CATEGORY_LEVELS}.\n"
+    if subs:
+        text += f"\nПодкатегории ({len(subs)}):"
+        for sub in subs:
+            name = f"{sub['emoji']} {sub['name']}" if sub.get("emoji") else sub["name"]
+            text += f"\n•  {name}"
+    elif level < MAX_CATEGORY_LEVELS:
+        text += "\nПодкатегорий пока нет — можно добавить."
+    else:
+        text += "\nЭто последний уровень: объявления крепятся сюда."
+
+    parent_id = path[-2]["category_id"] if level > 1 else None
+    await edit(msg_id, api, text, kb_category_card(category_id, subs, level, parent_id))
 
 
 async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
@@ -398,6 +422,17 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             parent_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
+        # Проверяем предел вложенности: иначе дерево можно растить бесконечно
+        path = get_category_path(parent_id)
+        if len(path) >= MAX_CATEGORY_LEVELS:
+            await edit(
+                msg_id, api,
+                f"⚠️  Достигнут предел вложенности — {MAX_CATEGORY_LEVELS} уровня.\n"
+                "Подкатегорию можно добавить только к категориям более высокого уровня.",
+                kb_category_card(parent_id, get_subcategories(parent_id), len(path),
+                                 path[-2]["category_id"] if len(path) > 1 else None),
+            )
+            return
         fsm.set_state(user_id, S.ADMIN_CAT_ADD)
         fsm.update_data(user_id, parent_id=parent_id)
         await edit(msg_id, api, "Введи название новой подкатегории:", kb_back())
@@ -420,10 +455,16 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         ok = delete_category(cat_id)
         if not ok:
+            path = get_category_path(cat_id)
             await edit(
                 msg_id, api,
                 "❌ Нельзя удалить категорию, в которой есть объявления.",
-                kb_category_card(cat_id),
+                kb_category_card(
+                    cat_id,
+                    get_subcategories(cat_id),
+                    len(path) or 1,
+                    path[-2]["category_id"] if len(path) > 1 else None,
+                ),
             )
             return
         await _render_categories(user_id, api, msg_id)
