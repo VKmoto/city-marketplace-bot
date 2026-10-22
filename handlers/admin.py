@@ -87,6 +87,7 @@ from utils.fsm import S
 from utils.common import (
     bot_deep_link,
     extract_message_id,
+    extract_profile_link,
     fmt_price,
     listing_card_text,
     listing_post_text,
@@ -1135,7 +1136,12 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
-    seller_link = seller_profile_link((seller or {}).get("username"))
+    # Ника у людей в MAX нет: ссылка на профиль — max.ru/u/<хеш>, её продавец
+    # вставляет в контакт (Профиль → QR → «Поделиться»). Из неё и делаем кнопку.
+    seller_link = (
+        seller_profile_link((seller or {}).get("username"))
+        or extract_profile_link(listing.get("contact_info"))
+    )
     attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing, seller_link)]
 
     resp = await api.send_message(

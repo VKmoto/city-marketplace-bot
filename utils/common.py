@@ -85,6 +85,20 @@ def safe_username(username: Optional[str]) -> str:
     return name if _HANDLE_RE.match(name) else ""
 
 
+_MAX_LINK_RE = re.compile(r"https?://(?:web\.)?max\.ru/\S+", re.IGNORECASE)
+
+
+def extract_profile_link(contact_info: Optional[str]) -> str:
+    """Ссылка на профиль MAX из контакта продавца.
+
+    Ника у личных профилей MAX нет: единственная рабочая ссылка — `max.ru/u/<хеш>`,
+    которую приложение выдаёт в профиле кнопкой «Поделиться» (или QR-кодом).
+    Если продавец вставил её в контакт, её и используем для кнопки «Написать продавцу».
+    """
+    match = _MAX_LINK_RE.search(contact_info or "")
+    return match.group(0).rstrip(".,;)") if match else ""
+
+
 def seller_profile_link(username: Optional[str]) -> str:
     """Ссылка на личный чат с человеком в MAX (если известен его @username).
 

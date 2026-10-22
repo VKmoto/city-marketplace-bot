@@ -43,6 +43,7 @@ from utils.fsm import S
 from utils.search_parser import parse_search_query
 from utils.common import (
     bot_deep_link,
+    extract_profile_link,
     fmt_price,
     photos_to_attachments,
     send_new,
@@ -216,11 +217,16 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
-    seller_link = seller_profile_link((seller or {}).get("username"))
+    seller_link = (
+        seller_profile_link((seller or {}).get("username"))
+        or extract_profile_link(listing.get("contact_info"))
+    )
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"
+    if seller_link:
+        text += f"\n💬  {seller_link}"
     if seller_link:
         # Ссылка в тексте: кнопки-ссылки MAX в постах каналов отклоняет
         text += f"\n💬  {seller_link}"
