@@ -52,13 +52,29 @@ def test_all_contacts_stay_in_the_text():
 # ==================== Кнопки ====================
 
 def test_post_has_similar_button_and_report_link():
-    kb = admin._listing_post_keyboard({"listing_id": 5}, "https://max.ru/bot?start=report_5")
+    kb = admin._listing_post_keyboard(
+        {"listing_id": 5}, "https://max.ru/bot?start=report_5",
+        "https://max.ru/bot?start=similar_5",
+    )
     rows = _buttons(kb)
-    assert rows[0][0]["type"] == "callback"
-    assert rows[0][0]["payload"] == "similar:5"
+    assert rows[0][0]["type"] == "link", "из канала надёжнее ссылка, а не колбэк"
+    assert rows[0][0]["url"] == "https://max.ru/bot?start=similar_5"
     assert "Похожие" in rows[0][0]["text"]
     assert rows[1][0]["type"] == "link"
     assert rows[1][0]["url"] == "https://max.ru/bot?start=report_5"
+
+
+def test_post_falls_back_to_callbacks_without_links():
+    rows = _buttons(admin._listing_post_keyboard({"listing_id": 5}))
+    assert rows[0][0]["payload"] == "similar:5"
+    assert rows[1][0]["payload"] == "report:5"
+
+
+def test_similar_callback_is_routed_to_buyer():
+    from handlers.router import CALLBACK_ROUTES
+
+    prefixes = [p for p, _ in CALLBACK_ROUTES]
+    assert "similar:" in prefixes, "иначе нажатие теряется без ответа"
 
 
 def test_post_keeps_report_usable_without_link():
@@ -155,6 +171,36 @@ def test_similar_without_channel_shows_menu(monkeypatch, fake_redis):
     _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
 
     assert "Похожих объявлений пока нет" in called.get("warning", "")
+
+
+def test_start_with_similar_payload_opens_similar(monkeypatch, fake_redis):
+    """Ссылка ?start=similar_<id> из поста канала открывает похожие объявления."""
+    import handlers.menu as menu
+
+    called = {}
+
+    async def fake_similar(user_id, api, msg_id, listing_id):
+        called["listing_id"] = listing_id
+
+    monkeypatch.setattr(buyer, "_render_similar", fake_similar)
+    api = _api()
+    fsm.clear(UID)
+
+    _run(menu.on_bot_started(
+        {"update_type": "bot_started", "user": {"user_id": UID}, "payload": "similar_7"},
+        api,
+    ))
+
+    assert called["listing_id"] == 7
+
+
+def test_start_payload_parser():
+    import handlers.menu as menu
+
+    assert menu._start_payload_target("similar_7") == ("similar", 7)
+    assert menu._start_payload_target("report_7") == ("report", 7)
+    assert menu._start_payload_target("similar_") is None
+    assert menu._start_payload_target("menu") is None
 
 
 def test_similar_sets_catalog_context_for_back(monkeypatch, fake_redis):

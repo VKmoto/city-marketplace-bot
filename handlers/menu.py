@@ -116,27 +116,36 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
         return
 
     payload = str(update.get("payload") or update.get("start_payload") or "")
-    listing_id = _report_listing_from_payload(payload)
-    if listing_id:
+    target = _start_payload_target(payload)
+    if target:
+        kind, listing_id = target
         _, _, msg_id = fsm.get_state(user_id)
         await replace_screen(user_id, api, "Загружаю…", None, reset=True)
         from handlers import buyer as buyer_handler
 
-        await buyer_handler._render_report_reasons(
-            user_id, api, fsm.get_state(user_id)[2], listing_id
-        )
+        live_msg_id = fsm.get_state(user_id)[2]
+        if kind == "report":
+            await buyer_handler._render_report_reasons(user_id, api, live_msg_id, listing_id)
+        else:
+            await buyer_handler._render_similar(user_id, api, live_msg_id, listing_id)
         return
 
     await replace_screen(user_id, api, GREETING, _menu_keyboard(user_id), reset=True)
 
 
+def _start_payload_target(payload: str):
+    """report_123 / similar_123 → ('report'|'similar', 123). Иначе None."""
+    for prefix, kind in (("report_", "report"), ("similar_", "similar")):
+        if payload.startswith(prefix):
+            raw = payload[len(prefix):].strip()
+            return (kind, int(raw)) if raw.isdigit() else None
+    return None
+
+
 def _report_listing_from_payload(payload: str) -> Optional[int]:
-    """report_123 → 123 (ссылка-кнопка «Пожаловаться» в посте канала)."""
-    prefix = "report_"
-    if not payload.startswith(prefix):
-        return None
-    raw = payload[len(prefix):].strip()
-    return int(raw) if raw.isdigit() else None
+    """Оставлено для совместимости: report_123 → 123."""
+    target = _start_payload_target(payload)
+    return target[1] if target and target[0] == "report" else None
 
 async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
     """Текст вне сценария: показываем меню, чтобы было чем продолжить.

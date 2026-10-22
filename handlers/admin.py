@@ -331,25 +331,33 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, report_link: str = "") -> dict:
+def _listing_post_keyboard(
+    listing: dict, report_link: str = "", similar_link: str = ""
+) -> dict:
     """Клавиатура поста в канале.
 
-    «Похожие объявления» — действие: другие объявления раздела и города.
-    «Пожаловаться» — ссылка в бота сразу на причины жалобы.
+    «Похожие объявления» и «Пожаловаться» — ссылки в бота с параметром запуска
+    (`?start=similar_<id>` / `?start=report_<id>`): колбэки из постов канала ведут себя
+    ненадёжно, а ссылка работает всегда.
     Телефоны печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
     (MAX принимает в `link` только http/https).
     """
     listing_id = listing["listing_id"]
-    rows: list[list[dict]] = [
-        [{"type": "callback", "text": "📌 Похожие объявления",
-          "payload": f"similar:{listing_id}"}],
-    ]
-    if report_link:
-        rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
+    if similar_link:
+        similar_button = {"type": "link", "text": "📌 Похожие объявления",
+                          "url": similar_link}
     else:
-        rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
-                      "payload": f"report:{listing_id}"}])
-    return {"type": "inline_keyboard", "payload": {"buttons": rows}}
+        similar_button = {"type": "callback", "text": "📌 Похожие объявления",
+                          "payload": f"similar:{listing_id}"}
+    if report_link:
+        report_button = {"type": "link", "text": "🚩 Пожаловаться", "url": report_link}
+    else:
+        report_button = {"type": "callback", "text": "🚩 Пожаловаться",
+                         "payload": f"report:{listing_id}"}
+    return {
+        "type": "inline_keyboard",
+        "payload": {"buttons": [[similar_button], [report_button]]},
+    }
 
 
 async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] = None) -> None:
@@ -1137,23 +1145,28 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
     photos = get_listing_photos(listing_id)
     phone = extract_phone(listing.get("contact_info"))
-    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
+    try:
+        bot_username = await api.get_username()
+    except Exception:
+        logger.exception("Не удалось получить username бота")
+        bot_username = ""
+    report_link = bot_deep_link(bot_username, f"report_{listing_id}")
+    similar_link = bot_deep_link(bot_username, f"similar_{listing_id}")
     logger.info(
-        "Пост %s: contact=%r phone=%r report=%r",
-        listing_id, listing.get("contact_info"), phone, report_link,
+        "Пост %s: contact=%r phone=%r report=%r similar=%r",
+        listing_id, listing.get("contact_info"), phone, report_link, similar_link,
     )
     attachments = photos_to_attachments(photos) + [
-        _listing_post_keyboard(listing, report_link)
+        _listing_post_keyboard(listing, report_link, similar_link)
     ]
 
     resp = await api.send_message(
         chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
     )
     if isinstance(resp, dict) and "error" in resp and report_link:
-        # Ссылка в кнопке могла не понравиться MAX — публикуем без неё, чтобы
-        # объявление всё равно вышло
+        # Ссылка в кнопке могла не понравиться MAX — публикуем с действиями
         logger.warning(
-            "Пост %s с кнопкой-ссылкой отклонён (%s) — публикую с кнопками-действиями",
+            "Пост %s с кнопками-ссылками отклонён (%s) — публикую с кнопками-действиями",
             listing_id, resp.get("error"),
         )
         attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]

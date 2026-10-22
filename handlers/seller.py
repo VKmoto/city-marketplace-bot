@@ -66,6 +66,7 @@ from utils.fsm import S
 from utils.common import (
     extract_message_id,
     extract_profile_link,
+    extract_phone,
     fmt_price,
     listing_card_text,
     listing_post_text,
@@ -601,15 +602,22 @@ _TEL_RE = re.compile(r"TEL[^:]*:\s*([+\d][\d\-\s()]{2,})", re.IGNORECASE)
 
 
 def _extract_shared_contact(message: dict) -> Optional[str]:
-    """Достаёт телефон из вложения-контакта (кнопка «Поделиться контактом»)."""
+    """Достаёт телефон из вложения-контакта (кнопка «Поделиться контактом»).
+
+    В VCF номер приходит без «+» (`TEL;TYPE=cell:79990000000`), поэтому приводим его
+    к привычному виду +7XXXXXXXXXX — иначе в объявлении теряется плюс.
+    """
     body = message.get("body") or {}
     for att in body.get("attachments") or []:
         if not isinstance(att, dict) or att.get("type") != "contact":
             continue
         payload = att.get("payload") or {}
         match = _TEL_RE.search(str(payload.get("vcf_info") or ""))
-        if match:
-            return match.group(1).strip()
+        if not match:
+            continue
+        raw = match.group(1).strip()
+        tel = extract_phone(raw)
+        return tel.replace("tel:", "") if tel else raw
     return None
 
 EDIT_PROMPTS = {

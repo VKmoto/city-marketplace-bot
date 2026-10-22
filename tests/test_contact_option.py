@@ -44,6 +44,12 @@ def test_shared_contact_phone_is_extracted():
     assert seller._extract_shared_contact(_contact_message()) == "+79991234567"
 
 
+def test_shared_contact_keeps_the_plus():
+    """В VCF номер приходит без плюса, в объявлении он должен быть +7…"""
+    vcf = "BEGIN:VCARD\r\nTEL;TYPE=cell:79991234567\r\nEND:VCARD\r\n"
+    assert seller._extract_shared_contact(_contact_message(vcf)) == "+79991234567"
+
+
 def test_missing_contact_returns_none():
     assert seller._extract_shared_contact({"body": {"text": "привет"}}) is None
     assert seller._extract_shared_contact({"body": {"attachments": [{"type": "photo"}]}}) is None
