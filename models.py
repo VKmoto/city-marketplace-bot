@@ -1093,6 +1093,13 @@ def count_new_reports(listing_id: int) -> int:
         return cur.fetchone()["c"]
 
 
+def count_unreviewed_reports() -> int:
+    """Сколько жалоб не рассмотрено всего (для сводки администратору)."""
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS c FROM reports WHERE status = 'new'")
+        return cur.fetchone()["c"]
+
+
 def get_new_reports(limit: int = 10) -> list[dict]:
     """Нерассмотренные жалобы для админ-панели."""
     with db_cursor() as cur:

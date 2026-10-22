@@ -120,6 +120,38 @@ async def edit(
     await api.update_message(msg_id, text, attachments=_attachments(keyboard, None))
 
 
+async def replace_screen(
+    user_id: int,
+    api: MaxAPI,
+    text: str,
+    keyboard: Optional[dict] = None,
+    attachments: Optional[list] = None,
+    reset: bool = False,
+) -> Optional[str]:
+    """Убирает текущий экран и присылает новый.
+
+    Нужно для «входов заново» — кнопка «Начать», вход из канала: прежнее сообщение
+    могло быть удалено вместе с перепиской, но `PUT /messages` в этом случае всё
+    равно отвечает успехом, и правка уходит «в пустоту» (пользователь не видит
+    ничего). Удаление + новое сообщение гарантируют видимый результат, а экран
+    всё равно остаётся один.
+
+    `reset=True` дополнительно сбрасывает сценарий (как «Начать»).
+    """
+    _, _, old_id = fsm.get_state(user_id)
+    if reset:
+        fsm.clear(user_id)
+    if old_id:
+        try:
+            await api.delete_message(old_id)
+        except Exception:
+            logger.debug("Старый экран %s уже недоступен", old_id)
+    new_id = await send_new(user_id, api, text, keyboard, attachments)
+    if new_id:
+        fsm.set_msg_id(user_id, new_id)
+    return new_id
+
+
 async def render(
     user_id: int,
     api: MaxAPI,

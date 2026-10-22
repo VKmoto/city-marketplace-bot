@@ -23,7 +23,20 @@ def _patch_summary(monkeypatch, pending_total, channels, reports):
         models, "get_pending_listings_count",
         lambda ch_id: next((c["pending"] for c in channels if c["channel_id"] == ch_id), 0),
     )
-    monkeypatch.setattr(models, "count_new_reports", lambda: reports)
+    monkeypatch.setattr(models, "count_unreviewed_reports", lambda: reports)
+
+
+def test_summary_uses_model_functions_without_arguments():
+    """Страж: раньше сводка падала с TypeError — у функции был другой аргумент."""
+    import inspect
+
+    sig = inspect.signature(models.count_unreviewed_reports)
+    required = [
+        p for p in sig.parameters.values()
+        if p.default is inspect.Parameter.empty
+        and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    assert required == [], "count_unreviewed_reports должна вызываться без аргументов"
 
 
 def test_summary_is_quiet_when_nothing_to_report(monkeypatch):

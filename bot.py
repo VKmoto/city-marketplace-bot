@@ -490,14 +490,14 @@ def _build_summary() -> tuple[str, bool]:
     каждый час незачем — такую сводку присылаем не чаще раза в сутки.
     """
     from models import (
-        count_new_reports,
+        count_unreviewed_reports,
         get_active_channels,
         get_pending_count_all,
         get_pending_listings_count,
     )
 
     total = get_pending_count_all()
-    reports = count_new_reports()
+    reports = count_unreviewed_reports()
     lines = ["📊 Сводка за час:", f"⏳ На модерации всего: {total}"]
     for ch in get_active_channels():
         cnt = get_pending_listings_count(ch["channel_id"])

@@ -14,7 +14,7 @@ from max_api import MaxAPI
 from models import is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
-from utils.common import extract_message_id, render, send_new
+from utils.common import extract_message_id, render, replace_screen, send_new
 from utils.fsm import S
 
 logger = logging.getLogger("bot.menu")
@@ -62,16 +62,18 @@ async def send_main_menu(
 
 
 async def on_bot_started(update: dict, api: MaxAPI) -> None:
-    """Пользователь нажал «Начать» в профиле бота."""
+    """Пользователь нажал «Начать» в профиле бота.
+
+    «Начать» = показать меню заново. Старый экран удаляем и присылаем новый: после
+    очистки переписки прежнее сообщение в чате отсутствует, но `PUT /messages`
+    всё равно отвечает успехом — и пользователь не увидел бы ничего.
+    """
     user = update.get("user") or {}
     user_id = user.get("user_id")
     if not user_id:
         return
-    # Повторные «Начать» не должны плодить меню: если есть живой экран — обновляем его
-    _, _, msg_id = fsm.get_state(user_id)
-    fsm.clear(user_id)
-    await render(user_id, api, msg_id, GREETING, _menu_keyboard(user_id))
 
+    await replace_screen(user_id, api, GREETING, _menu_keyboard(user_id), reset=True)
 
 async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
     """Текст вне сценария: показываем меню, чтобы было чем продолжить.

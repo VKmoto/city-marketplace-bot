@@ -70,6 +70,7 @@ from utils.common import (
     send_new,
     edit,
     render,
+    replace_screen,
 )
 
 logger = logging.getLogger("bot.seller")
@@ -198,7 +199,6 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
         # Берём mid живого экрана до сброса: подача начинается в том же сообщении,
         # иначе на каждое нажатие появлялось новое сообщение с кнопками
-        _, _, live_msg_id = fsm.get_state(user_id)
         fsm.clear(user_id)
 
         # Определяем исходный канал из callback
@@ -210,7 +210,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 initial_cities = [source_chat_id]
 
         fsm.set_state(user_id, S.SELLER_CITY, selected_cities=initial_cities)
-        msg_id = await render(user_id, api, live_msg_id, "Загружаю…")
+        # Экран пересоздаём: старое сообщение могло быть удалено вместе с перепиской
+        msg_id = await replace_screen(user_id, api, "Загружаю…")
         if msg_id is None:
             logger.error("Не удалось получить message_id PM для user=%s", user_id)
             fsm.clear(user_id)

@@ -46,6 +46,7 @@ from utils.common import (
     send_new,
     edit,
     render,
+    replace_screen,
     truncate,
 )
 
@@ -246,11 +247,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === ВХОД ИЗ КАНАЛА ===
     if payload == "buyer_start":
-        # Каталог открывается в том же сообщении, что и меню: одно «живое» сообщение
-        live_msg_id = msg_id
+        # Каталог показываем новым сообщением: старое могло быть удалено вместе
+        # с перепиской, а PUT /messages тогда «успешен», но невидим
         fsm.clear(user_id)
         source_chat_id = _extract_source_chat_id(callback)
-        msg_id = await render(user_id, api, live_msg_id, "Загружаю…")
+        msg_id = await replace_screen(user_id, api, "Загружаю…")
         if msg_id is None:
             logger.error("Не удалось отправить PM покупателю %s", user_id)
             return
