@@ -311,6 +311,7 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     toggle = "▶️  Активировать" if is_paused else "⏸ На паузу"
     return inline_kb([
         [(toggle, f"admin_ch_toggle:{channel_id}")],
+        [("🔄 Обновить шапку", f"admin_ch_header:{channel_id}")],
         [("✏️  Переименовать", f"admin_ch_ren:{channel_id}")],
         [("👑 Владелец канала", f"admin_ch_owner:{channel_id}")],
         [("🗑 Удалить", f"admin_ch_del:{channel_id}")],
@@ -437,8 +438,27 @@ def kb_main_menu(is_admin: bool = False, is_moderator: bool = False) -> dict:
     return inline_kb(rows)
 
 
-def kb_channel_header() -> dict:
-    """Меню для публикации в канале (закреп)."""
+def link_kb(rows: list[list[tuple[str, str]]]) -> dict:
+    """Клавиатура из кнопок-ссылок: (текст, url).
+
+    Нужна в каналах: нажатие сразу открывает нужный чат, а не присылает событие
+    боту (в канале колбэк выглядит как «всплывающее сообщение» и путает людей).
+    """
+    buttons = [
+        [{"type": "link", "text": text, "url": url} for text, url in row]
+        for row in rows
+    ]
+    return {"type": "inline_keyboard", "payload": {"buttons": buttons}}
+
+
+def kb_channel_header(bot_url: str = "") -> dict:
+    """Меню шапки канала. Если известна ссылка на бота — кнопки ведут прямо в бота."""
+    if bot_url:
+        return link_kb([
+            [("📝  Подать объявление", bot_url)],
+            [("📂  Каталог", bot_url)],
+        ])
+    # Ссылку получить не удалось — оставляем колбэки, чтобы шапка не была пустой
     return inline_kb([
         [("📝  Подать объявление", "seller_start"), ("📂  Каталог", "buyer_start")],
     ])

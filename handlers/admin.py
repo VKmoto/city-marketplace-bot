@@ -289,6 +289,46 @@ async def offer_new_channel(
     )
 
 
+async def _republish_header(
+    api: MaxAPI, admin_id: int, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Публикует и закрепляет шапку канала заново.
+
+    Нужно, чтобы обновить шапку в уже добавленных каналах: кнопки теперь ведут
+    прямо в бота, а старые (колбэки) показывали «всплывающее сообщение».
+    """
+    bot_url = ""
+    try:
+        bot_url = await api.bot_link()
+    except Exception:
+        logger.exception("Не удалось получить ссылку на бота")
+    try:
+        resp = await api.publish_channel_header(channel_id, kb_channel_header(bot_url))
+    except Exception:
+        logger.exception("Не удалось опубликовать шапку в канал %s", channel_id)
+        await notify.send_warning(api, admin_id, "⚠️  Не удалось опубликовать шапку.")
+        return
+    if isinstance(resp, dict) and "error" in resp:
+        await notify.send_warning(
+            api, admin_id,
+            f"⚠️  Шапку опубликовать не удалось ({resp.get('error')}).\n"
+            "Проверь, что бот — администратор канала.",
+        )
+        return
+    header_mid = extract_message_id(resp)
+    pinned = False
+    if header_mid:
+        pin_resp = await api.pin_message(channel_id, header_mid, notify=False)
+        pinned = isinstance(pin_resp, dict) and "error" not in pin_resp \
+            and pin_resp.get("success") is not False
+    await notify.send_warning(
+        api, admin_id,
+        "✅ Шапка обновлена и закреплена. Кнопки в ней ведут прямо в бота."
+        if pinned else
+        "✅ Шапка опубликована, но закрепить не удалось — проверь права бота.",
+    )
+
+
 async def on_callback(callback: dict, api: MaxAPI) -> None:
     payload = callback.get("payload") or ""
     user = callback.get("user") or {}
@@ -397,6 +437,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 "channel", ch_id, ch_id,
             )
             await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if payload.startswith("admin_ch_header:"):
+        ch_id = _int_tail(payload)
+        if ch_id is None:
+            return
+        await _republish_header(api, user_id, msg_id, ch_id)
+        await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
     if payload.startswith("admin_ch_ren:"):
@@ -1052,17 +1100,22 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             return
         add_channel(ch_id, text, text)
         log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=text)
-        # Публикуем шапку в канал и пытаемся закрепить
+        # Публикуем шапку в канал и пытаемся закрепить.
+        # Кнопки ведут прямо в бота: из канала нельзя показать меню, а колбэк
+        # выглядел как «всплывающее сообщение» и путал людей.
         try:
-            resp = await api.publish_channel_header(ch_id, kb_channel_header())
+            bot_url = ""
+            try:
+                bot_url = await api.bot_link()
+            except Exception:
+                logger.exception("Не удалось получить ссылку на бота")
+            resp = await api.publish_channel_header(ch_id, kb_channel_header(bot_url))
             if isinstance(resp, dict) and "error" in resp:
-                await api.send_message(
-                    user_id=user_id,
-                    text=(
-                        f"⚠️  Канал добавлен, но опубликовать шапку не удалось.\n"
-                        f"Проверь, что бот — админ канала {ch_id}.\n"
-                        f"Ошибка: {resp.get('error')}"
-                    ),
+                await notify.send_warning(
+                    api, user_id,
+                    f"⚠️  Канал добавлен, но опубликовать шапку не удалось.\n"
+                    f"Проверь, что бот — админ канала {ch_id}.\n"
+                    f"Ошибка: {resp.get('error')}",
                 )
             else:
                 header_msg_id = extract_message_id(resp)
@@ -1071,29 +1124,26 @@ async def on_message(message: dict, api: MaxAPI) -> None:
                     pinned = isinstance(pin_resp, dict) and "error" not in pin_resp \
                         and pin_resp.get("success") is not False
                     if pinned:
-                        await api.send_message(
-                            user_id=user_id,
-                            text=f"✅ Канал «{text}» добавлен. Шапка опубликована и закреплена.",
+                        await notify.send_warning(
+                            api, user_id,
+                            f"✅ Канал «{text}» добавлен. Шапка опубликована и закреплена.",
                         )
                     else:
-                        await api.send_message(
-                            user_id=user_id,
-                            text=(
-                                f"✅ Канал «{text}» добавлен. Шапка опубликована, но закрепить не удалось.\n"
-                                f"Проверь права бота в канале."
-                            ),
+                        await notify.send_warning(
+                            api, user_id,
+                            f"✅ Канал «{text}» добавлен. Шапка опубликована, но закрепить не удалось.\n"
+                            f"Проверь права бота в канале.",
                         )
                 else:
-                    await api.send_message(
-                        user_id=user_id,
-                        text=f"✅ Канал «{text}» добавлен. Шапку нужно закрепить вручную.",
+                    await notify.send_warning(
+                        api, user_id,
+                        f"✅ Канал «{text}» добавлен. Шапку нужно закрепить вручную.",
                     )
         except Exception:
             logger.exception("Ошибка публикации/закрепа шапки в канал %s", ch_id)
         fsm.set_state(user_id, S.IDLE)
         await _render_channels(user_id, api, msg_id)
         return
-
     if state == S.ADMIN_CH_RENAME:
         if len(text) < 2:
             await edit(msg_id, api, "❌ Слишком короткое. Ещё раз:", kb_back())

@@ -34,6 +34,7 @@ class MaxAPI:
     def __init__(self, token: str):
         self.token = token
         self._session: Optional[aiohttp.ClientSession] = None
+        self._bot_username: str = ""
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -151,6 +152,18 @@ class MaxAPI:
     async def get_me(self):
         return await self._request("GET", "/me")
 
+    async def get_username(self) -> str:
+        """@username бота (кэшируется) — нужен для ссылок «открыть бота» в каналах."""
+        if not self._bot_username:
+            me = await self._request("GET", "/me")
+            self._bot_username = str(me.get("username") or "")
+        return self._bot_username
+
+    async def bot_link(self) -> str:
+        """Ссылка на чат с ботом: https://max.ru/<username>."""
+        username = await self.get_username()
+        return f"https://max.ru/{username}" if username else ""
+
     # === Чат ===
     async def get_chat(self, chat_id: int) -> dict:
         """Информация о чате или канале: title и тип (GET /chats/{chatId})."""
@@ -172,13 +185,18 @@ class MaxAPI:
 
     # === Шапка канала ===
     async def publish_channel_header(self, chat_id: int, keyboard: dict) -> dict:
-        """Публикует шапку с кнопками в канал."""
+        """Публикует шапку с кнопками в канал.
+
+        Текст объясняет, что кнопки открывают бота: люди боятся нажимать то,
+        что не описано, и не понимают, почему «ничего не произошло».
+        """
         return await self.send_message(
             chat_id=chat_id,
             text=(
                 "Добро пожаловать в городскую барахолку!\n\n"
                 "«Подать объявление» — разместить своё объявление.\n"
-                "«Каталог» — посмотреть, что продают рядом."
+                "«Каталог» — посмотреть, что продают рядом.\n\n"
+                "👇 Кнопки ниже откроют бота. В нём нажми «Начать» — и выбери нужный раздел."
             ),
             attachments=[keyboard],
         )
