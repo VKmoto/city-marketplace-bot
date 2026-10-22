@@ -103,3 +103,26 @@ git config --global core.pager cat
 
 Другие варианты: `git --no-pager show` (не использовать пейджер разово) или
 `git show | more` (постранично средствами Windows).
+
+## Если push рвётся с «Recv failure: Connection was reset»
+
+Симптом: `git ls-remote origin` работает (печатает хеш), а `git push` падает:
+
+```
+fatal: unable to access 'https://github.com/.../': Recv failure: Connection was reset
+```
+
+**Причина — HTTP/2.** Git отправляет объекты потоковым POST через HTTP/2, и на
+промежуточном оборудовании (DPI провайдера, антивирус с проверкой HTTPS, VPN)
+соединение сбрасывается. Запросы на чтение маленькие, поэтому `ls-remote`, `fetch`
+и `curl -I` при этом работают — отсюда ощущение «странно, у одних пушит, у других нет».
+
+**Лечение — отключить HTTP/2 для GitHub:**
+
+```powershell
+git config --global http.https://github.com/.version HTTP/1.1
+```
+
+Проверено 22.10.2026: с `http.version=HTTP/1.1` push проходит, с HTTP/2 —
+`Connection was reset`. Для этого проекта настройка уже выставлена в `.git/config`.
+Потеря скорости несущественна: репозиторий маленький.
