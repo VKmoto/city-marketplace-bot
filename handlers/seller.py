@@ -197,8 +197,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             )
             return
 
-        # Берём mid живого экрана до сброса: подача начинается в том же сообщении,
-        # иначе на каждое нажатие появлялось новое сообщение с кнопками
+        # Запоминаем старый экран и сбрасываем сценарий: новый черновик, новый экран
+        old_msg_id = fsm.get_state(user_id)[2]
         fsm.clear(user_id)
 
         # Определяем исходный канал из callback
@@ -210,13 +210,12 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 initial_cities = [source_chat_id]
 
         fsm.set_state(user_id, S.SELLER_CITY, selected_cities=initial_cities)
-        # Экран пересоздаём: старое сообщение могло быть удалено вместе с перепиской
-        msg_id = await replace_screen(user_id, api, "Загружаю…")
+        # Экран пересоздаём: старый удаляем, новый присылаем отдельным сообщением
+        msg_id = await replace_screen(user_id, api, "Загружаю…", old_msg_id=old_msg_id)
         if msg_id is None:
             logger.error("Не удалось получить message_id PM для user=%s", user_id)
             fsm.clear(user_id)
             return
-        fsm.set_msg_id(user_id, msg_id)
         await _render_city_screen(user_id, api, msg_id)
         return
 
@@ -966,18 +965,16 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
 
 async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str] = None) -> None:
-    """Список объявлений продавца — в живом экране, с меню вместо отдельной кнопки."""
-    from handlers import menu as menu_handler
-
+    """Список объявлений продавца — в живом экране."""
     listings = get_seller_listings(user_id)
     if not listings:
-        # Показываем предупреждение вместе с главным меню: отдельная кнопка
-        # «В главное меню» создавала второе сообщение с меню
+        # Без кнопок: любая кнопка «в меню» рисовала второе сообщение с меню,
+        # а вернуться можно любым сообщением или кнопкой «Начать»
         await render(
             user_id, api, edit_msg_id,
-            "📋 Мои объявления\n\nУ тебя пока нет объявлений.\n"
-            "Подать первое можно из главного меню.",
-            menu_handler.main_menu_keyboard(user_id),
+            "📋 Мои объявления\n\nУ тебя пока нет объявлений.\n\n"
+            "Любое сообщение или «Начать» вернут главное меню.",
+            None,
         )
         return
     rows: list = []

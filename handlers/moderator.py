@@ -373,14 +373,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     # === ВХОД В ПАНЕЛЬ И ВЫБОР КАНАЛА ===
     if payload in ("mod_open", "mod_menu", "mod_switch"):
         if not chans:
-            # Предупреждение вместе с меню: отдельной кнопки «в меню» нет
-            from handlers import menu as menu_handler
-
             await render(
                 user_id, api, msg_id,
-                "🛡 Панель модератора\n\nУ тебя пока нет привязанных каналов.\n"
-                "Попроси администратора назначить тебя модератором канала.",
-                menu_handler.main_menu_keyboard(user_id),
+                "🛡 Панель модератора\n\nУ тебя пока нет привязанных каналов.\n\n"
+                "Любое сообщение или «Начать» вернут главное меню.",
+                None,
             )
             return
         active = _resolve_channel(user_id, data)

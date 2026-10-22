@@ -78,15 +78,11 @@ def _extract_source_chat_id(callback: dict) -> Optional[int]:
 async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
     if not cities:
-        # Предупреждение показываем вместе с меню: отдельной кнопки «в меню» нет,
-        # поэтому второе сообщение с меню появиться не может
-        from handlers import menu as menu_handler
-
         await render(
             user_id, api, msg_id,
-            "Каталог объявлений\n\n⚠️  Пока нет активных городов.\n"
-            "Как только администратор добавит город, каталог заработает.",
-            menu_handler.main_menu_keyboard(user_id),
+            "Каталог объявлений\n\n⚠️  Пока нет активных городов.\n\n"
+            "Любое сообщение или «Начать» вернут главное меню.",
+            None,
         )
         return
     kb = kb_cities_for_buyer(cities)
@@ -256,11 +252,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === ВХОД ИЗ КАНАЛА ===
     if payload == "buyer_start":
-        # Каталог показываем новым сообщением: старое могло быть удалено вместе
-        # с перепиской, а PUT /messages тогда «успешен», но невидим
-        fsm.clear(user_id)
+        # Экран пересоздаём (старое сообщение могло быть удалено с перепиской),
+        # причём reset=True: replace_screen сам прочитает старый mid и удалит его.
+        # Если очистить состояние раньше, старый экран останется и меню задвоится.
         source_chat_id = _extract_source_chat_id(callback)
-        msg_id = await replace_screen(user_id, api, "Загружаю…")
+        msg_id = await replace_screen(user_id, api, "Загружаю…", reset=True)
         if msg_id is None:
             logger.error("Не удалось отправить PM покупателю %s", user_id)
             return

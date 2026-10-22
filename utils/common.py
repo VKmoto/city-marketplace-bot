@@ -127,6 +127,7 @@ async def replace_screen(
     keyboard: Optional[dict] = None,
     attachments: Optional[list] = None,
     reset: bool = False,
+    old_msg_id: Optional[str] = None,
 ) -> Optional[str]:
     """Убирает текущий экран и присылает новый.
 
@@ -137,8 +138,11 @@ async def replace_screen(
     всё равно остаётся один.
 
     `reset=True` дополнительно сбрасывает сценарий (как «Начать»).
+    `old_msg_id` — если состояние уже сброшено, старый экран передаётся явно,
+    иначе его не удалить и в чате останутся два экрана.
     """
-    _, _, old_id = fsm.get_state(user_id)
+    _, _, live_id = fsm.get_state(user_id)
+    old_id = old_msg_id or live_id
     if reset:
         fsm.clear(user_id)
     if old_id:
