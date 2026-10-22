@@ -878,15 +878,21 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- ФОТО ----------
     if state == S.SELLER_PHOTOS:
-        # Берём только то, что API примет при повторной отправке (token или url):
-        # исходный payload содержит лишние поля и вложение отклонялось
+        # Храним только то, что API примет при повторной отправке (token или url):
+        # исходный payload содержит лишние поля и вложение отклонялось.
+        # Если token не распознали — сохраняем payload как есть, чтобы не потерять фото.
         new_photos = []
         for att in attachments:
             if att.get("type") not in ("image", "photo"):
                 continue
-            clean = photo_token(att.get("payload"))
+            payload_obj = att.get("payload")
+            clean = photo_token(payload_obj)
             if clean:
                 new_photos.append(clean)
+            elif isinstance(payload_obj, dict) and payload_obj:
+                logger.warning("Не распознал token фото, сохраняю payload как есть: %s",
+                               list(payload_obj.keys()))
+                new_photos.append(payload_obj)
         if not new_photos:
             if text:
                 await edit(

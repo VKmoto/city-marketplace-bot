@@ -85,6 +85,22 @@ def test_photo_step_accepts_legacy_photo_type(monkeypatch, fake_redis):
     assert fsm.get_state(UID)[1]["photos"] == [{"token": "tok-legacy"}]
 
 
+def test_unknown_photo_payload_is_kept_as_is(monkeypatch, fake_redis):
+    """Фото не должно теряться, даже если token лежит под неожиданным ключом."""
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.SELLER_PHOTOS, photos=[])
+    weird = {"photo_id": 42, "some": "field"}
+
+    _run(seller.on_message({
+        "sender": {"user_id": UID},
+        "body": {"attachments": [{"type": "image", "payload": weird}]},
+    }, api))
+
+    assert fsm.get_state(UID)[1]["photos"] == [weird]
+
+
 # ==================== Ошибка публикации видна продавцу ====================
 
 def test_publish_failure_is_reported(monkeypatch, fake_redis):
