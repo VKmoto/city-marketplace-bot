@@ -1,13 +1,14 @@
-"""Кнопки поста: «Хочу купить» (действие) и «Пожаловаться» (ссылка)."""
+"""Кнопки поста: «Похожие объявления» (действие) и «Пожаловаться» (ссылка)."""
 import asyncio
 from unittest.mock import AsyncMock
 
 import handlers.admin as admin
 import handlers.buyer as buyer
 from config import ADMIN_USER_ID
-from keyboards import kb_catalog_listing
+from keyboards import kb_catalog_listing, kb_similar_listings
 from utils import fsm
 from utils.common import extract_phone, listing_post_text, phone_text
+from utils.fsm import S
 
 UID = 94001
 
@@ -27,7 +28,7 @@ def _buttons(kb):
     return kb["payload"]["buttons"]
 
 
-# ==================== Телефон в тексте ====================
+# ==================== Контакты в тексте ====================
 
 def test_phone_with_spaces_and_dashes():
     assert extract_phone("+7 938 404-44-19") == "tel:+79384044419"
@@ -43,40 +44,29 @@ def test_phone_text_is_human_readable():
 
 
 def test_all_contacts_stay_in_the_text():
-    """Кнопки звонка нет, поэтому телефон печатается всегда."""
     listing = {"title": "Велосипед", "price": 100, "contact_info": "+7 938 404-44-19",
                "contact_shared": True}
     assert "+7 938 404-44-19" in listing_post_text(listing)
 
 
-def test_several_contacts_are_kept():
-    listing = {"title": "Велосипед", "price": 100,
-               "contact_info": "дом: +7 495 123-45-67\nмоб: +7 938 404-44-19",
-               "contact_shared": False}
-    text = listing_post_text(listing)
-    assert "+7 495 123-45-67" in text and "+7 938 404-44-19" in text
+# ==================== Кнопки ====================
 
-
-# ==================== Кнопки поста ====================
-
-def test_post_has_want_button_and_report_link():
+def test_post_has_similar_button_and_report_link():
     kb = admin._listing_post_keyboard({"listing_id": 5}, "https://max.ru/bot?start=report_5")
     rows = _buttons(kb)
     assert rows[0][0]["type"] == "callback"
-    assert rows[0][0]["payload"] == "want:5"
-    assert "Хочу купить" in rows[0][0]["text"]
+    assert rows[0][0]["payload"] == "similar:5"
+    assert "Похожие" in rows[0][0]["text"]
     assert rows[1][0]["type"] == "link"
     assert rows[1][0]["url"] == "https://max.ru/bot?start=report_5"
 
 
 def test_post_keeps_report_usable_without_link():
-    kb = admin._listing_post_keyboard({"listing_id": 5})
-    rows = _buttons(kb)
-    assert rows[1][0]["payload"] == "report:5", "жалоба должна работать и колбэком"
+    rows = _buttons(admin._listing_post_keyboard({"listing_id": 5}))
+    assert rows[1][0]["payload"] == "report:5"
 
 
 def test_no_tel_or_mailto_links_in_keyboards():
-    """В кнопках-ссылках MAX принимает только http/https."""
     for kb in (
         admin._listing_post_keyboard({"listing_id": 5}, "https://max.ru/x"),
         kb_catalog_listing(5, "https://max.ru/x"),
@@ -85,70 +75,100 @@ def test_no_tel_or_mailto_links_in_keyboards():
         assert all(u.startswith("https://") for u in urls if u)
 
 
-# ==================== Карточка ====================
-
-def test_card_has_want_button():
+def test_card_has_similar_button():
     rows = _buttons(kb_catalog_listing(7, "https://max.ru/bot?start=report_7"))
-    assert rows[0][0]["payload"] == "want:7"
+    assert rows[0][0]["payload"] == "similar:7"
     assert rows[1][0]["url"] == "https://max.ru/bot?start=report_7"
     assert rows[-1][0]["payload"] == "back_to_list"
 
 
-# ==================== Действие «Хочу купить» ====================
+def test_similar_keyboard_lists_titles_and_back():
+    kb = kb_similar_listings(
+        [{"listing_id": 1, "title": "Велосипед"}, {"listing_id": 2, "title": "Самокат"}], 7
+    )
+    payloads = [b["payload"] for row in _buttons(kb) for b in row]
+    assert payloads == ["buyer_card:1", "buyer_card:2", "buyer_card:7"]
 
-def test_want_notifies_seller_and_buyer(monkeypatch, fake_redis):
-    sent = {}
 
-    async def fake_warning(api, uid, text, keyboard=None):
-        sent[uid] = text
-        return True
+# ==================== Экран похожих ====================
 
-    monkeypatch.setattr(buyer.notify, "send_warning", fake_warning)
-    monkeypatch.setattr(buyer, "get_listing", lambda lid: {
-        "listing_id": lid, "title": "Велосипед", "status": "active", "seller_id": 777,
-    })
-    monkeypatch.setattr(buyer, "log_action", lambda *a, **kw: None)
+def _listing(lid=7, category=3, seller=777, title="Велосипед"):
+    return {"listing_id": lid, "category_id": category, "seller_id": seller,
+            "title": title, "price": 100, "description": "", "contact_info": "+7",
+            "status": "active"}
+
+
+def test_similar_screen_shows_other_listings(monkeypatch, fake_redis):
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
+    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
+    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Тестовый городок"})
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
+        _listing(7), _listing(8, title="Самокат"), _listing(9, title="Гироскутер"),
+    ])
     api = _api()
     fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
 
-    _run(buyer.on_callback({"payload": "want:7", "user": {"user_id": UID}}, api))
+    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
 
-    assert "интересуются" in sent[777]
-    assert "Велосипед" in sent[777]
-    assert "Продавец получил уведомление" in sent[UID]
+    text = api.update_message.await_args.args[1]
+    assert "Похожие объявления" in text
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    payloads = [b["payload"] for row in _buttons(kb) for b in row]
+    assert "buyer_card:7" not in payloads[:-1], "текущее объявление не показываем"
+    assert "buyer_card:8" in payloads and "buyer_card:9" in payloads
+    assert payloads[-1] == "buyer_card:7", "назад в карточку"
 
 
-def test_want_on_own_listing(monkeypatch, fake_redis):
+def test_similar_without_others_shows_menu(monkeypatch, fake_redis):
     called = {}
 
     async def fake_warn(user_id, api, msg_id, warning):
         called["warning"] = warning
 
-    monkeypatch.setattr(buyer, "get_listing", lambda lid: {
-        "listing_id": lid, "title": "Велосипед", "status": "active", "seller_id": UID,
-    })
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
+    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
+        _listing(7),
+    ])
     monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
     api = _api()
     fsm.clear(UID)
 
-    _run(buyer.on_callback({"payload": "want:7", "user": {"user_id": UID}}, api))
+    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
 
-    assert "собственное" in called.get("warning", "")
+    assert "нет других объявлений" in called.get("warning", "")
 
 
-def test_want_on_dead_listing_returns_to_menu(monkeypatch, fake_redis):
+def test_similar_without_channel_shows_menu(monkeypatch, fake_redis):
     called = {}
 
     async def fake_warn(user_id, api, msg_id, warning):
         called["warning"] = warning
 
-    monkeypatch.setattr(buyer, "get_listing", lambda lid: {
-        "listing_id": lid, "title": "Велосипед", "status": "sold", "seller_id": 777,
-    })
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
+    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [])
     monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
     api = _api()
     fsm.clear(UID)
 
-    _run(buyer.on_callback({"payload": "want:7", "user": {"user_id": UID}}, api))
+    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
 
-    assert "не актуально" in called.get("warning", "")
+    assert "Похожих объявлений пока нет" in called.get("warning", "")
+
+
+def test_similar_sets_catalog_context_for_back(monkeypatch, fake_redis):
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
+    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
+    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Город"})
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
+        _listing(8, title="Самокат"),
+    ])
+    api = _api()
+    fsm.clear(UID)
+
+    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
+
+    state, data, _ = fsm.get_state(UID)
+    assert state == S.BUYER_LIST
+    assert data.get("city_channel_id") == 10

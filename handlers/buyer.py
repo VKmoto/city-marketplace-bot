@@ -33,6 +33,7 @@ from keyboards import (
     kb_cities_for_buyer,
     kb_categories_with_search,
     kb_catalog_listing,
+    kb_similar_listings,
     kb_report_reasons,
     kb_back,
     inline_kb,
@@ -210,6 +211,48 @@ async def _warn_and_menu(user_id: int, api: MaxAPI, msg_id: Optional[str], warni
     from handlers import menu as menu_handler
 
     await menu_handler.show_warning_with_menu(user_id, api, msg_id, warning)
+
+
+async def _render_similar(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    """Похожие объявления: тот же раздел и город, без текущего объявления."""
+    listing = get_listing(listing_id)
+    if not listing:
+        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление не найдено.")
+        return
+    channel_ids = get_listing_channel_ids(listing_id)
+    if not channel_ids:
+        await _warn_and_menu(
+            user_id, api, msg_id, "📌 Похожих объявлений пока нет — загляни в каталог."
+        )
+        return
+    channel_id = channel_ids[0]
+    similar = [
+        l for l in search_listings_in_channel(
+            channel_id, listing.get("category_id"), limit=6
+        )
+        if l["listing_id"] != listing_id
+    ][:5]
+    if not similar:
+        await _warn_and_menu(
+            user_id, api, msg_id,
+            "📌 В этом разделе пока нет других объявлений — загляни в каталог.",
+        )
+        return
+
+    # Контекст каталога, чтобы «Назад к списку» из карточки вёл в список раздела
+    channel = get_channel(channel_id)
+    city = channel["city"] if channel else "?"
+    fsm.update_data(
+        user_id, city_channel_id=channel_id, category_id=listing.get("category_id")
+    )
+    fsm.set_state(user_id, S.BUYER_LIST)
+    await render(
+        user_id, api, msg_id,
+        f"📌 Похожие объявления в {city}:",
+        kb_similar_listings(similar, listing_id),
+    )
 
 
 async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
@@ -436,40 +479,13 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         )
         return
 
-    # === ХОЧУ КУПИТЬ (интерес к объявлению) ===
-    if payload.startswith("want:"):
+    # === ПОХОЖИЕ ОБЪЯВЛЕНИЯ ===
+    if payload.startswith("similar:"):
         try:
             lid = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        listing = get_listing(lid)
-        if not listing or listing["status"] != "active":
-            await _warn_and_menu(
-                user_id, api, msg_id, "❌ Объявление уже не актуально."
-            )
-            return
-        if listing["seller_id"] == user_id:
-            await _warn_and_menu(
-                user_id, api, msg_id, "🙂 Это твоё собственное объявление."
-            )
-            return
-        try:
-            await notify.send_warning(
-                api, listing["seller_id"],
-                f"🛒 Твоим объявлением «{listing['title']}» интересуются.\n"
-                "Покупатель нажал «Хочу купить» в канале — телефон есть в объявлении.",
-            )
-        except Exception:
-            logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
-        log_action(
-            user_id, audit.ACTION_LISTING_INTEREST, "listing", lid,
-            details="нажал «Хочу купить»",
-        )
-        await notify.send_warning(
-            api, user_id,
-            "✅ Продавец получил уведомление о твоём интересе.\n"
-            "Телефон для связи — в объявлении.",
-        )
+        await _render_similar(user_id, api, msg_id, lid)
         return
 
     # === СВЯЗАТЬСЯ С ПРОДАВЦОМ ===

@@ -334,14 +334,15 @@ async def _republish_header(
 def _listing_post_keyboard(listing: dict, report_link: str = "") -> dict:
     """Клавиатура поста в канале.
 
-    «Хочу купить» — действие: продавец получает уведомление об интересе.
+    «Похожие объявления» — действие: другие объявления раздела и города.
     «Пожаловаться» — ссылка в бота сразу на причины жалобы.
-    Телефоны при этом печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
+    Телефоны печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
     (MAX принимает в `link` только http/https).
     """
     listing_id = listing["listing_id"]
     rows: list[list[dict]] = [
-        [{"type": "callback", "text": "🛒 Хочу купить", "payload": f"want:{listing_id}"}],
+        [{"type": "callback", "text": "📌 Похожие объявления",
+          "payload": f"similar:{listing_id}"}],
     ]
     if report_link:
         rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])

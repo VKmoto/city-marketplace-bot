@@ -31,7 +31,6 @@ ACTION_SELLER_UNBLOCK = "seller_unblock"
 ACTION_PROMO_REQUEST = "promotion_request"
 ACTION_PROMO_ACTIVATED = "promotion_activated"
 ACTION_PAYMENT_CANCELLED = "payment_cancelled"
-ACTION_LISTING_INTEREST = "listing_interest"
 
 _TITLES = {
     ACTION_APPROVE: "✅ Объявление одобрено",
@@ -49,7 +48,6 @@ _TITLES = {
     ACTION_QUIET_ON: "🔕 Тихий режим включён",
     ACTION_QUIET_OFF: "🔔 Тихий режим выключен",
     ACTION_REPORT_CREATED: "🚩 Жалоба на объявление",
-    ACTION_LISTING_INTEREST: "🛒 Интерес к объявлению",
     ACTION_LISTING_AUTOPAUSE: "⏸ Объявление скрыто по жалобам",
     ACTION_LISTING_RESTORE: "↩️ Объявление возвращено в каталог",
     ACTION_LISTING_DELETE: "🗑 Объявление удалено",

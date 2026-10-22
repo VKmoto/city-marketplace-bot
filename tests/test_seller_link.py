@@ -35,9 +35,9 @@ def _buttons(kb):
 
 # ==================== Клавиатура без телефона и ссылки ====================
 
-def test_card_without_contact_has_want_report_and_back():
+def test_card_without_contact_has_similar_report_and_back():
     payloads = [b["payload"] for row in _buttons(kb_catalog_listing(7)) for b in row]
-    assert payloads == ["want:7", "report:7", "back_to_list"]
+    assert payloads == ["similar:7", "report:7", "back_to_list"]
 
 
 def test_post_keyboard_is_callbacks_only_by_default():

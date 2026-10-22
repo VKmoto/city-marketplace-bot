@@ -348,12 +348,13 @@ def kb_stats() -> dict:
 def kb_catalog_listing(listing_id: int, report_link: str = "") -> dict:
     """Карточка в каталоге.
 
-    «Хочу купить» — действие: продавец получает уведомление, что объявлением
-    интересуются (без переписки и без раскрытия телефона).
+    «Похожие объявления» — действие: показывает другие объявления того же раздела и
+    города, чтобы человек не уходил из каталога.
     «Пожаловаться» — ссылка в бота сразу на причины жалобы.
     """
     rows: list[list[dict]] = [
-        [{"type": "callback", "text": "🛒 Хочу купить", "payload": f"want:{listing_id}"}],
+        [{"type": "callback", "text": "📌 Похожие объявления",
+          "payload": f"similar:{listing_id}"}],
     ]
     if report_link:
         rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
@@ -362,6 +363,15 @@ def kb_catalog_listing(listing_id: int, report_link: str = "") -> dict:
                       "payload": f"report:{listing_id}"}])
     rows.append([{"type": "callback", "text": "⬅️  Назад к списку", "payload": "back_to_list"}])
     return {"type": "inline_keyboard", "payload": {"buttons": rows}}
+
+
+def kb_similar_listings(listings: list[dict], listing_id: int) -> dict:
+    """Похожие объявления: по кнопке на объявление и возврат в карточку."""
+    rows: list[list[tuple[str, str]]] = [
+        [(f"{l['title'][:38]}", f"buyer_card:{l['listing_id']}")] for l in listings
+    ]
+    rows.append([("⬅️  Назад", f"buyer_card:{listing_id}")])
+    return inline_kb(rows)
 
 
 def kb_report_reasons(listing_id: int, reasons: dict) -> dict:
