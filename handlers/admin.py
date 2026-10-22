@@ -88,6 +88,7 @@ from utils.common import (
     listing_card_text,
     listing_post_text,
     photos_to_attachments,
+    seller_profile_link,
     send_new,
     edit,
     render,
@@ -322,6 +323,30 @@ async def _republish_header(
         if pinned else
         "✅ Шапка опубликована, но закрепить не удалось — проверь права бота.",
     )
+
+
+def _listing_post_keyboard(listing: dict, seller_username: Optional[str]) -> dict:
+    """Клавиатура поста в канале.
+
+    Если известен @username продавца — кнопка ведёт прямо в его личку: переписку
+    через бота вести неудобно, а удалять сообщения пользователя бот не может.
+    """
+    link = seller_profile_link(seller_username)
+    listing_id = listing["listing_id"]
+    if link:
+        contact_button = {"type": "link", "text": "💬  Написать продавцу", "url": link}
+    else:
+        contact_button = {
+            "type": "callback", "text": "💬  Связаться с продавцом",
+            "payload": f"contact:{listing_id}",
+        }
+    return {
+        "type": "inline_keyboard",
+        "payload": {"buttons": [
+            [contact_button],
+            [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
+        ]},
+    }
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -1006,10 +1031,8 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         return
 
     photos = get_listing_photos(listing_id)
-    kb = inline_kb([
-        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
-        [("🚩 Пожаловаться", f"report:{listing_id}")],
-    ])
+    seller = get_user(listing["seller_id"])
+    kb = _listing_post_keyboard(listing, (seller or {}).get("username"))
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(

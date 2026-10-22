@@ -69,6 +69,16 @@ def photos_to_attachments(photos: list) -> list[dict]:
     return result
 
 
+def seller_profile_link(username: Optional[str]) -> str:
+    """Ссылка на личный чат с человеком в MAX (если известен его @username).
+
+    Переписку покупателя и продавца лучше вести напрямую: бот не может удалять
+    сообщения пользователя, и через него в чате копились бы огромные истории.
+    """
+    name = (username or "").strip().lstrip("@")
+    return f"https://max.ru/{name}" if name else ""
+
+
 def fmt_price(price) -> str:
     if price in (0, None):
         return "Бесплатно"

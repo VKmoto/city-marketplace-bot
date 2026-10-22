@@ -14,6 +14,7 @@ from models import (
     get_category_path,
     get_category_descendants,
     get_channel,
+    get_user,
     get_listing,
     get_listing_photos,
     get_listing_channel_ids,
@@ -47,6 +48,7 @@ from utils.common import (
     edit,
     render,
     replace_screen,
+    seller_profile_link,
     truncate,
 )
 
@@ -217,7 +219,8 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"
 
-    kb = kb_catalog_listing(listing_id)
+    seller = get_user(listing["seller_id"])
+    kb = kb_catalog_listing(listing_id, seller_profile_link((seller or {}).get("username")))
     attachments = photos_to_attachments(photos) + [kb]
 
     await render(user_id, api, msg_id, text, attachments=attachments)
@@ -367,6 +370,22 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.update_data(user_id, page=page)
         await _render_list_screen(user_id, api, msg_id)
+        return
+
+    # === К ПРЕДЫДУЩЕМУ СПИСКУ ===
+    if payload == "back_to_list":
+        # Контекст каталога мог потеряться (например, пришли из отмены жалобы):
+        # тогда возвращаемся на шаг назад, а не «в никуда»
+        if data.get("city_channel_id") and (data.get("subcategory_id") or data.get("category_id")):
+            fsm.set_state(user_id, S.BUYER_LIST)
+            await _render_list_screen(user_id, api, msg_id)
+        elif data.get("city_channel_id"):
+            fsm.set_state(user_id, S.BUYER_CATEGORY)
+            await _render_category_screen(user_id, api, msg_id)
+        else:
+            await _warn_and_menu(
+                user_id, api, msg_id, "Каталог закрылся — выбери раздел заново."
+            )
         return
 
     # === КАРТОЧКА ИЗ СПИСКА ===
