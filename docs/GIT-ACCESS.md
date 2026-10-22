@@ -83,3 +83,23 @@ git push origin main       # отправить, когда всё устраи�
 Если что-то не нравится — правки можно внести и закоммитить заново
 (`git commit --amend`) либо откатить (`git reset --soft HEAD~1`) и оставить
 изменения в рабочей копии.
+
+## Если git ругается «cannot spawn less»
+
+В комплекте MinGit нет `less`, поэтому по умолчанию пейджер не запускается:
+
+```
+error: cannot spawn less: No such file or directory
+fatal: unable to execute pager 'less'
+```
+
+Для этого проекта пейджер уже переключён на `cat` (`core.pager` в `.git/config`),
+поэтому `git show` и `git log` печатают вывод сразу. Чтобы так было во всех
+репозиториях, выполните один раз в своём PowerShell:
+
+```powershell
+git config --global core.pager cat
+```
+
+Другие варианты: `git --no-pager show` (не использовать пейджер разово) или
+`git show | more` (постранично средствами Windows).
