@@ -51,8 +51,6 @@ from models import (
     get_stats_global,
     get_stats_for_channel,
     get_listing_photos,
-    get_any_listing_photo,
-    get_last_listing,
     approve_listing_in_channel,
     release_listing_claim,
     claim_listing_for_channel,
@@ -291,46 +289,6 @@ async def offer_new_channel(
     )
 
 
-async def _republish_header(
-    api: MaxAPI, admin_id: int, msg_id: Optional[str], channel_id: int
-) -> None:
-    """Публикует и закрепляет шапку канала заново.
-
-    Нужно, чтобы обновить шапку в уже добавленных каналах: кнопки теперь ведут
-    прямо в бота, а старые (колбэки) показывали «всплывающее сообщение».
-    """
-    bot_url = ""
-    try:
-        bot_url = await api.bot_link()
-    except Exception:
-        logger.exception("Не удалось получить ссылку на бота")
-    try:
-        resp = await api.publish_channel_header(channel_id, kb_channel_header(bot_url))
-    except Exception:
-        logger.exception("Не удалось опубликовать шапку в канал %s", channel_id)
-        await notify.send_warning(api, admin_id, "⚠️  Не удалось опубликовать шапку.")
-        return
-    if isinstance(resp, dict) and "error" in resp:
-        await notify.send_warning(
-            api, admin_id,
-            f"⚠️  Шапку опубликовать не удалось ({resp.get('error')}).\n"
-            "Проверь, что бот — администратор канала.",
-        )
-        return
-    header_mid = extract_message_id(resp)
-    pinned = False
-    if header_mid:
-        pin_resp = await api.pin_message(channel_id, header_mid, notify=False)
-        pinned = isinstance(pin_resp, dict) and "error" not in pin_resp \
-            and pin_resp.get("success") is not False
-    await notify.send_warning(
-        api, admin_id,
-        "✅ Шапка обновлена и закреплена. Кнопки в ней ведут прямо в бота."
-        if pinned else
-        "✅ Шапка опубликована, но закрепить не удалось — проверь права бота.",
-    )
-
-
 def _listing_post_keyboard(
     listing: dict, report_link: str = "", similar_link: str = ""
 ) -> dict:
@@ -358,100 +316,6 @@ def _listing_post_keyboard(
         "type": "inline_keyboard",
         "payload": {"buttons": [[similar_button], [report_button]]},
     }
-
-
-async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] = None) -> None:
-    """Перебирает варианты клавиатур и показывает, какие MAX принимает.
-
-    Нужна, потому что кнопки-ссылки в шапке канала работают, а в посте объявления
-    MAX отвечает 400 «Must have only http/https links format in buttons». Тест
-    отправляет короткие сообщения с разными клавиатурами и сообщает результат.
-    """
-    bot = ""
-    try:
-        bot = await api.get_username()
-    except Exception:
-        logger.exception("Не удалось определить username бота")
-    photo = None
-    try:
-        photo = get_any_listing_photo()
-    except Exception:
-        logger.exception("Не удалось взять фото для теста")
-    link_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
-        {"type": "link", "text": "Ссылка", "url": f"https://max.ru/{bot}"},
-    ]]}}
-    # Ссылка на реального продавца — главный подозреваемый в прошлых сбоях
-    seller = None
-    try:
-        last = get_last_listing()
-        if last:
-            seller = get_user(last["seller_id"])
-    except Exception:
-        logger.exception("Не удалось взять продавца для теста")
-    seller_name = (seller or {}).get("username")
-    seller_link = seller_profile_link(seller_name)
-    seller_kb = None
-    if seller_link:
-        seller_kb = {"type": "inline_keyboard", "payload": {"buttons": [
-            [{"type": "link", "text": "Написать продавцу", "url": seller_link}],
-            [{"type": "callback", "text": "Пожаловаться", "payload": "test_cb"}],
-        ]}}
-    deep_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
-        {"type": "link", "text": "Ссылка + start", "url": f"https://max.ru/{bot}?start=test"},
-    ]]}}
-    mixed_kb = {"type": "inline_keyboard", "payload": {"buttons": [
-        [{"type": "link", "text": "Ссылка", "url": f"https://max.ru/{bot}"}],
-        [{"type": "callback", "text": "Кнопка", "payload": "test_cb"}],
-    ]}}
-    external_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
-        {"type": "link", "text": "Внешняя ссылка", "url": "https://example.com"},
-    ]]}}
-    callback_kb = inline_kb([[("Кнопка", "test_cb")]])
-
-    variants = [
-        ("ссылка на бота", link_kb, []),
-        ("ссылка + start", deep_kb, []),
-        ("ссылка + колбэк", mixed_kb, []),
-        ("внешняя ссылка", external_kb, []),
-        ("только колбэк", callback_kb, []),
-    ]
-    if photo:
-        variants.append(("ссылка + фото", link_kb, [photo]))
-        variants.append(("колбэк + фото", callback_kb, [photo]))
-    if seller_kb:
-        variants.append(("ссылка на продавца " + seller_link, seller_kb, []))
-    else:
-        variants.append((f"ссылка на продавца: username={seller_name!r} нет", callback_kb, []))
-
-    target = {"chat_id": channel_id} if channel_id else {"user_id": user_id}
-    lines: list[str] = []
-    for name, kb, photos in variants:
-        try:
-            resp = await api.send_message(
-                text=f"🧪 Тест кнопок: {name}",
-                attachments=photos_to_attachments(photos) + [kb],
-                **target,
-            )
-        except Exception as exc:
-            lines.append(f"❌ {name}: исключение {exc}")
-            continue
-        error = resp.get("error") if isinstance(resp, dict) else None
-        if error:
-            lines.append(f"❌ {name}: {error}")
-            continue
-        lines.append(f"✅ {name}")
-        mid = extract_message_id(resp)
-        if mid:
-            try:
-                await api.delete_message(mid)
-            except Exception:
-                logger.debug("Тестовое сообщение %s не удалилось", mid)
-
-    where = f"канал {channel_id}" if channel_id else "личка"
-    await notify.send_warning(
-        api, user_id,
-        f"🧪 Проверка кнопок ({where}):\n" + "\n".join(lines),
-    )
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -564,20 +428,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
-    if payload == "admin_kb_test" or payload.startswith("admin_kb_test_ch:"):
-        # Диагностика кнопок: какие клавиатуры MAX принимает в личке и в канале
-        ch_id = _int_tail(payload) if payload.startswith("admin_kb_test_ch:") else None
-        await _run_button_test(api, user_id, ch_id)
-        if ch_id:
-            await _render_channel_card(user_id, api, msg_id, ch_id)
-        return
-
     if payload.startswith("admin_ch_header:"):
-        ch_id = _int_tail(payload)
-        if ch_id is None:
-            return
-        await _republish_header(api, user_id, msg_id, ch_id)
-        await _render_channel_card(user_id, api, msg_id, ch_id)
+        # Кнопка убрана из карточки канала: шапка публикуется при добавлении канала
         return
 
     if payload.startswith("admin_ch_ren:"):

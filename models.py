@@ -417,29 +417,6 @@ def add_listing_photo(listing_id: int, payload, sort_order: int) -> None:
         )
 
 
-def get_last_listing() -> Optional[dict]:
-    """Последнее объявление — нужно диагностике кнопок."""
-    with db_cursor() as cur:
-        cur.execute("SELECT * FROM listings ORDER BY listing_id DESC LIMIT 1")
-        return cur.fetchone()
-
-
-def get_any_listing_photo():
-    """Любой сохранённый payload фото — для диагностики вложений."""
-    with db_cursor() as cur:
-        cur.execute("SELECT file_id FROM listing_photos ORDER BY photo_id DESC LIMIT 1")
-        row = cur.fetchone()
-    if not row:
-        return None
-    raw = row["file_id"]
-    if isinstance(raw, str) and raw.startswith("{"):
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return None
-    return raw
-
-
 def get_listing_photos(listing_id: int) -> list:
     """Возвращает список payload'ов (строки-токены или словари)."""
     with db_cursor() as cur:
