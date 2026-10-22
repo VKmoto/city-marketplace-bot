@@ -50,6 +50,7 @@ from models import (
     get_stats_global,
     get_stats_for_channel,
     get_listing_photos,
+    get_any_listing_photo,
     approve_listing_in_channel,
     release_listing_claim,
     claim_listing_for_channel,
@@ -326,23 +327,15 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, seller_link: str = "", report_link: str = "") -> dict:
-    """Клавиатура поста в канале.
+def _listing_post_keyboard(listing: dict) -> dict:
+    """Клавиатура поста в канале — только кнопки-действия.
 
-    MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
-    («Must have only http/https links format in buttons»). Поэтому: если знаем и
-    ссылку на продавца, и ссылку-запуск для жалобы — все кнопки ссылки; иначе только
+    MAX на постах в канале отвечает 400 `Must have only http/https links format in
+    buttons` на кнопки типа link (проверено дважды: и в смеси с колбэками, и в
+    клавиатуре только из ссылок). Поэтому ссылки идут в текст поста, а кнопки —
     действия.
     """
     listing_id = listing["listing_id"]
-    if seller_link and report_link:
-        return {
-            "type": "inline_keyboard",
-            "payload": {"buttons": [
-                [{"type": "link", "text": "💬  Написать продавцу", "url": seller_link}],
-                [{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}],
-            ]},
-        }
     return {
         "type": "inline_keyboard",
         "payload": {"buttons": [
@@ -351,6 +344,80 @@ def _listing_post_keyboard(listing: dict, seller_link: str = "", report_link: st
             [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
         ]},
     }
+
+
+async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] = None) -> None:
+    """Перебирает варианты клавиатур и показывает, какие MAX принимает.
+
+    Нужна, потому что кнопки-ссылки в шапке канала работают, а в посте объявления
+    MAX отвечает 400 «Must have only http/https links format in buttons». Тест
+    отправляет короткие сообщения с разными клавиатурами и сообщает результат.
+    """
+    bot = ""
+    try:
+        bot = await api.get_username()
+    except Exception:
+        logger.exception("Не удалось определить username бота")
+    photo = None
+    try:
+        photo = get_any_listing_photo()
+    except Exception:
+        logger.exception("Не удалось взять фото для теста")
+    link_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
+        {"type": "link", "text": "Ссылка", "url": f"https://max.ru/{bot}"},
+    ]]}}
+    deep_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
+        {"type": "link", "text": "Ссылка + start", "url": f"https://max.ru/{bot}?start=test"},
+    ]]}}
+    mixed_kb = {"type": "inline_keyboard", "payload": {"buttons": [
+        [{"type": "link", "text": "Ссылка", "url": f"https://max.ru/{bot}"}],
+        [{"type": "callback", "text": "Кнопка", "payload": "test_cb"}],
+    ]}}
+    external_kb = {"type": "inline_keyboard", "payload": {"buttons": [[
+        {"type": "link", "text": "Внешняя ссылка", "url": "https://example.com"},
+    ]]}}
+    callback_kb = inline_kb([[("Кнопка", "test_cb")]])
+
+    variants = [
+        ("ссылка на бота", link_kb, []),
+        ("ссылка + start", deep_kb, []),
+        ("ссылка + колбэк", mixed_kb, []),
+        ("внешняя ссылка", external_kb, []),
+        ("только колбэк", callback_kb, []),
+    ]
+    if photo:
+        variants.append(("ссылка + фото", link_kb, [photo]))
+        variants.append(("колбэк + фото", callback_kb, [photo]))
+
+    target = {"chat_id": channel_id} if channel_id else {"user_id": user_id}
+    lines: list[str] = []
+    for name, kb, photos in variants:
+        try:
+            resp = await api.send_message(
+                text=f"🧪 Тест кнопок: {name}",
+                attachments=photos_to_attachments(photos) + [kb],
+                **target,
+            )
+        except Exception as exc:
+            lines.append(f"❌ {name}: исключение {exc}")
+            continue
+        error = resp.get("error") if isinstance(resp, dict) else None
+        if error:
+            lines.append(f"❌ {name}: {error}")
+            continue
+        lines.append(f"✅ {name}")
+        mid = extract_message_id(resp)
+        if mid:
+            try:
+                await api.delete_message(mid)
+            except Exception:
+                logger.debug("Тестовое сообщение %s не удалилось", mid)
+
+    where = f"канал {channel_id}" if channel_id else "личка"
+    await notify.send_warning(
+        api, user_id,
+        f"🧪 Проверка кнопок ({where}):\n" + "\n".join(lines),
+    )
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -460,6 +527,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 audit.ACTION_CHANNEL_PAUSE if paused else audit.ACTION_CHANNEL_UNPAUSE,
                 "channel", ch_id, ch_id,
             )
+            await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if payload == "admin_kb_test" or payload.startswith("admin_kb_test_ch:"):
+        # Диагностика кнопок: какие клавиатуры MAX принимает в личке и в канале
+        ch_id = _int_tail(payload) if payload.startswith("admin_kb_test_ch:") else None
+        await _run_button_test(api, user_id, ch_id)
+        if ch_id:
             await _render_channel_card(user_id, api, msg_id, ch_id)
         return
 
@@ -1037,9 +1112,7 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     photos = get_listing_photos(listing_id)
     seller = get_user(listing["seller_id"])
     seller_link = seller_profile_link((seller or {}).get("username"))
-    # Ссылка-жалоба тоже ссылка: «Пожаловаться» открывает бота и сразу причины жалобы
-    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
-    kb = _listing_post_keyboard(listing, seller_link, report_link)
+    kb = _listing_post_keyboard(listing)
     attachments = photos_to_attachments(photos) + [kb]
 
     resp = await api.send_message(

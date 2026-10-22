@@ -329,6 +329,7 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     return inline_kb([
         [(toggle, f"admin_ch_toggle:{channel_id}")],
         [("🔄 Обновить шапку", f"admin_ch_header:{channel_id}")],
+        [("🧪 Тест кнопок", f"admin_kb_test_ch:{channel_id}")],
         [("✏️  Переименовать", f"admin_ch_ren:{channel_id}")],
         [("👑 Владелец канала", f"admin_ch_owner:{channel_id}")],
         [("🗑 Удалить", f"admin_ch_del:{channel_id}")],
@@ -344,23 +345,13 @@ def kb_stats() -> dict:
     ])
 
 
-def kb_catalog_listing(
-    listing_id: int, seller_link: str = "", report_link: str = ""
-) -> dict:
+def kb_catalog_listing(listing_id: int) -> dict:
     """Карточка в каталоге.
 
-    MAX отклоняет клавиатуру, где кнопки-ссылки смешаны с кнопками-действиями
-    («Must have only http/https links format in buttons»). Поэтому либо все кнопки
-    ссылки (продавец + жалоба через запуск бота), либо все колбэки.
+    Только кнопки-действия: MAX отвечает 400 `Must have only http/https links format
+    in buttons` на кнопки-ссылки в постах каналов, поэтому ссылка на продавца идёт
+    строкой в тексте карточки.
     """
-    if seller_link and report_link:
-        return {
-            "type": "inline_keyboard",
-            "payload": {"buttons": [
-                [{"type": "link", "text": "💬  Написать продавцу", "url": seller_link}],
-                [{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}],
-            ]},
-        }
     return inline_kb([
         [("💬  Связаться с продавцом", f"contact:{listing_id}")],
         [("🚩 Пожаловаться", f"report:{listing_id}")],
