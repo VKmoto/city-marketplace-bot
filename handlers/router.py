@@ -135,6 +135,15 @@ async def handle_callback(callback: dict, api) -> None:
 
 
 async def handle_message(message: dict, api) -> None:
+    """Текст или медиа от пользователя: эфемерные сообщения чистим и здесь."""
+    sender = message.get("sender") or {}
+    user_id = sender.get("user_id")
+    if user_id:
+        try:
+            from handlers import menu
+            await menu.cleanup_service_messages(api, user_id)
+        except Exception:
+            logger.exception("Не удалось убрать сервисные сообщения")
     sender = message.get("sender") or {}
     user_id = sender.get("user_id")
     if not user_id:

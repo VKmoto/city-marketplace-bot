@@ -289,6 +289,14 @@ async def replace_screen(
     _, _, live_id = fsm.get_state(user_id)
     old_id = old_msg_id or live_id
     if reset:
+        # reset=true сбрасывает состояние, а вместе с ним и список эфемерных плашек —
+        # поэтому сначала удаляем их, иначе они остаются в чате навсегда
+        try:
+            from utils import notify as notify_mod
+
+            await notify_mod.purge_service_messages(api, user_id)
+        except Exception:
+            logger.debug("Не удалось убрать сервисные сообщения перед сбросом экрана")
         fsm.clear(user_id)
 
     new_id = await send_new(user_id, api, text, keyboard, attachments)

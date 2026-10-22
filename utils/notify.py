@@ -25,6 +25,27 @@ def channel_label(channel_id: int) -> str:
         return str(channel_id)
 
 
+async def purge_service_messages(api: MaxAPI, user_id: int) -> None:
+    """Удаляет ранее присланные эфемерные сообщения пользователя.
+
+    Общее правило для всех таких сообщений: в чате живёт только последнее. Раньше
+    плашки копились, пока пользователь не нажмёт кнопку, а из путей без колбэка
+    (переход по ссылке ?start=) они не удалялись вообще.
+    """
+    from utils import fsm
+
+    try:
+        pending = fsm.pop_service_msgs(user_id)
+    except Exception:
+        logger.exception("Не удалось получить сервисные сообщения %s", user_id)
+        return
+    for mid in pending:
+        try:
+            await api.delete_message(mid)
+        except Exception:
+            logger.debug("Сервисное сообщение %s уже недоступно", mid)
+
+
 async def send_service(
     api: MaxAPI,
     user_id: int,
@@ -34,12 +55,13 @@ async def send_service(
     """Отправляет сервисное сообщение: с кнопкой «ОК» и автоудалением.
 
     Возвращает True, если сообщение ушло. Сервисные сообщения (сводки, уведомления)
-    «эфемерные»: они удаляются по «ОК» и при следующем действии пользователя,
-    поэтому не копятся в чате.
+    «эфемерные»: они удаляются по «ОК», при следующем действии пользователя и когда
+    приходит следующее такое сообщение.
     """
     from utils import fsm
     from utils.common import extract_message_id
 
+    await purge_service_messages(api, user_id)
     if keyboard is None:
         from keyboards import kb_dismiss
 
@@ -61,12 +83,14 @@ async def send_service(
 async def send_warning(api: MaxAPI, user_id: int, text: str) -> bool:
     """Предупреждение — отдельным сообщением БЕЗ кнопок.
 
-    Такие сообщения не заменяют собой меню и не мешают навигации: они висят ниже
-    и удаляются при следующем нажатии любой кнопки (см. `fsm.add_service_msg`).
+    Такие сообщения не заменяют собой меню и не мешают навигации: в чате живёт только
+    последнее предупреждение, а предыдущее удаляется при отправке нового или при
+    следующем нажатии кнопки (см. `fsm.add_service_msg`).
     """
     from utils import fsm
     from utils.common import extract_message_id
 
+    await purge_service_messages(api, user_id)
     try:
         resp = await api.send_message(user_id=user_id, text=text)
     except Exception:
