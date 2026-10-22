@@ -246,6 +246,26 @@ async def on_startup(app: web.Application) -> None:
         )
 
     _start_background_tasks()
+    await _notify_admin_on_start(api)
+
+
+async def _notify_admin_on_start(api: MaxAPI) -> None:
+    """Присылает админу меню при старте.
+
+    После очистки чата у него не остаётся ни приглашения, ни кнопок, а событие
+    «Начать» придёт только если он сам нажмёт кнопку в профиле бота.
+    """
+    if not ADMIN_USER_ID:
+        return
+    try:
+        from handlers import menu
+        await menu.send_main_menu(
+            ADMIN_USER_ID, api,
+            f"♻️  Бот перезапущен (версия {APP_VERSION}).\n\n{menu.MENU_PROMPT}",
+            reset=True,
+        )
+    except Exception:
+        logger.exception("Не удалось отправить меню администратору при старте")
 
 
 def _grant_admin_role(user_id: int) -> None:

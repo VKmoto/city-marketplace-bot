@@ -1,13 +1,28 @@
-"""Главное меню в личке. Показывается при bot_started."""
+"""Главное меню в личке: приветствие, возврат в меню и текст вне сценария.
+
+Меню показывается тремя путями, чтобы после очистки чата или перезапуска бота
+пользователь не оставался без кнопок:
+
+- событие «Начать» (`bot_started`) — приветствие;
+- команда в чате: `/start`, `start`, `меню`, `начать`, `старт`;
+- любое сообщение вне сценария (FSM в состоянии idle) — «не понял, вот меню».
+"""
 import logging
+
 from config import ADMIN_USER_ID
 from max_api import MaxAPI
 from models import is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
 from utils.common import render, send_new
+from utils.fsm import S
 
 logger = logging.getLogger("bot.menu")
+
+GREETING = "👋  Привет! Я бот городской барахолки.\nВыбери, что хочешь сделать:"
+MENU_PROMPT = "Выбери раздел:"
+# Команды, которые всегда возвращают в меню и сбрасывают текущий сценарий
+MENU_COMMANDS = {"start", "menu", "меню", "начать", "старт", "привет", "hi", "hello"}
 
 
 def _roles(user_id: int) -> tuple[bool, bool]:
@@ -27,21 +42,43 @@ def _menu_keyboard(user_id: int) -> dict:
     return kb_main_menu(is_admin=is_adm, is_moderator=is_mod)
 
 
+def is_menu_command(text: str) -> bool:
+    """Текст — команда «покажи меню» (например, /start или «меню»)?"""
+    return (text or "").strip().lower().lstrip("/") in MENU_COMMANDS
+
+
+async def send_main_menu(
+    user_id: int, api: MaxAPI, text: str = MENU_PROMPT, reset: bool = False
+) -> None:
+    """Присылает главное меню новым сообщением и запоминает его mid."""
+    if reset:
+        fsm.clear(user_id)
+    new_id = await send_new(user_id, api, text, _menu_keyboard(user_id))
+    if new_id:
+        fsm.set_msg_id(user_id, new_id)
+
+
 async def on_bot_started(update: dict, api: MaxAPI) -> None:
     """Пользователь нажал «Начать» в профиле бота."""
     user = update.get("user") or {}
     user_id = user.get("user_id")
     if not user_id:
         return
-    fsm.clear(user_id)
-    # Запоминаем mid меню: дальше экраны редактируют это же сообщение, а не плодят новые.
-    new_id = await send_new(
-        user_id, api,
-        "👋  Привет! Я бот городской барахолки.\nВыбери, что хочешь сделать:",
-        _menu_keyboard(user_id),
-    )
-    if new_id:
-        fsm.set_msg_id(user_id, new_id)
+    await send_main_menu(user_id, api, GREETING, reset=True)
+
+
+async def on_text(user_id: int, api: MaxAPI, text: str, state: str) -> bool:
+    """Текст вне сценария: показываем меню, чтобы было чем продолжить.
+
+    Возвращает True, если ответили пользователю.
+    """
+    if is_menu_command(text):
+        await send_main_menu(user_id, api, "🔄  Начнём заново.\n\n" + MENU_PROMPT, reset=True)
+        return True
+    if state == S.IDLE:
+        await send_main_menu(user_id, api, "Не понял сообщение — вот меню.\n\n" + MENU_PROMPT)
+        return True
+    return False
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:

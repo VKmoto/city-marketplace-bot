@@ -179,6 +179,19 @@ async def handle_message(message: dict, api) -> None:
             logger.exception("Ошибка в admin/moderator on_message")
         return
 
+    body = message.get("body") or {}
+    text = (body.get("text") or "").strip()
+
+    # Команда «покажи меню» работает из любого состояния и раньше ретрансляции:
+    # /start не должен улетать покупателю как ответ продавца.
+    try:
+        from handlers import menu
+        if menu.is_menu_command(text):
+            await menu.on_text(user_id, api, text, state)
+            return
+    except Exception:
+        logger.exception("Ошибка в обработке команды меню")
+
     # Fallback: ретрансляция ответа продавца покупателю
     try:
         from handlers import relay
@@ -186,5 +199,14 @@ async def handle_message(message: dict, api) -> None:
             return
     except Exception:
         logger.exception("Ошибка в relay")
+
+    # Текст вне сценария: показываем меню, чтобы было чем продолжить. Без этого
+    # после очистки чата или перезапуска бота пользователь оставался без кнопок.
+    try:
+        from handlers import menu
+        if await menu.on_text(user_id, api, text, state):
+            return
+    except Exception:
+        logger.exception("Ошибка в menu.on_text")
 
     logger.debug("Текст вне FSM от %s", user_id)
