@@ -78,6 +78,73 @@ def test_unknown_payload_ignored(monkeypatch):
     assert calls == []
 
 
+# ==================== Кнопка «Назад» на экранах без FSM-состояния ====================
+
+def test_back_on_admin_audit_returns_to_admin(monkeypatch):
+    """Журнал действий состояние не ставит (idle) — back всё равно должен идти в admin."""
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    _run(router.handle_callback(_cb("admin_audit"), api=None))   # открыли журнал
+    calls.clear()
+    _run(router.handle_callback(_cb("back"), api=None))          # нажали «Назад»
+    assert calls and calls[0][0] == "handlers.admin", (
+        "back с журнала уходил в seller, где для idle ничего не делал"
+    )
+
+
+def test_routed_payload_remembers_screen(monkeypatch):
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    _run(router.handle_callback(_cb("admin_stats"), api=None))
+    assert fsm.get_state(1)[1].get("screen") == "admin"
+
+
+def test_back_uses_screen_for_buyer_screens(monkeypatch):
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    _run(router.handle_callback(_cb("buyer_catalog"), api=None))
+    calls.clear()
+    _run(router.handle_callback(_cb("back"), api=None))
+    assert calls and calls[0][0] == "handlers.buyer"
+
+
+def test_back_uses_screen_for_moderator_screens(monkeypatch):
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    _run(router.handle_callback(_cb("mod_channels"), api=None))
+    calls.clear()
+    _run(router.handle_callback(_cb("back"), api=None))
+    assert calls and calls[0][0] == "handlers.moderator"
+
+
+def test_back_on_menu_screen_goes_to_menu(monkeypatch):
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    _run(router.handle_callback(_cb("start_menu"), api=None))
+    calls.clear()
+    _run(router.handle_callback(_cb("back"), api=None))
+    assert calls and calls[0][0] == "handlers.menu"
+
+
+def test_back_falls_back_to_state_without_screen(monkeypatch):
+    """Старые сессии без метки экрана продолжают работать по состоянию FSM."""
+    calls = []
+    _capture_handler_routes(monkeypatch, calls)
+    fsm.set_state(1, S.SELLER_TITLE)
+    _run(router.handle_callback(_cb("back"), api=None))
+    assert calls and calls[0][0] == "handlers.seller"
+    fsm.clear(1)
+
+
+def test_module_by_state_mapping():
+    assert router.module_by_state(S.ADMIN_CAT_ADD) == "admin"
+    assert router.module_by_state(S.MOD_PAUSE_REASON) == "moderator"
+    assert router.module_by_state(S.BUYER_CITY) == "buyer"
+    assert router.module_by_state(S.SELLER_TITLE) == "seller"
+    # без состояния и метки экрана — главное меню, а не «тишина» в seller
+    assert router.module_by_state(S.IDLE) == "menu"
+
+
 # ==================== Клавиатуры: лимиты MAX ====================
 
 def _check_limits(kb):

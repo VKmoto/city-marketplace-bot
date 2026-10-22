@@ -50,6 +50,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     user_id = user.get("user_id")
     if not user_id:
         return
-    if payload == "start_menu":
+    if payload in ("start_menu", "back"):
+        # "back" на экране главного меню просто перерисовывает меню
         _, _, msg_id = fsm.get_state(user_id)
         await render(user_id, api, msg_id, "Выбери раздел:", _menu_keyboard(user_id))

@@ -45,6 +45,24 @@ CALLBACK_ROUTES = [
     ("stats_", "admin"),
 ]
 
+# Модули, которые могут «владеть» экраном — по ним кнопка back выбирает обработчик.
+KNOWN_MODULES = {"menu", "seller", "buyer", "moderator", "admin"}
+
+
+def module_by_state(state: str) -> str:
+    """Резервный выбор модуля для back, если экран ещё не запомнен."""
+    if state.startswith("admin_") or state == "admin_moderating":
+        return "admin"
+    if state.startswith("mod_") or state == "mod_moderating":
+        return "moderator"
+    if state.startswith("buyer_"):
+        return "buyer"
+    if state.startswith("seller_"):
+        return "seller"
+    # Ни состояния, ни метки экрана: безопаснее показать главное меню,
+    # чем уйти в seller и не ответить пользователю вовсе.
+    return "menu"
+
 
 def _safe_upsert_user(user_id: int, user_obj: dict) -> None:
     try:
@@ -63,19 +81,16 @@ async def handle_callback(callback: dict, api) -> None:
 
     _safe_upsert_user(user_id, user)
 
-    state, _, _ = fsm.get_state(user_id)
+    state, data, _ = fsm.get_state(user_id)
 
-    # Универсальная кнопка "back" — роутим по текущему FSM-состоянию,
-    # иначе back на экранах админа/модератора уходит в seller/buyer.
+    # Универсальная кнопка "back" — возвращаем в тот модуль, который нарисовал
+    # текущий экран. Состояния FSM для этого мало: у экранов админки (журнал,
+    # статистика, жалобы, платежи) состояние остаётся idle, и back уходил в seller,
+    # где для idle ничего не делал — кнопка «не работала».
     if payload == "back":
-        if state.startswith("admin_") or state == "admin_moderating":
-            module_name = "admin"
-        elif state.startswith("mod_") or state == "mod_moderating":
-            module_name = "moderator"
-        elif state.startswith("buyer_"):
-            module_name = "buyer"
-        else:
-            module_name = "seller"
+        module_name = str(data.get("screen") or "")
+        if module_name not in KNOWN_MODULES:
+            module_name = module_by_state(state)
         try:
             module = import_module(f"handlers.{module_name}")
             await module.on_callback(callback, api)
@@ -93,6 +108,13 @@ async def handle_callback(callback: dict, api) -> None:
     if handler_name is None:
         logger.debug("Неизвестный callback payload: %s", payload)
         return
+
+    # Запоминаем, чей экран сейчас перед пользователем: по этой метке кнопка
+    # "back" вернёт его в нужный модуль, даже если состояние FSM осталось idle.
+    try:
+        fsm.update_data(user_id, screen=handler_name)
+    except Exception:
+        logger.exception("Не удалось запомнить экран пользователя %s", user_id)
 
     try:
         module = import_module(f"handlers.{handler_name}")
