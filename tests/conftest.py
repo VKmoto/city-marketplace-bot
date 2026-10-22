@@ -26,6 +26,9 @@ import pytest  # noqa: E402
 @pytest.fixture(autouse=True)
 def fake_redis(monkeypatch):
     """Подменяет Redis-клиентов в fsm и rate_limiter на fakeredis."""
+    # между тестами чистим резервное хранилище в памяти и предохранитель Redis
+    fsm.reset_memory()
+    rate_limiter.reset_memory()
     client = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(fsm, "get_client", lambda: client)
     monkeypatch.setattr(rate_limiter, "get_redis", lambda: client)

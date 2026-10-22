@@ -238,8 +238,13 @@ def main() -> int:
     pg_ok = bool(pg) and check_dns(pg) and check_tcp(pg) and check_postgres(pg)
 
     print("\n=== Redis ===")
-    rd = parse("REDIS_URL", ("redis", "redis+sentinel"))
-    rd_ok = bool(rd) and check_dns(rd) and check_tcp(rd) and check_redis(rd)
+    if not (os.getenv("REDIS_URL") or "").strip():
+        print("[1] REDIS_URL не задан — состояния FSM и счётчики хранятся в памяти процесса")
+        print("    (допустимый режим для одного контейнера)")
+        rd_ok = True
+    else:
+        rd = parse("REDIS_URL", ("redis", "rediss"))
+        rd_ok = bool(rd) and check_dns(rd) and check_tcp(rd) and check_redis(rd)
 
     max_ok = check_max_api()
 

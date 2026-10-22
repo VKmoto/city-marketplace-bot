@@ -1,17 +1,31 @@
-"""
-Redis-based FSM storage для сценариев MAX-бота.
-Ключ: fsm:{user_id} → hash { state, data, msg_id }
-TTL: 1 час бездействия.
+"""Хранилище состояний FSM для сценариев MAX-бота.
+
+Основное хранилище — Redis: ключ `fsm:{user_id}` → hash `{state, data, msg_id}`,
+TTL — час бездействия.
+
+Если Redis недоступен (или `REDIS_URL` пуст), состояния автоматически хранятся
+в памяти процесса: бот продолжает работать. Ограничения резервного режима:
+состояния не переживают перезапуск и не разделяются между репликами — для одного
+контейнера этого достаточно.
 """
 import json
 import logging
+import threading
+import time
 from typing import Any, Optional
+
 import redis
+
 from config import REDIS_URL
+from utils import redis_guard
 
 logger = logging.getLogger("bot.fsm")
 _client: Optional[redis.Redis] = None
 FSM_TTL = 3600
+
+# Резервное хранилище: {ключ: {"data": {...}, "expires": момент истечения}}
+_memory: dict[str, dict[str, Any]] = {}
+_memory_lock = threading.Lock()
 
 
 def get_client() -> redis.Redis:
@@ -19,6 +33,18 @@ def get_client() -> redis.Redis:
     if _client is None:
         _client = redis.from_url(REDIS_URL, decode_responses=True)
     return _client
+
+
+def storage_status() -> str:
+    """Чем реально пользуемся — печатается в лог при старте."""
+    return redis_guard.status(lambda: get_client().ping())
+
+
+def reset_memory() -> None:
+    """Очищает резервное хранилище и предохранитель (используется в тестах)."""
+    with _memory_lock:
+        _memory.clear()
+    redis_guard.reset()
 
 
 class S:
@@ -63,11 +89,40 @@ class S:
     MOD_TEAM_ADD = "mod_team_add"
 
 
-def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:
-    """Возвращает (state, data, msg_id). msg_id — строка Message.body.mid из MAX API."""
-    c = get_client()
-    key = f"fsm:{user_id}"
-    data = c.hgetall(key)
+# ==================== Резервное хранилище в памяти ====================
+
+def _mem_read_locked(key: str) -> dict[str, str]:
+    """Данные ключа, если он не истёк. Вызывать под замком."""
+    item = _memory.get(key)
+    if item is None:
+        return {}
+    if item["expires"] < time.time():
+        _memory.pop(key, None)
+        return {}
+    return dict(item["data"])
+
+
+def _mem_read(key: str) -> dict[str, str]:
+    with _memory_lock:
+        return _mem_read_locked(key)
+
+
+def _mem_write(key: str, updates: dict[str, str]) -> None:
+    with _memory_lock:
+        data = _mem_read_locked(key)
+        data.update(updates)
+        _memory[key] = {"data": data, "expires": time.time() + FSM_TTL}
+
+
+def _mem_delete(key: str) -> None:
+    with _memory_lock:
+        _memory.pop(key, None)
+
+
+# ==================== Разбор и сериализация ====================
+
+def _parse(data: dict) -> tuple[str, dict, Optional[str]]:
+    """Приводит hash/словарь к (state, data, msg_id)."""
     if not data:
         return S.IDLE, {}, None
     state = data.get("state", S.IDLE)
@@ -76,48 +131,93 @@ def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:
     except Exception:
         payload = {}
     raw_mid = data.get("msg_id")
-    msg_id = str(raw_mid) if raw_mid else None
-    return state, payload, msg_id
+    return state, payload, (str(raw_mid) if raw_mid else None)
 
 
-def set_state(user_id: int, state: str, msg_id: Optional[str] = None, **kwargs) -> None:
-    """Устанавливает состояние и обновляет data (merge)."""
-    c = get_client()
-    key = f"fsm:{user_id}"
-    pipe = c.pipeline()
-    pipe.hset(key, "state", state)
-    current = c.hget(key, "data")
+def _merge_json(current: Optional[str], kwargs: dict) -> str:
     try:
         data = json.loads(current) if current else {}
     except Exception:
         data = {}
     data.update(kwargs)
-    pipe.hset(key, "data", json.dumps(data))
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _redis_set_state(key: str, state: str, msg_id: Optional[str], kwargs: dict) -> None:
+    c = get_client()
+    pipe = c.pipeline()
+    pipe.hset(key, "state", state)
+    current = c.hget(key, "data")
+    pipe.hset(key, "data", _merge_json(current, kwargs))
     if msg_id is not None:
         pipe.hset(key, "msg_id", str(msg_id))
     pipe.expire(key, FSM_TTL)
     pipe.execute()
 
 
+# ==================== Публичный API ====================
+
+def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:
+    """Возвращает (state, data, msg_id). msg_id — строка Message.body.mid из MAX API."""
+    key = f"fsm:{user_id}"
+    if redis_guard.ready():
+        try:
+            return _parse(get_client().hgetall(key))
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    return _parse(_mem_read(key))
+
+
+def set_state(user_id: int, state: str, msg_id: Optional[str] = None, **kwargs) -> None:
+    """Устанавливает состояние и обновляет data (merge)."""
+    key = f"fsm:{user_id}"
+    if redis_guard.ready():
+        try:
+            _redis_set_state(key, state, msg_id, kwargs)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    updates = {"state": state, "data": _merge_json(_mem_read(key).get("data"), kwargs)}
+    if msg_id is not None:
+        updates["msg_id"] = str(msg_id)
+    _mem_write(key, updates)
+
+
 def update_data(user_id: int, **kwargs) -> None:
     """Обновляет data без смены состояния."""
-    c = get_client()
     key = f"fsm:{user_id}"
-    current = c.hget(key, "data")
-    try:
-        data = json.loads(current) if current else {}
-    except Exception:
-        data = {}
-    data.update(kwargs)
-    c.hset(key, "data", json.dumps(data))
-    c.expire(key, FSM_TTL)
+    if redis_guard.ready():
+        try:
+            c = get_client()
+            c.hset(key, "data", _merge_json(c.hget(key, "data"), kwargs))
+            c.expire(key, FSM_TTL)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    _mem_write(key, {"data": _merge_json(_mem_read(key).get("data"), kwargs)})
 
 
 def set_msg_id(user_id: int, msg_id) -> None:
-    c = get_client()
-    c.hset(f"fsm:{user_id}", "msg_id", str(msg_id))
-    c.expire(f"fsm:{user_id}", FSM_TTL)
+    """Запоминает id сообщения бота, которое потом редактируется."""
+    key = f"fsm:{user_id}"
+    if redis_guard.ready():
+        try:
+            c = get_client()
+            c.hset(key, "msg_id", str(msg_id))
+            c.expire(key, FSM_TTL)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    _mem_write(key, {"msg_id": str(msg_id)})
 
 
 def clear(user_id: int) -> None:
-    get_client().delete(f"fsm:{user_id}")
+    """Сбрасывает состояние пользователя."""
+    key = f"fsm:{user_id}"
+    if redis_guard.ready():
+        try:
+            get_client().delete(key)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    _mem_delete(key)

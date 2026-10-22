@@ -49,10 +49,11 @@ ADMIN_USER_ID = _env_int("ADMIN_USER_ID", 0)
 _required = {
     "MAX_BOT_TOKEN": BOT_TOKEN,
     "DATABASE_URL": DATABASE_URL,
-    "REDIS_URL": REDIS_URL,
     "WEBHOOK_SECRET": WEBHOOK_SECRET,
     "WEBHOOK_URL": WEBHOOK_URL,
 }
+# REDIS_URL необязателен: без него состояния FSM и счётчики rate-limit хранятся
+# в памяти процесса (бот работает, но состояния не переживут перезапуск).
 _missing = [k for k, v in _required.items() if not v]
 if _missing:
     raise RuntimeError(f"Отсутствуют обязательные переменные окружения: {', '.join(_missing)}")
@@ -94,7 +95,9 @@ _validate_dsn(
     ("postgresql", "postgres"),
     "postgresql://user:password@amvera-<user>-cnpg-<project>-rw:5432/<dbname>",
 )
-_validate_dsn("REDIS_URL", REDIS_URL, ("redis", "rediss"), "redis://:password@host:6379/0")
+# Если REDIS_URL задан — проверяем формат; пустое значение допустимо (память процесса).
+if (REDIS_URL or "").strip():
+    _validate_dsn("REDIS_URL", REDIS_URL, ("redis", "rediss"), "redis://:password@host:6379/0")
 
 # === Бизнес-константы (из ТЗ) ===
 MAX_LISTINGS_PER_SELLER = 5          # лимит активных объявлений на продавца

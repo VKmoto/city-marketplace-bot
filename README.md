@@ -20,10 +20,11 @@ database.py       # пул psycopg2 + схема БД (миграции message_
 models.py         # все SQL-запросы (параметризованные)
 keyboards.py      # inline-клавиатуры (лимиты MAX: 30 рядов, 7 кнопок в ряду)
 handlers/         # router, menu, seller, buyer, moderator, admin, relay
-middlewares/      # проверка секрета вебхука, rate limiter (Redis, sliding window)
-utils/            # fsm (Redis), worker (потоки апдейтов), common (хелперы MAX API),
+middlewares/      # проверка секрета вебхука, rate limiter (Redis или память)
+utils/            # fsm (Redis, с резервом в памяти), redis_guard (работа без Redis),
+                  # worker (потоки апдейтов), common (хелперы MAX API),
                   # notify (уведомления и тихий режим), audit (журнал действий),
-                  # payments (подписи ЮMoney/ЮKassa, продвижение), search_parser
+                  # payments (подписи ЮMoney/ЮKassa), tls, search_parser
 tools/            # check_connections.py — диагностика БД, Redis и TLS до MAX API
 certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
 ```
@@ -146,7 +147,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 209 тестов
+python -m pytest        # 239 тестов
 ```
 
 Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,

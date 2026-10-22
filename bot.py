@@ -26,6 +26,7 @@ from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
+from utils import fsm
 from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
 
@@ -217,6 +218,8 @@ async def dispatch_update(update: dict, api: MaxAPI) -> None:
 async def on_startup(app: web.Application) -> None:
     logger.info("Старт приложения, версия %s...", APP_VERSION)
     init_db()
+    # Видно сразу: Redis или резервное хранение в памяти (бот работает и без Redis)
+    logger.info("Хранилище состояний и счётчиков: %s", fsm.storage_status())
     api = MaxAPI(BOT_TOKEN)
     app["max_api"] = api
 
