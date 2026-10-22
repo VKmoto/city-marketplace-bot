@@ -245,6 +245,11 @@ def init_db() -> None:
             cur.execute("ALTER TABLE listing_photos ALTER COLUMN file_id TYPE TEXT")
             # Ссылка на профиль продавца запоминается один раз и живёт в его карточке
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_link TEXT")
+            # mid живого экрана: после перезапуска бот правит прежнее сообщение,
+            # а не присылает новое (иначе в чате копятся дубли меню)
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_msg_id TEXT"
+            )
             # Контакт, полученный кнопкой «Поделиться контактом»: телефон показываем
             # только кнопкой «Позвонить», в тексте он не дублируется
             cur.execute(

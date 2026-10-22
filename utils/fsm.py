@@ -44,6 +44,7 @@ def reset_memory() -> None:
     """Очищает резервное хранилище и предохранитель (используется в тестах)."""
     with _memory_lock:
         _memory.clear()
+    _restored_from_db.clear()
     redis_guard.reset()
 
 
@@ -157,15 +158,46 @@ def _redis_set_state(key: str, state: str, msg_id: Optional[str], kwargs: dict) 
 
 # ==================== Публичный API ====================
 
+_restored_from_db: set[int] = set()
+
+
+def _db_msg_id(user_id: int) -> Optional[str]:
+    """Последний известный mid экрана из базы (переживает перезапуск).
+
+    Нужен, когда Redis недоступен и состояние живёт в памяти: после деплоя бот иначе
+    не находил свой экран и присылал новое меню — в чате появлялись дубли.
+    """
+    try:
+        from models import get_user_last_msg
+
+        return get_user_last_msg(user_id) or None
+    except Exception:
+        return None
+
+
 def get_state(user_id: int) -> tuple[str, dict, Optional[str]]:
     """Возвращает (state, data, msg_id). msg_id — строка Message.body.mid из MAX API."""
     key = f"fsm:{user_id}"
     if redis_guard.ready():
         try:
-            return _parse(get_client().hgetall(key))
+            state, data, mid = _parse(get_client().hgetall(key))
+            return state, data, mid or _restore_mid(key, user_id)
         except (redis.RedisError, OSError) as exc:
             redis_guard.mark_broken(exc)
-    return _parse(_mem_read(key))
+    state, data, mid = _parse(_mem_read(key))
+    return state, data, mid or _restore_mid(key, user_id)
+
+
+def _restore_mid(key: str, user_id: int) -> Optional[str]:
+    """Один раз за сессию подтягивает mid из базы, чтобы не плодить новые экраны."""
+    if user_id in _restored_from_db:
+        return None
+    _restored_from_db.add(user_id)
+    mid = _db_msg_id(user_id)
+    if mid:
+        _mem_write(key, {"msg_id": mid})
+        return mid
+    return None
 
 
 def set_state(user_id: int, state: str, msg_id: Optional[str] = None, **kwargs) -> None:
@@ -198,8 +230,18 @@ def update_data(user_id: int, **kwargs) -> None:
 
 
 def set_msg_id(user_id: int, msg_id) -> None:
-    """Запоминает id сообщения бота, которое потом редактируется."""
+    """Запоминает id сообщения бота, которое потом редактируется.
+
+    Дублируем в базу: после перезапуска приложения (Redis на Amvera недоступен)
+    состояние в памяти теряется, и без этого бот присылал новое меню вместо правки.
+    """
     key = f"fsm:{user_id}"
+    try:
+        from models import set_user_last_msg
+
+        set_user_last_msg(user_id, str(msg_id))
+    except Exception:
+        pass
     if redis_guard.ready():
         try:
             c = get_client()
@@ -251,6 +293,7 @@ def pop_service_msgs(user_id: int) -> list[str]:
 def clear(user_id: int) -> None:
     """Сбрасывает состояние пользователя."""
     key = f"fsm:{user_id}"
+    _restored_from_db.discard(user_id)
     if redis_guard.ready():
         try:
             get_client().delete(key)

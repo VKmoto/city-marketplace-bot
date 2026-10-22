@@ -43,6 +43,21 @@ def get_user_profile_link(user_id: int) -> str:
     return (row or {}).get("profile_link") or ""
 
 
+def set_user_last_msg(user_id: int, msg_id: str) -> None:
+    """Запоминает mid живого экрана в базе — переживает перезапуск приложения."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE users SET last_msg_id = %s WHERE user_id = %s", (msg_id, user_id)
+        )
+
+
+def get_user_last_msg(user_id: int) -> str:
+    with db_cursor() as cur:
+        cur.execute("SELECT last_msg_id FROM users WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+    return (row or {}).get("last_msg_id") or ""
+
+
 def resolve_user_reference(value: str) -> Optional[int]:
     """Принимает «123», «@username» или «username» и возвращает user_id из базы.
 

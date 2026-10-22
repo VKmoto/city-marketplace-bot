@@ -132,7 +132,8 @@ def test_repeated_start_shows_menu_again(monkeypatch, fake_redis):
 
 # ==================== Перезапуск приложения ====================
 
-def test_startup_sends_menu_to_admin(monkeypatch, fake_redis):
+def test_startup_sends_only_a_toast_not_a_menu(monkeypatch, fake_redis):
+    """При перезапуске бот не должен плодить главное меню."""
     _patch_roles(monkeypatch)
     api = _api("menu-5")
     fsm.clear(ADMIN_USER_ID)
@@ -140,9 +141,11 @@ def test_startup_sends_menu_to_admin(monkeypatch, fake_redis):
     _run(bot_module._notify_admin_on_start(api))
 
     api.send_message.assert_awaited_once()
-    assert api.send_message.await_args.kwargs["user_id"] == ADMIN_USER_ID
-    assert "admin_open" in _labels(api)
-    assert fsm.get_state(ADMIN_USER_ID)[2] == "menu-5"
+    kwargs = api.send_message.await_args.kwargs
+    assert kwargs["user_id"] == ADMIN_USER_ID
+    assert "перезапущен" in kwargs["text"]
+    # без клавиатуры — это плашка, а не меню
+    assert not kwargs.get("attachments")
 
 
 # ==================== Роутер: текст вне FSM ====================

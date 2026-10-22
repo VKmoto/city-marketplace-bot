@@ -362,22 +362,24 @@ async def on_startup(app: web.Application) -> None:
 
 
 async def _notify_admin_on_start(api: MaxAPI) -> None:
-    """Присылает админу меню при старте.
+    """Сообщает админу о перезапуске одной эфемерной плашкой.
 
-    После очистки чата у него не остаётся ни приглашения, ни кнопок, а событие
-    «Начать» придёт только если он сам нажмёт кнопку в профиле бота.
+    Меню при старте не присылаем: после перезапуска живое сообщение в чате уже есть
+    (или его нет), и отправка меню заново создавала дубли на каждом деплое. Плашка
+    исчезает при следующем нажатии любой кнопки.
     """
     if not ADMIN_USER_ID:
         return
     try:
-        from handlers import menu
-        await menu.send_main_menu(
-            ADMIN_USER_ID, api,
-            f"♻️  Бот перезапущен (версия {APP_VERSION}).\n\n{menu.MENU_PROMPT}",
-            reset=True,
+        from utils import notify
+
+        await notify.send_warning(
+            api, ADMIN_USER_ID,
+            f"♻️  Бот перезапущен (версия {APP_VERSION}).\n"
+            "Меню осталось на месте — просто нажми любую кнопку.",
         )
     except Exception:
-        logger.exception("Не удалось отправить меню администратору при старте")
+        logger.exception("Не удалось сообщить администратору о перезапуске")
 
 
 def _grant_admin_role(user_id: int) -> None:
