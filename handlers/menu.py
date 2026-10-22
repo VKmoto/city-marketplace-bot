@@ -56,6 +56,9 @@ async def send_main_menu(
     new_id = await send_new(user_id, api, text, _menu_keyboard(user_id))
     if new_id:
         fsm.set_msg_id(user_id, new_id)
+    else:
+        # Сообщение не ушло (MAX отклонил запрос) — без этой строки в логе тишина
+        logger.warning("Не удалось отправить меню пользователю %s", user_id)
 
 
 async def on_bot_started(update: dict, api: MaxAPI) -> None:

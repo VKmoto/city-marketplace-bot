@@ -8,6 +8,7 @@
 import asyncio
 import logging
 import threading
+from typing import Optional
 
 from aiohttp import web
 
@@ -35,6 +36,7 @@ logger = logging.getLogger("bot")
 
 RATE_LIMIT_REQUESTS = 15
 RATE_LIMIT_WINDOW = 30
+WEBHOOK_CHECK_SECONDS = 15 * 60
 DAY_SECONDS = 24 * 60 * 60
 HOUR_SECONDS = 60 * 60
 
@@ -237,15 +239,9 @@ async def on_startup(app: web.Application) -> None:
     (logger.info if tls_ok else logger.error)("Проверка TLS до MAX Bot API: %s", tls_detail)
 
     webhook_full = f"{WEBHOOK_URL.rstrip('/')}/webhook"
-    ok = await api.set_webhook(webhook_full, WEBHOOK_SECRET)
-    if ok:
-        logger.info("Вебхук %s: OK", webhook_full)
-    else:
-        logger.error(
-            "Вебхук %s: FAIL. Если в ошибке CERTIFICATE_VERIFY_FAILED — "
-            "см. docs/AMVERA-DEPLOY.md, раздел 3 (сертификаты НУЦ Минцифры)",
-            webhook_full,
-        )
+    # Пересоздаём подписку: старая могла остаться с прежним секретом (MAX присылает
+    # апдейты с чужим заголовком, мы отвечаем 403 — и бот молчит без ошибок)
+    await _reset_webhook(api, webhook_full)
 
     _start_background_tasks()
     await _notify_admin_on_start(api)
@@ -301,6 +297,115 @@ def _start_background_tasks() -> None:
     threading.Thread(target=_maintenance_thread, name="maintenance", daemon=True).start()
     if ADMIN_USER_ID and ADMIN_HOURLY_SUMMARY:
         threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
+    threading.Thread(target=_webhook_thread, name="webhook-watchdog", daemon=True).start()
+
+
+def _webhook_thread() -> None:
+    asyncio.run(_webhook_watchdog_loop())
+
+
+async def _reset_webhook(api: MaxAPI, webhook_url: str, secret: Optional[str] = None) -> bool:
+    """Пересоздаёт подписку на вебхук: удаляет старые и регистрирует свежую.
+
+    У бота может остаться подписка с прежним секретом. MAX тогда присылает апдейты
+    с чужим заголовком X-Max-Bot-Api-Secret, наш обработчик отвечает 403, и бот
+    молчит, хотя приложение работает. Поэтому подписки удаляются и создаётся одна.
+    """
+    secret = secret or WEBHOOK_SECRET
+    subs = await api.get_subscriptions()
+    if "error" not in subs:
+        for sub in subs.get("subscriptions") or []:
+            url = str(sub.get("url") or "")
+            if not url:
+                continue
+            try:
+                await api.delete_subscription(url)
+                logger.info("Удалена старая подписка MAX: %s", url)
+            except Exception:
+                logger.exception("Не удалось удалить подписку %s", url)
+
+    ok = await api.set_webhook(webhook_url, secret)
+    if ok:
+        logger.info("Вебхук %s: OK", webhook_url)
+    else:
+        logger.error(
+            "Вебхук %s: FAIL. Если в ошибке CERTIFICATE_VERIFY_FAILED — "
+            "см. docs/AMVERA-DEPLOY.md, раздел 3 (сертификаты НУЦ Минцифры)",
+            webhook_url,
+        )
+    await _log_webhook_state(api)
+    return ok
+
+
+async def _log_webhook_state(api: MaxAPI) -> None:
+    """Пишет в лог, какие подписки на вебхук реально зарегистрированы у MAX."""
+    try:
+        subs = await api.get_subscriptions()
+    except Exception:
+        logger.exception("Не удалось прочитать подписки MAX")
+        return
+    if "error" in subs:
+        logger.warning(
+            "Не удалось прочитать подписки MAX: %s. Проверить можно в кабинете бота "
+            "(Настройки → Вебхуки).",
+            subs.get("error"),
+        )
+        return
+    items = subs.get("subscriptions") or []
+    if not items:
+        logger.error(
+            "У MAX НЕТ подписок на вебхук — апдейты приходить не будут. "
+            "Вебхук перерегистрируется автоматически в течение 15 минут."
+        )
+        return
+    for sub in items:
+        logger.info(
+            "Подписка MAX: url=%s, типы=%s",
+            sub.get("url"),
+            ", ".join(sub.get("update_types") or []) or "—",
+        )
+
+
+async def _ensure_webhook(api: MaxAPI, webhook_url: str, secret: str) -> bool:
+    """Проверяет подписку на вебхук и перерегистрирует её при необходимости.
+
+    MAX может снять подписку (например, после серии неудачных доставок) — тогда
+    апдейты не приходят и бот молчит, хотя приложение работает. Возвращает True,
+    если подписка на нужный URL есть (или успешно создана).
+    """
+    subs = await api.get_subscriptions()
+    if "error" not in subs:
+        items = subs.get("subscriptions") or []
+        for sub in items:
+            if str(sub.get("url") or "").rstrip("/") == webhook_url.rstrip("/"):
+                return True
+        if items:
+            logger.warning(
+                "Подписка на %s не найдена (есть: %s) — регистрирую заново",
+                webhook_url,
+                ", ".join(str(s.get("url")) for s in items),
+            )
+        else:
+            logger.warning("У MAX нет подписок на вебхук — регистрирую %s", webhook_url)
+    return await api.set_webhook(webhook_url, secret)
+
+
+async def _webhook_watchdog_loop() -> None:
+    """Раз в 15 минут проверяет, что подписка на вебхук на месте."""
+    api = MaxAPI(BOT_TOKEN)
+    webhook_url = f"{WEBHOOK_URL.rstrip('/')}/webhook"
+    try:
+        while True:
+            await asyncio.sleep(WEBHOOK_CHECK_SECONDS)
+            try:
+                if await _ensure_webhook(api, webhook_url, WEBHOOK_SECRET):
+                    logger.debug("Вебхук в порядке: %s", webhook_url)
+                else:
+                    logger.error("Не удалось восстановить подписку на вебхук %s", webhook_url)
+            except Exception:
+                logger.exception("Ошибка проверки подписки на вебхук")
+    finally:
+        await api.close()
 
 
 def _maintenance_thread() -> None:

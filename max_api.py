@@ -123,6 +123,18 @@ class MaxAPI:
     async def delete_webhook(self):
         return await self._request("DELETE", "/subscriptions")
 
+    async def delete_subscription(self, url: str):
+        """Удаляет конкретную подписку по её URL (DELETE /subscriptions?url=...)."""
+        return await self._request("DELETE", "/subscriptions", params={"url": url})
+
+    async def get_subscriptions(self) -> dict:
+        """Текущие подписки на вебхук (GET /subscriptions).
+
+        Нужно, чтобы видеть в логе реальное состояние: MAX может снять подписку
+        после серии неудачных доставок, и тогда бот молчит без ошибок.
+        """
+        return await self._request("GET", "/subscriptions")
+
     async def get_me(self):
         return await self._request("GET", "/me")
 
