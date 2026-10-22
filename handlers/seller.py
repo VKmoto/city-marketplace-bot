@@ -67,6 +67,7 @@ from utils.common import (
     fmt_price,
     listing_card_text,
     listing_post_text,
+    photo_token,
     photos_to_attachments,
     send_new,
     edit,
@@ -877,13 +878,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- ФОТО ----------
     if state == S.SELLER_PHOTOS:
-        # Payload вложений сохраняем как есть — API принимает то, что сам отдал
+        # Берём только то, что API примет при повторной отправке (token или url):
+        # исходный payload содержит лишние поля и вложение отклонялось
         new_photos = []
         for att in attachments:
-            if att.get("type") == "image":
-                payload_obj = att.get("payload")
-                if isinstance(payload_obj, dict) and payload_obj:
-                    new_photos.append(payload_obj)
+            if att.get("type") not in ("image", "photo"):
+                continue
+            clean = photo_token(att.get("payload"))
+            if clean:
+                new_photos.append(clean)
         if not new_photos:
             if text:
                 await edit(
@@ -961,6 +964,27 @@ async def _notify_moderators(api: MaxAPI, seller_id: int, data: dict) -> None:
 
 
 async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Публикует объявление и в любом случае отвечает продавцу.
+
+    Любая ошибка (БД, сеть) превращается в понятную плашку: раньше исключение
+    оставляло продавца вообще без ответа, и было непонятно, приняли объявление или нет.
+    """
+    try:
+        await _publish_listing_impl(user_id, api, msg_id)
+    except Exception:
+        logger.exception("Не удалось сохранить объявление пользователя %s", user_id)
+        try:
+            await notify.send_warning(
+                api, user_id,
+                "⚠️ Не удалось сохранить объявление — что-то пошло не так на стороне бота.\n"
+                "Попробуй подать ещё раз или напиши администратору.",
+            )
+        except Exception:
+            logger.exception("Не удалось даже предупредить продавца %s", user_id)
+        fsm.clear(user_id)
+
+
+async def _publish_listing_impl(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
     if not data.get("selected_cities") or not data.get("title"):
         await edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())

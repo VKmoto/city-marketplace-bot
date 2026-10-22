@@ -251,23 +251,18 @@ async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[str]) -
 
 
 async def _notify_seller_approved(api: MaxAPI, listing: dict) -> None:
-    try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
-        )
-    except Exception:
-        logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
+    # Уведомление без действий — эфемерная плашка: исчезнет при следующем нажатии
+    await notify.send_warning(
+        api, listing["seller_id"],
+        f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
+    )
 
 
 async def _notify_seller_rejected(api: MaxAPI, listing: dict, reason: str) -> None:
-    try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=f"❌ Твоё объявление «{listing['title']}» отклонено.\nПричина: {reason}",
-        )
-    except Exception:
-        logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
+    await notify.send_warning(
+        api, listing["seller_id"],
+        f"❌ Твоё объявление «{listing['title']}» отклонено.\nПричина: {reason}",
+    )
 
 
 # ==================== Обработка callback ====================

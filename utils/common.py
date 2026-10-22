@@ -30,12 +30,40 @@ def extract_message_id(resp) -> Optional[str]:
     return None
 
 
+def photo_token(payload) -> Optional[dict]:
+    """Достаёт из payload фото то, что API примет при отправке: token или url.
+
+    MAX присылает изображение во вложении с разной структурой (плоский token,
+    вложенный photos.photoId.token и т.п.). При отправке нужен только token/url,
+    иначе API отклоняет вложение — так объявление оставалось без фото.
+    """
+    if not isinstance(payload, dict):
+        return None
+    token = payload.get("token")
+    if isinstance(token, str) and token:
+        return {"token": token}
+    photos = payload.get("photos")
+    if isinstance(photos, dict):
+        for value in photos.values():
+            inner = value.get("token") if isinstance(value, dict) else None
+            if isinstance(inner, str) and inner:
+                return {"token": inner}
+    url = payload.get("url")
+    if isinstance(url, str) and url.startswith("http"):
+        return {"url": url}
+    return None
+
+
 def photos_to_attachments(photos: list) -> list[dict]:
-    """Вложения изображений. Элементы — либо готовые payload-словари, либо строковые id."""
+    """Вложения изображений. Элементы — готовые payload-словари либо строковые id."""
     result: list[dict] = []
     for p in photos or []:
         if isinstance(p, dict):
-            result.append({"type": "image", "payload": p})
+            clean = photo_token(p)
+            if clean:
+                result.append({"type": "image", "payload": clean})
+            else:
+                result.append({"type": "image", "payload": p})
         else:
             result.append({"type": "image", "payload": {"token": str(p)}})
     return result
