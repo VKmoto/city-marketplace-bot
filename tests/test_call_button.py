@@ -1,0 +1,116 @@
+"""Кнопка «Позвонить мне» (tel:) и ссылка-жалоба в посте."""
+import asyncio
+from unittest.mock import AsyncMock
+
+import handlers.admin as admin
+import handlers.buyer as buyer
+from config import ADMIN_USER_ID
+from keyboards import kb_catalog_listing
+from utils import fsm
+from utils.common import extract_phone, phone_text
+
+UID = 94001
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _api():
+    api = AsyncMock()
+    api.update_message.return_value = True
+    api.send_message.return_value = {"message": {"body": {"mid": "m-1"}}}
+    return api
+
+
+def _buttons(kb):
+    return kb["payload"]["buttons"]
+
+
+# ==================== Телефон ====================
+
+def test_phone_with_spaces_and_dashes():
+    assert extract_phone("+7 938 404-44-19") == "tel:+79384044419"
+
+
+def test_phone_without_plus_and_leading_eight():
+    assert extract_phone("89384044419") == "tel:+79384044419"
+    assert extract_phone("79384044419") == "tel:+79384044419"
+
+
+def test_phone_ten_digits():
+    assert extract_phone("9384044419") == "tel:+79384044419"
+
+
+def test_first_phone_wins_among_several():
+    text = "дом: +7 495 123-45-67\nмоб: +7 938 404-44-19"
+    assert extract_phone(text) == "tel:+74951234567"
+
+
+def test_no_phone_means_no_button():
+    assert extract_phone("почта: a@b.ru") == ""
+    assert extract_phone("https://max.ru/u/abc") == ""
+    assert extract_phone("") == ""
+    assert extract_phone(None) == ""
+
+
+def test_phone_text_is_human_readable():
+    assert phone_text("+7 938 404-44-19") == "+79384044419"
+
+
+# ==================== Кнопки поста ====================
+
+def test_post_has_call_button_and_report_link():
+    kb = admin._listing_post_keyboard(
+        {"listing_id": 5}, "tel:+79384044419", "https://max.ru/bot?start=report_5"
+    )
+    rows = _buttons(kb)
+    assert rows[0][0]["type"] == "link" and rows[0][0]["url"] == "tel:+79384044419"
+    assert "Позвонить" in rows[0][0]["text"]
+    assert rows[1][0]["url"] == "https://max.ru/bot?start=report_5"
+    assert "Пожаловаться" in rows[1][0]["text"]
+
+
+def test_post_without_phone_keeps_report_only():
+    kb = admin._listing_post_keyboard({"listing_id": 5}, "", "https://max.ru/bot?start=report_5")
+    rows = _buttons(kb)
+    assert len(rows) == 1
+    assert rows[0][0]["url"].endswith("report_5")
+
+
+def test_post_falls_back_to_relay_when_nothing_known():
+    kb = admin._listing_post_keyboard({"listing_id": 5})
+    rows = _buttons(kb)
+    assert rows[0][0]["payload"] == "contact:5"
+    assert rows[1][0]["payload"] == "report:5"
+
+
+# ==================== Карточка ====================
+
+def test_card_has_call_button():
+    kb = kb_catalog_listing(7, "tel:+79384044419", "https://max.ru/bot?start=report_7")
+    rows = _buttons(kb)
+    assert rows[0][0]["url"] == "tel:+79384044419"
+    assert rows[-1][0]["payload"] == "back_to_list", "назад всегда действием"
+
+
+def test_card_without_phone_has_no_call_button():
+    kb = kb_catalog_listing(7, "", "https://max.ru/bot?start=report_7")
+    types = [b["text"] for row in _buttons(kb) for b in row]
+    assert not any("Позвонить" in t for t in types)
+
+
+def test_card_screen_shows_call_button(monkeypatch, fake_redis):
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: {
+        "listing_id": lid, "title": "Велосипед", "price": 100, "description": "",
+        "contact_info": "+7 938 404-44-19", "status": "active", "seller_id": 1,
+    })
+    monkeypatch.setattr(buyer, "get_listing_photos", lambda lid: [])
+    api = _api()
+    api.get_username.return_value = "city_bot"
+    fsm.clear(UID)
+
+    _run(buyer._render_card_screen(UID, api, "m-1", 7))
+
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    assert _buttons(kb)[0][0]["url"] == "tel:+79384044419"

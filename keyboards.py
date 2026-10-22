@@ -345,18 +345,22 @@ def kb_stats() -> dict:
     ])
 
 
-def kb_catalog_listing(listing_id: int) -> dict:
+def kb_catalog_listing(listing_id: int, phone: str = "", report_link: str = "") -> dict:
     """Карточка в каталоге.
 
-    Только кнопки-действия: MAX отвечает 400 `Must have only http/https links format
-    in buttons` на кнопки-ссылки в постах каналов, поэтому ссылка на продавца идёт
-    строкой в тексте карточки.
+    «Позвонить мне» — ссылка tel: (открывает телефон), «Пожаловаться» — ссылка в бота
+    сразу на причины жалобы. Если телефона нет, кнопки звонка не будет вовсе.
     """
-    return inline_kb([
-        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
-        [("🚩 Пожаловаться", f"report:{listing_id}")],
-        [("⬅️  Назад к списку", "back_to_list")],
-    ])
+    rows: list[list[dict]] = []
+    if phone:
+        rows.append([{"type": "link", "text": "📞 Позвонить мне", "url": phone}])
+    if report_link:
+        rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
+    elif not phone:
+        rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
+                      "payload": f"report:{listing_id}"}])
+    rows.append([{"type": "callback", "text": "⬅️  Назад к списку", "payload": "back_to_list"}])
+    return {"type": "inline_keyboard", "payload": {"buttons": rows}}
 
 
 def kb_report_reasons(listing_id: int, reasons: dict) -> dict:

@@ -88,6 +88,7 @@ from utils.fsm import S
 from utils.common import (
     bot_deep_link,
     extract_message_id,
+    extract_phone,
     extract_profile_link,
     fmt_price,
     listing_card_text,
@@ -330,26 +331,25 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, seller_link: str = "") -> dict:
+def _listing_post_keyboard(listing: dict, phone: str = "", report_link: str = "") -> dict:
     """Клавиатура поста в канале.
 
-    «Написать продавцу» — кнопка-ссылка на личный чат (диагностика показала, что
-    ссылки рядом с фото и с колбэками MAX принимает); «Пожаловаться» — действие.
-    Если ссылку собрать не удалось, кнопка становится прежней ретрансляцией.
+    «Позвонить мне» — ссылка tel: с телефоном продавца (если он его дал).
+    «Пожаловаться» — ссылка в бота сразу на причины жалобы.
+    Если ни телефона, ни ссылки нет, кнопка остаётся прежней ретрансляцией.
     """
     listing_id = listing["listing_id"]
-    if seller_link:
-        contact = {"type": "link", "text": "💬  Написать продавцу", "url": seller_link}
-    else:
-        contact = {"type": "callback", "text": "💬  Связаться с продавцом",
-                   "payload": f"contact:{listing_id}"}
-    return {
-        "type": "inline_keyboard",
-        "payload": {"buttons": [
-            [contact],
-            [{"type": "callback", "text": "🚩 Пожаловаться", "payload": f"report:{listing_id}"}],
-        ]},
-    }
+    rows: list[list[dict]] = []
+    if phone:
+        rows.append([{"type": "link", "text": "📞 Позвонить мне", "url": phone}])
+    if report_link:
+        rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
+    if not phone and not report_link:
+        rows.append([{"type": "callback", "text": "💬  Связаться с продавцом",
+                      "payload": f"contact:{listing_id}"}])
+        rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
+                      "payload": f"report:{listing_id}"}])
+    return {"type": "inline_keyboard", "payload": {"buttons": rows}}
 
 
 async def _run_button_test(api: MaxAPI, user_id: int, channel_id: Optional[int] = None) -> None:
@@ -1136,31 +1136,25 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         return
 
     photos = get_listing_photos(listing_id)
-    seller = get_user(listing["seller_id"])
-    # Ника у людей в MAX нет: ссылка на профиль — max.ru/u/<хеш>, её продавец
-    # вставляет в контакт (Профиль → QR → «Поделиться»). Из неё и делаем кнопку.
-    seller_link = (
-        extract_profile_link(listing.get("contact_info"))
-        or get_user_profile_link(listing["seller_id"])
-        or seller_profile_link((seller or {}).get("username"))
-    )
-    attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing, seller_link)]
+    phone = extract_phone(listing.get("contact_info"))
+    report_link = bot_deep_link(await api.get_username(), f"report_{listing_id}")
+    attachments = photos_to_attachments(photos) + [
+        _listing_post_keyboard(listing, phone, report_link)
+    ]
 
     resp = await api.send_message(
-        chat_id=channel_id, text=listing_post_text(listing, seller_link),
-        attachments=attachments,
+        chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
     )
-    if isinstance(resp, dict) and "error" in resp and seller_link:
-        # Ссылка в кнопке могла не понравиться MAX (например, странный ник) —
-        # публикуем без неё, чтобы объявление всё равно вышло
+    if isinstance(resp, dict) and "error" in resp and (phone or report_link):
+        # Ссылка в кнопке могла не понравиться MAX — публикуем без них, чтобы
+        # объявление всё равно вышло
         logger.warning(
-            "Пост %s со ссылкой на продавца отклонён (%s) — публикую без ссылки-кнопки",
+            "Пост %s с кнопками-ссылками отклонён (%s) — публикую с кнопками-действиями",
             listing_id, resp.get("error"),
         )
         attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]
         resp = await api.send_message(
-            chat_id=channel_id, text=listing_post_text(listing),
-            attachments=attachments,
+            chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
         )
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))

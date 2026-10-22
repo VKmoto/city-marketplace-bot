@@ -88,6 +88,34 @@ def safe_username(username: Optional[str]) -> str:
 _MAX_LINK_RE = re.compile(r"https?://(?:web\.)?max\.ru/\S+", re.IGNORECASE)
 
 
+_PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{5,}\d")
+
+
+def extract_phone(contact_info: Optional[str]) -> str:
+    """Первый телефон из контакта в виде tel:+7XXXXXXXXXX (для кнопки «Позвонить»).
+
+    Контакт может содержать несколько номеров и любой текст: берём первый номер,
+    который вообще похож на телефон.
+    """
+    match = _PHONE_RE.search(contact_info or "")
+    if not match:
+        return ""
+    digits = re.sub(r"\D", "", match.group(0))
+    if len(digits) == 11 and digits[0] in "78":
+        digits = "7" + digits[1:]
+    elif len(digits) == 10:
+        digits = "7" + digits
+    if len(digits) < 10:
+        return ""
+    return "tel:+" + digits
+
+
+def phone_text(contact_info: Optional[str]) -> str:
+    """Человекочитаемый вид телефона из tel:-строки."""
+    tel = extract_phone(contact_info)
+    return tel.replace("tel:", "") if tel else ""
+
+
 def extract_profile_link(contact_info: Optional[str]) -> str:
     """Ссылка на профиль MAX из контакта продавца.
 
