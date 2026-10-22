@@ -61,9 +61,12 @@ from utils.common import (
     photos_to_attachments,
     edit,
     render,
+    breadcrumb,
 )
 
 logger = logging.getLogger("bot.moderator")
+
+MOD_CRUMB = "🛡 Панель модератора"
 
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
@@ -109,7 +112,8 @@ def _resolve_channel(user_id: int, data: dict) -> Optional[int]:
 
 
 def _panel_text(chans: list[dict], active_id: int) -> str:
-    lines = ["🛡 Панель модератора"]
+    """Текст панели модератора: крошка «где я» + список каналов."""
+    lines = [f"{MOD_CRUMB}"]
     for ch in chans:
         mark = "▶️ " if int(ch["channel_id"]) == int(active_id) else "▫️ "
         pause = " (на паузе)" if ch.get("is_paused") else ""
@@ -148,7 +152,7 @@ async def _render_channel_picker(
 ) -> None:
     await render(
         user_id, api, msg_id,
-        "Выбери канал, с которым работаешь:",
+        f"{breadcrumb(MOD_CRUMB, '🔀 Смена канала')}\n\nВыбери канал, с которым работаешь:",
         kb_moderator_channels(chans),
     )
 
@@ -178,7 +182,10 @@ async def _render_channel_moderators(
         else "👑 Владелец не назначен (назначить может админ)"
     )
     mods = info.get("moderators") or []
-    text = f"👥 Модераторы канала\n{owner_line}\n\nНазначенных модераторов: {len(mods)}"
+    text = (
+        f"{breadcrumb(MOD_CRUMB, '👥 Модераторы канала')}\n"
+        f"{owner_line}\n\nНазначенных модераторов: {len(mods)}"
+    )
     if mods:
         text += "\nНажми на модератора, чтобы снять его."
     else:
@@ -191,7 +198,7 @@ async def _render_mute_screen(
 ) -> None:
     """Экран тихого режима модератора канала."""
     text = (
-        "🔔 Уведомления о новых объявлениях\n\n"
+        f"{breadcrumb(MOD_CRUMB, '⚙️ Настройки', '🔕 Уведомления')}\n\n"
         f"Канал: «{get_chat_title(channel_id)}»\n"
         f"{notify.mute_status_text(user_id, channel_id)}\n\n"
         "На сколько выключить уведомления?"
@@ -273,7 +280,8 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
         fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
         fsm.set_state(user_id, S.IDLE)
         await render(
-            user_id, api, msg_id, "Очередь пуста. Отдыхай! ☕",
+            user_id, api, msg_id,
+            f"{breadcrumb(MOD_CRUMB, '📋 Модерация')}\nОчередь пуста. Отдыхай! ☕",
             kb_moderator_menu(
                 has_multiple_channels=len(_channels(user_id)) > 1,
                 is_owner=is_channel_owner(user_id, channel_id),
@@ -282,7 +290,7 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
         return
     listing = pending[0]
     photos = get_listing_photos(listing["listing_id"])
-    text = _fmt_listing_card(listing, len(photos))
+    text = f"{breadcrumb(MOD_CRUMB, '📋 Модерация')}\n\n" + _fmt_listing_card(listing, len(photos))
     attachments = photos_to_attachments(photos) + [kb_moderation()]
     fsm.update_data(
         user_id,
@@ -300,6 +308,7 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     is_owner = is_channel_owner(user_id, channel_id)
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
     text = (
+        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал')}\n\n"
         f"📢  {ch['title']}\n"
         f"🌍 Город: {ch['city']}\n"
         f"📊  Статус: {status}\n"
@@ -427,7 +436,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     if payload == "mod_stats":
         stats = get_stats_for_channel(channel_id)
         text = (
-            f"📊  Статистика канала:\n\n"
+            f"{breadcrumb(MOD_CRUMB, '📊 Статистика')}\n\n"
             f"⏳ На модерации: {stats['pending']}\n"
             f"🟢  Активных: {stats['active']}\n"
             f"🔴  Продано: {stats['sold']}\n"
@@ -525,14 +534,13 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _deny_owner(user_id, api, msg_id)
             return
         rows = get_channel_audit(channel_id, limit=10)
+        head = breadcrumb(MOD_CRUMB, "📜 Журнал канала")
         if not rows:
-            await render(user_id, api, msg_id, "📜 По этому каналу пока нет записей.", kb_back())
+            await render(
+                user_id, api, msg_id, f"{head}\nПо этому каналу пока нет записей.", kb_back()
+            )
             return
-        await render(
-            user_id, api, msg_id,
-            "📜 Журнал канала:\n\n" + audit.format_log(rows),
-            kb_back(),
-        )
+        await render(user_id, api, msg_id, f"{head}\n\n" + audit.format_log(rows), kb_back())
         return
 
     if payload == "mod_settings":

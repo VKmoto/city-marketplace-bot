@@ -67,6 +67,15 @@ def truncate(s: str, n: int = 35) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def breadcrumb(*parts) -> str:
+    """Строка «где я нахожусь» для экранов: «👑 Админ-панель · 📢 Каналы · Название».
+
+    Нужна, чтобы в глубоких экранах было видно, откуда пришли: кнопка «Назад»
+    возвращает на уровень выше, а крошки показывают, где этот уровень.
+    """
+    return " · ".join(str(p).strip() for p in parts if p)
+
+
 def listing_post_text(listing: dict) -> str:
     """Текст поста объявления в канале — единый формат для публикации и правок."""
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"

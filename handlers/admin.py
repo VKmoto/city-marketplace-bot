@@ -90,9 +90,12 @@ from utils.common import (
     send_new,
     edit,
     render,
+    breadcrumb,
 )
 
 logger = logging.getLogger("bot.admin")
+
+ADMIN_CRUMB = "👑 Админ-панель"
 
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
@@ -106,10 +109,14 @@ async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[
     if not listing:
         fsm.update_data(user_id, current_listing_id=None, current_channel_id=None)
         fsm.set_state(user_id, S.IDLE)
-        await edit(msg_id, api, "Очередь пуста. Отдыхай! ☕", kb_admin_menu())
+        await edit(
+            msg_id, api,
+            f"{breadcrumb(ADMIN_CRUMB, '📋 Модерация')}\nОчередь пуста. Отдыхай! ☕",
+            kb_admin_menu(),
+        )
         return
     photos = get_listing_photos(listing["listing_id"])
-    text = _fmt_listing_card(listing, len(photos))
+    text = f"{breadcrumb(ADMIN_CRUMB, '📋 Модерация')}\n\n" + _fmt_listing_card(listing, len(photos))
     attachments = photos_to_attachments(photos) + [
         kb_moderation(
             approve_payload="admin_mod_approve",
@@ -129,7 +136,7 @@ async def _show_next_for_moderation(user_id: int, api: MaxAPI, msg_id: Optional[
 async def _render_stats(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     stats = get_stats_global()
     text = (
-        f"📊  Статистика (общая):\n\n"
+        f"{breadcrumb(ADMIN_CRUMB, '📊 Статистика')}\n\n"
         f"⏳ На модерации: {stats['pending']}\n"
         f"🟢  Активных: {stats['active']}\n"
         f"🔴  Продано: {stats['sold']}\n"
@@ -144,9 +151,16 @@ async def _render_stats(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> Non
 async def _render_channels(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     channels = get_all_channels_for_admin()
     if not channels:
-        await edit(msg_id, api, "Каналов пока нет.", kb_channels_admin([]))
+        await edit(
+            msg_id, api, f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы')}\nКаналов пока нет.",
+            kb_channels_admin([]),
+        )
         return
-    await edit(msg_id, api, f"📢  Каналы ({len(channels)}):", kb_channels_admin(channels))
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы')} ({len(channels)}):",
+        kb_channels_admin(channels),
+    )
 
 
 async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
@@ -158,7 +172,7 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     owner_id = ch.get("owner_user_id")
     owner_line = f"👑 Владелец: {owner_id}" if owner_id else "👑 Владелец не назначен"
     text = (
-        f"📢  {ch['title']}\n"
+        f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['title'])}\n\n"
         f"🌍 Город: {ch['city']}\n"
         f"📊  Статус: {status}\n"
         f"{owner_line}\n"
@@ -171,7 +185,7 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
 
 async def _render_categories(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cats = get_root_categories()
-    text = f"🗂 Категории ({len(cats)}):"
+    text = f"{breadcrumb(ADMIN_CRUMB, '🗂 Категории')} ({len(cats)}):"
     if cats:
         text += "\nНажми на категорию — увидишь её подкатегории."
     await edit(msg_id, api, text, kb_categories_admin(cats))
@@ -186,9 +200,12 @@ async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[str]
 
     subs = get_subcategories(category_id)
     level = len(path)
-    breadcrumb = " → ".join(node["name"] for node in path)
+    node_path = " → ".join(node["name"] for node in path)
 
-    text = f"🗂  {breadcrumb}\nУровень {level} из {MAX_CATEGORY_LEVELS}.\n"
+    text = (
+        f"{breadcrumb(ADMIN_CRUMB, '🗂 Категории')}\n"
+        f"🗂  {node_path}\nУровень {level} из {MAX_CATEGORY_LEVELS}.\n"
+    )
     if subs:
         text += f"\nПодкатегории ({len(subs)}):"
         for sub in subs:
@@ -205,7 +222,11 @@ async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[str]
 
 async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     mods = list_moderators()
-    await edit(msg_id, api, f"👤  Модераторы ({len(mods)}):", kb_moderators_admin(mods))
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '👤 Модераторы')} ({len(mods)}):",
+        kb_moderators_admin(mods),
+    )
 
 
 async def _notify_seller_approved(api: MaxAPI, listing: dict) -> None:
@@ -594,15 +615,16 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     # === ЖУРНАЛ ДЕЙСТВИЙ ===
     if payload == "admin_audit":
         rows = get_audit_log(limit=15)
+        head = breadcrumb(ADMIN_CRUMB, "📜 Журнал действий")
         if not rows:
-            await edit(msg_id, api, "📜 Журнал пока пуст.", kb_back())
+            await edit(msg_id, api, f"{head}\nЖурнал пока пуст.", kb_back())
             return
-        await edit(msg_id, api, "📜 Последние действия:\n\n" + audit.format_log(rows), kb_back())
+        await edit(msg_id, api, f"{head}\n\n" + audit.format_log(rows), kb_back())
         return
 
     # === НАСТРОЙКИ ===
     if payload == "admin_settings":
-        await edit(msg_id, api, "⚙️  Настройки.", kb_settings())
+        await edit(msg_id, api, breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"), kb_settings())
         return
 
     if payload == "admin_set_summary":
@@ -654,10 +676,11 @@ def _int_tail(payload: str) -> Optional[int]:
 
 async def _render_reports(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     rows = get_new_reports(limit=10)
+    head = breadcrumb(ADMIN_CRUMB, "🚩 Жалобы")
     if not rows:
-        await edit(msg_id, api, "🚩 Новых жалоб нет.", kb_admin_menu())
+        await edit(msg_id, api, f"{head}\nНовых жалоб нет.", kb_admin_menu())
         return
-    await edit(msg_id, api, f"🚩 Новые жалобы ({len(rows)}):", kb_reports(rows))
+    await edit(msg_id, api, f"{head} ({len(rows)}):", kb_reports(rows))
 
 
 async def _render_report_card(
@@ -670,6 +693,7 @@ async def _render_report_card(
     listing_id = report.get("listing_id") or 0
     seller_id = report.get("seller_id") or 0
     text = (
+        f"{breadcrumb(ADMIN_CRUMB, '🚩 Жалобы')}\n\n"
         f"🚩 Жалоба #{report_id}\n\n"
         f"📦 {report.get('listing_title') or 'объявление удалено'}\n"
         f"📊  Статус объявления: {report.get('listing_status') or '—'}\n"
@@ -693,6 +717,7 @@ async def _render_user_card(
         return
     blocked = bool(target.get("is_blocked"))
     text = (
+        f"{breadcrumb(ADMIN_CRUMB, '👥 Пользователи')}\n\n"
         f"👤 Пользователь {target_id}\n"
         f"Имя: {target.get('username') or '—'}\n"
         f"Роль: {target.get('role') or 'user'}\n"
@@ -729,10 +754,11 @@ async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) 
 
 async def _render_payments(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     rows = list_pending_payments(limit=10)
+    head = breadcrumb(ADMIN_CRUMB, "💰 Платежи")
     if not rows:
-        await edit(msg_id, api, "💰 Заявок на оплату нет.", kb_admin_menu())
+        await edit(msg_id, api, f"{head}\nЗаявок на оплату нет.", kb_admin_menu())
         return
-    await edit(msg_id, api, f"💰 Заявки на продвижение ({len(rows)}):", kb_payments(rows))
+    await edit(msg_id, api, f"{head} ({len(rows)}):", kb_payments(rows))
 
 
 async def _render_payment_card(
@@ -744,6 +770,7 @@ async def _render_payment_card(
         return
     listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
     text = (
+        f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}\n\n"
         f"💰 Заявка #{payment_id}\n\n"
         f"📦 {listing['title'] if listing else 'объявление удалено'}\n"
         f"⬆️ Срок: {payment.get('days')} дн.\n"

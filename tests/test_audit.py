@@ -174,7 +174,7 @@ def test_admin_sees_global_journal(monkeypatch, fake_redis):
     _run(admin.on_callback({"payload": "admin_audit", "user": {"user_id": ADMIN_USER_ID}}, api))
 
     text = api.update_message.await_args.args[1]
-    assert "Последние действия" in text
+    assert "Журнал действий" in text
     assert "Объявление одобрено" in text
 
 

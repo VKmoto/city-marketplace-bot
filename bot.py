@@ -8,6 +8,7 @@
 import asyncio
 import logging
 import threading
+import time
 from typing import Optional
 
 from aiohttp import web
@@ -37,6 +38,7 @@ logger = logging.getLogger("bot")
 RATE_LIMIT_REQUESTS = 30
 RATE_LIMIT_WINDOW = 30
 WEBHOOK_CHECK_SECONDS = 15 * 60
+QUIET_SUMMARY_INTERVAL = 24 * 60 * 60
 DAY_SECONDS = 24 * 60 * 60
 HOUR_SECONDS = 60 * 60
 
@@ -481,36 +483,59 @@ def _summary_thread() -> None:
     asyncio.run(_hourly_summary_loop())
 
 
-async def _hourly_summary_loop() -> None:
-    """Раз в час присылает админу сводку по очереди модерации."""
-    from models import (
-        get_pending_count_all,
-        get_active_channels,
-        get_pending_listings_count,
-        is_muted,
-    )
-    from keyboards import inline_kb
+def _build_summary() -> tuple[str, bool]:
+    """Текст сводки и признак «есть о чём сообщать».
 
+    Сводка «по делу»: если очередь пуста и новых жалоб нет, беспокоить админа
+    каждый час незачем — такую сводку присылаем не чаще раза в сутки.
+    """
+    from models import (
+        count_new_reports,
+        get_active_channels,
+        get_pending_count_all,
+        get_pending_listings_count,
+    )
+
+    total = get_pending_count_all()
+    reports = count_new_reports()
+    lines = ["📊 Сводка за час:", f"⏳ На модерации всего: {total}"]
+    for ch in get_active_channels():
+        cnt = get_pending_listings_count(ch["channel_id"])
+        if cnt:
+            lines.append(f"• {ch['title']}: {cnt}")
+    if reports:
+        lines.append(f"🚩 Новых жалоб: {reports}")
+    if total == 0 and reports == 0:
+        lines.append("Очередь пуста, новых жалоб нет ✅")
+    return "\n".join(lines), (total > 0 or reports > 0)
+
+
+def _summary_is_due(has_news: bool, last_quiet_at: float, now: float) -> bool:
+    """Сводка без новостей отправляется не чаще раза в сутки."""
+    return has_news or (now - last_quiet_at) >= QUIET_SUMMARY_INTERVAL
+
+
+async def _hourly_summary_loop() -> None:
+    """Раз в час присылает админу сводку, но только если есть о чём сообщить."""
+    from models import is_muted
+
+    last_quiet_at = time.time()  # первую «тихую» сводку — не раньше чем через сутки
     api = MaxAPI(BOT_TOKEN)
     try:
         await asyncio.sleep(60)  # дать приложению подняться
         while True:
             try:
-                lines = ["📊  Сводка за час:", f"⏳ На модерации всего: {get_pending_count_all()}"]
-                total = 0
-                for ch in get_active_channels():
-                    cnt = get_pending_listings_count(ch["channel_id"])
-                    if cnt:
-                        lines.append(f"• {ch['title']}: {cnt}")
-                        total += cnt
-                if total == 0:
-                    lines.append("Очередь пуста ✅")
-                lines.append("")
-                if is_muted(ADMIN_USER_ID):
+                text, has_news = _build_summary()
+                now = time.time()
+                if not _summary_is_due(has_news, last_quiet_at, now):
+                    logger.info("Сводка пропущена: очередь пуста, новых жалоб нет")
+                elif is_muted(ADMIN_USER_ID):
                     logger.info("У админа включён тихий режим — сводка пропущена")
                 else:
                     # Сводка — сервисное сообщение: «ОК» и автоудаление при действии
-                    await notify.send_service(api, ADMIN_USER_ID, "\n".join(lines))
+                    await notify.send_service(api, ADMIN_USER_ID, text)
+                    if not has_news:
+                        last_quiet_at = now
             except Exception:
                 logger.exception("Ошибка сводки")
             await asyncio.sleep(HOUR_SECONDS)

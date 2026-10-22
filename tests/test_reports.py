@@ -186,7 +186,7 @@ def test_admin_sees_new_reports(monkeypatch, fake_redis):
     _run(admin.on_callback({"payload": "admin_reports", "user": {"user_id": ADMIN_USER_ID}}, api))
 
     text = api.update_message.await_args.args[1]
-    assert "Новые жалобы" in text
+    assert "Жалобы (1)" in text
     payloads = {b["payload"] for r in api.update_message.await_args.kwargs["attachments"][0]
                 ["payload"]["buttons"] for b in r}
     assert "admin_rep:1" in payloads
