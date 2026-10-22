@@ -345,23 +345,19 @@ def kb_stats() -> dict:
     ])
 
 
-def kb_catalog_listing(listing_id: int, has_phone: bool = False, report_link: str = "") -> dict:
+def kb_catalog_listing(listing_id: int, report_link: str = "") -> dict:
     """Карточка в каталоге.
 
-    «Позвонить мне» — действие: MAX разрешает в кнопках-ссылках только http/https
-    (tel: отклоняет с «Must have only http/https links format in buttons»), поэтому
-    кнопка присылает номер отдельным сообщением, где MAX сам делает его кликабельным.
+    «Хочу купить» — действие: продавец получает уведомление, что объявлением
+    интересуются (без переписки и без раскрытия телефона).
     «Пожаловаться» — ссылка в бота сразу на причины жалобы.
     """
-    rows: list[list[dict]] = []
-    if has_phone:
-        rows.append([{"type": "callback", "text": "📞 Позвонить мне",
-                      "payload": f"call:{listing_id}"}])
+    rows: list[list[dict]] = [
+        [{"type": "callback", "text": "🛒 Хочу купить", "payload": f"want:{listing_id}"}],
+    ]
     if report_link:
         rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
-    if not has_phone and not report_link:
-        rows.append([{"type": "callback", "text": "💬  Связаться с продавцом",
-                      "payload": f"contact:{listing_id}"}])
+    else:
         rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
                       "payload": f"report:{listing_id}"}])
     rows.append([{"type": "callback", "text": "⬅️  Назад к списку", "payload": "back_to_list"}])

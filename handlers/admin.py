@@ -331,24 +331,21 @@ async def _republish_header(
     )
 
 
-def _listing_post_keyboard(listing: dict, has_phone: bool = False, report_link: str = "") -> dict:
+def _listing_post_keyboard(listing: dict, report_link: str = "") -> dict:
     """Клавиатура поста в канале.
 
-    «Позвонить мне» — действие (в кнопках-ссылках MAX разрешает только http/https,
-    `tel:` отклоняет с 400), номер приходит отдельным сообщением и в MAX кликабелен.
+    «Хочу купить» — действие: продавец получает уведомление об интересе.
     «Пожаловаться» — ссылка в бота сразу на причины жалобы.
-    Если ни телефона, ни ссылки нет, остаются прежние кнопки-действия.
+    Телефоны при этом печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
+    (MAX принимает в `link` только http/https).
     """
     listing_id = listing["listing_id"]
-    rows: list[list[dict]] = []
-    if has_phone:
-        rows.append([{"type": "callback", "text": "📞 Позвонить мне",
-                      "payload": f"call:{listing_id}"}])
+    rows: list[list[dict]] = [
+        [{"type": "callback", "text": "🛒 Хочу купить", "payload": f"want:{listing_id}"}],
+    ]
     if report_link:
         rows.append([{"type": "link", "text": "🚩 Пожаловаться", "url": report_link}])
-    if not has_phone and not report_link:
-        rows.append([{"type": "callback", "text": "💬  Связаться с продавцом",
-                      "payload": f"contact:{listing_id}"}])
+    else:
         rows.append([{"type": "callback", "text": "🚩 Пожаловаться",
                       "payload": f"report:{listing_id}"}])
     return {"type": "inline_keyboard", "payload": {"buttons": rows}}
@@ -1145,7 +1142,7 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         listing_id, listing.get("contact_info"), phone, report_link,
     )
     attachments = photos_to_attachments(photos) + [
-        _listing_post_keyboard(listing, bool(phone), report_link)
+        _listing_post_keyboard(listing, report_link)
     ]
 
     resp = await api.send_message(

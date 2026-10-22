@@ -219,7 +219,6 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
         return
 
     photos = get_listing_photos(listing_id)
-    phone = extract_phone(listing.get("contact_info"))
     try:
         bot_username = await api.get_username()
     except Exception:
@@ -229,11 +228,9 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
-    # Телефон из «Поделиться контактом» показываем только кнопкой «Позвонить»
-    if not listing.get("contact_shared"):
-        text += f"📞  {listing['contact_info']}"
+    text += f"📞  {listing['contact_info']}"
 
-    kb = kb_catalog_listing(listing_id, bool(phone), report_link)
+    kb = kb_catalog_listing(listing_id, report_link)
     attachments = photos_to_attachments(photos) + [kb]
 
     await render(user_id, api, msg_id, text, attachments=attachments)
@@ -436,6 +433,42 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await notify.send_service(
             api, user_id,
             "📞 Позвони продавцу:\n" + "\n".join(numbers),
+        )
+        return
+
+    # === ХОЧУ КУПИТЬ (интерес к объявлению) ===
+    if payload.startswith("want:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        listing = get_listing(lid)
+        if not listing or listing["status"] != "active":
+            await _warn_and_menu(
+                user_id, api, msg_id, "❌ Объявление уже не актуально."
+            )
+            return
+        if listing["seller_id"] == user_id:
+            await _warn_and_menu(
+                user_id, api, msg_id, "🙂 Это твоё собственное объявление."
+            )
+            return
+        try:
+            await notify.send_warning(
+                api, listing["seller_id"],
+                f"🛒 Твоим объявлением «{listing['title']}» интересуются.\n"
+                "Покупатель нажал «Хочу купить» в канале — телефон есть в объявлении.",
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить продавца %s", listing["seller_id"])
+        log_action(
+            user_id, audit.ACTION_LISTING_INTEREST, "listing", lid,
+            details="нажал «Хочу купить»",
+        )
+        await notify.send_warning(
+            api, user_id,
+            "✅ Продавец получил уведомление о твоём интересе.\n"
+            "Телефон для связи — в объявлении.",
         )
         return
 

@@ -214,14 +214,13 @@ def breadcrumb(*parts) -> str:
 def listing_post_text(listing: dict, seller_link: str = "") -> str:
     """Текст поста объявления в канале — единый формат для публикации и правок.
 
-    Если контакт пришёл кнопкой «Поделиться контактом» (одобренный номер), телефон в
-    тексте не дублируется: он остаётся в кнопке «📞 Позвонить мне».
+    Контакты всегда печатаются в тексте: MAX сам делает телефоны кликабельными, а
+    кнопку «позвонить» он не принимает (в `link` только http/https).
     """
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
-    if not listing.get("contact_shared"):
-        text += f"📞  {listing['contact_info']}"
+    text += f"📞  {listing['contact_info']}"
     if seller_link:
         text += f"\n💬  {seller_link}"
     return text.rstrip("\n")
