@@ -12,6 +12,10 @@ load_dotenv()
 # реально запущен (Amvera иногда не подтягивает свежий коммит из GitHub).
 APP_VERSION = "0.2.0"
 
+# Пояс для показа времени пользователю: в контейнере Amvera время UTC,
+# а проект работает в России. Влияет только на отображение, не на хранение.
+TIMEZONE = (os.getenv("TIMEZONE") or "Europe/Moscow").strip() or "Europe/Moscow"
+
 # === Обязательные переменные ===
 BOT_TOKEN = os.getenv("MAX_BOT_TOKEN")
 DATABASE_URL = os.getenv("DATABASE_URL")

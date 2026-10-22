@@ -35,7 +35,8 @@ def _sample_row(**kwargs) -> dict:
 
 def test_format_entry_is_readable():
     line = audit.format_entry(_sample_row())
-    assert "01.10 14:30" in line
+    # created_at в БД — UTC; пользователю показываем московское (14:30 UTC → 17:30 MSK)
+    assert "01.10 17:30" in line
     assert "Объявление одобрено" in line
     assert "Владимир" in line
     assert "listing #77" in line

@@ -42,10 +42,10 @@ def test_mute_status_text(monkeypatch):
     monkeypatch.setattr(notify, "get_mute_until", lambda uid, cid=None: None)
     assert "включены" in notify.mute_status_text(OWNER_ID, CHANNEL_ID)
 
-    until = datetime(2026, 10, 1, 18, 0)
+    until = datetime(2026, 10, 1, 18, 0)  # в БД это UTC
     monkeypatch.setattr(notify, "get_mute_until", lambda uid, cid=None: until)
     text = notify.mute_status_text(OWNER_ID, CHANNEL_ID)
-    assert "Тихий режим до 01.10 18:00" in text
+    assert "Тихий режим до 01.10 21:00" in text, "показываем московское время"
 
 
 # ==================== Рассылка по каналу ====================

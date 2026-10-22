@@ -10,6 +10,7 @@ from typing import Optional
 
 from max_api import MaxAPI
 from models import get_channel, get_channel_staff, get_mute_until, is_muted
+from utils import timefmt
 
 logger = logging.getLogger("bot.notify")
 
@@ -55,7 +56,7 @@ async def notify_owner_about_mute(
     api: MaxAPI, owner_id: int, moderator_id: int, channel_id: int, until
 ) -> None:
     """Сообщает владельцу, что модератор включил тихий режим (правило из договорённостей)."""
-    stamp = until.strftime("%d.%m %H:%M") if hasattr(until, "strftime") else str(until)
+    stamp = timefmt.fmt(until)
     try:
         await api.send_message(
             user_id=owner_id,
@@ -74,5 +75,5 @@ def mute_status_text(user_id: int, channel_id: Optional[int] = None) -> str:
     until = get_mute_until(user_id, channel_id)
     if not until:
         return "🔔 Уведомления включены."
-    stamp = until.strftime("%d.%m %H:%M") if hasattr(until, "strftime") else str(until)
+    stamp = timefmt.fmt(until)
     return f"🔕 Тихий режим до {stamp}."

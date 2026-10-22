@@ -5,6 +5,8 @@
 """
 from typing import Optional
 
+from utils import timefmt
+
 ACTION_APPROVE = "listing_approve"
 ACTION_REJECT = "listing_reject"
 ACTION_PUBLISH_FAIL = "listing_publish_fail"
@@ -65,8 +67,8 @@ def title(action: Optional[str]) -> str:
 def format_entry(row: dict) -> str:
     """Одна запись журнала в виде строки для сообщения в чате."""
     who = row.get("username") or row.get("actor_id") or "?"
-    when = row.get("created_at")
-    stamp = when.strftime("%d.%m %H:%M") if hasattr(when, "strftime") else str(when or "")
+    # Время в БД — UTC, пользователю показываем местное (см. utils/timefmt.py)
+    stamp = timefmt.fmt(row.get("created_at"))
     line = f"{stamp} · {title(row.get('action'))} · {who}"
     if row.get("entity"):
         line += f" · {row['entity']} #{row['entity_id']}"
