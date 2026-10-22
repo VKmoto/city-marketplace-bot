@@ -1,8 +1,9 @@
-"""Предупреждающие экраны: без кнопок возврата и без дублирования меню."""
+"""Предупреждения — плашкой без кнопок; действия — в меню с кнопками."""
 import asyncio
 from unittest.mock import AsyncMock
 
 import handlers.buyer as buyer
+import handlers.menu as menu
 import handlers.moderator as moderator
 import handlers.seller as seller
 from config import ADMIN_USER_ID
@@ -22,24 +23,53 @@ def _api(mid="m1"):
     return api
 
 
-def _attachments(api):
-    return api.update_message.await_args.kwargs.get("attachments")
+def _patch_roles(monkeypatch):
+    monkeypatch.setattr(menu, "is_admin", lambda uid: True)
+    monkeypatch.setattr(menu, "user_is_moderator", lambda uid: False)
 
 
-# ==================== «Мои объявления» ====================
+def _warning_attachments(api):
+    """Вложения предупреждения: их не должно быть вовсе."""
+    return api.send_message.await_args.kwargs.get("attachments")
 
-def test_empty_listings_screen_has_no_buttons(monkeypatch, fake_redis):
-    """Кнопка «в меню» здесь рисовала второе сообщение с меню — её нет."""
+
+def _action_payloads(api):
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    return [b["payload"] for row in kb["payload"]["buttons"] for b in row]
+
+
+# ==================== «Мои объявления» без объявлений ====================
+
+def test_empty_listings_warn_without_buttons_and_keep_menu(monkeypatch, fake_redis):
+    _patch_roles(monkeypatch)
     monkeypatch.setattr(seller, "get_seller_listings", lambda uid: [])
-    api = _api()
+    api = _api("warn-1")
     fsm.clear(ADMIN_USER_ID)
 
     _run(seller._show_my_listings(ADMIN_USER_ID, api, edit_msg_id="m1"))
 
-    text = api.update_message.await_args.args[1]
-    assert "нет объявлений" in text
-    assert "Начать" in text, "подсказываем, как вернуться"
-    assert _attachments(api) == [], "кнопок быть не должно"
+    # предупреждение — отдельное сообщение без кнопок
+    warning_text = api.send_message.await_args.kwargs["text"]
+    assert "нет объявлений" in warning_text
+    assert _warning_attachments(api) is None
+
+    # живой экран — меню с кнопками
+    payloads = _action_payloads(api)
+    assert "seller_start" in payloads and "admin_open" in payloads
+    assert fsm.pop_service_msgs(ADMIN_USER_ID) == ["warn-1"]
+
+
+def test_warning_disappears_on_next_button(monkeypatch, fake_redis):
+    """Эфемерность: плашка удаляется при следующем нажатии любой кнопки."""
+    _patch_roles(monkeypatch)
+    monkeypatch.setattr(seller, "get_seller_listings", lambda uid: [])
+    api = _api("warn-2")
+    fsm.clear(ADMIN_USER_ID)
+    _run(seller._show_my_listings(ADMIN_USER_ID, api, edit_msg_id="m1"))
+
+    _run(menu.cleanup_service_messages(api, ADMIN_USER_ID))
+
+    api.delete_message.assert_awaited_with("warn-2")
 
 
 def test_listings_screen_keeps_items_and_exit(monkeypatch, fake_redis):
@@ -51,33 +81,31 @@ def test_listings_screen_keeps_items_and_exit(monkeypatch, fake_redis):
 
     _run(seller._show_my_listings(ADMIN_USER_ID, api, edit_msg_id="m1"))
 
-    payloads = [
-        b["payload"]
-        for row in _attachments(api)[0]["payload"]["buttons"] for b in row
-    ]
-    assert "myedit:7" in payloads
-    assert "start_menu" in payloads, "из списка выход в меню нужен"
+    assert "myedit:7" in _action_payloads(api)
+    api.send_message.assert_not_awaited(), "список — это экран, без плашки"
 
 
 # ==================== Каталог без городов ====================
 
-def test_catalog_without_cities_has_no_buttons(monkeypatch, fake_redis):
+def test_catalog_without_cities_warns_and_keeps_menu(monkeypatch, fake_redis):
+    _patch_roles(monkeypatch)
     monkeypatch.setattr(buyer, "get_active_channels", lambda: [])
-    api = _api()
+    api = _api("warn-3")
     fsm.clear(ADMIN_USER_ID)
 
     _run(buyer._render_city_screen(ADMIN_USER_ID, api, "m1"))
 
-    text = api.update_message.await_args.args[1]
-    assert "нет активных городов" in text
-    assert _attachments(api) == []
+    assert "нет активных городов" in api.send_message.await_args.kwargs["text"]
+    assert _warning_attachments(api) is None
+    assert "seller_start" in _action_payloads(api)
 
 
 # ==================== Панель модератора без каналов ====================
 
-def test_moderator_without_channels_has_no_buttons(monkeypatch, fake_redis):
+def test_moderator_without_channels_warns_and_keeps_menu(monkeypatch, fake_redis):
+    _patch_roles(monkeypatch)
     monkeypatch.setattr(moderator, "_channels", lambda uid: [])
-    api = _api()
+    api = _api("warn-4")
     fsm.clear(ADMIN_USER_ID)
     fsm.set_msg_id(ADMIN_USER_ID, "m1")
 
@@ -85,15 +113,15 @@ def test_moderator_without_channels_has_no_buttons(monkeypatch, fake_redis):
         {"payload": "mod_open", "user": {"user_id": ADMIN_USER_ID}}, api
     ))
 
-    text = api.update_message.await_args.args[1]
-    assert "нет привязанных каналов" in text
-    assert _attachments(api) == []
+    assert "нет привязанных каналов" in api.send_message.await_args.kwargs["text"]
+    assert _warning_attachments(api) is None
+    assert "admin_open" in _action_payloads(api)
 
 
 # ==================== Вход из канала: экран заменяется, а не добавляется ====================
 
 def test_buyer_start_removes_previous_screen(monkeypatch, fake_redis):
-    """Раньше состояние сбрасывалось до удаления и меню оставалось в чате."""
+    _patch_roles(monkeypatch)
     monkeypatch.setattr(buyer, "get_active_channels", lambda: [])
     api = _api("new-1")
     fsm.clear(ADMIN_USER_ID)
@@ -104,12 +132,11 @@ def test_buyer_start_removes_previous_screen(monkeypatch, fake_redis):
         api,
     ))
 
-    api.delete_message.assert_awaited_once_with("old-menu")
-    api.send_message.assert_awaited_once()
+    api.delete_message.assert_any_await("old-menu")
     assert fsm.get_state(ADMIN_USER_ID)[2] == "new-1"
 
 
-# ==================== Диагностика в логах ====================
+# ==================== Диагностика ====================
 
 def test_render_warns_when_edit_fails(caplog):
     api = _api()

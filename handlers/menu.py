@@ -43,12 +43,27 @@ def _menu_keyboard(user_id: int) -> dict:
 
 
 def main_menu_keyboard(user_id: int) -> dict:
-    """Главное меню пользователя — для предупреждений, которые показываются вместо меню.
-
-    Так предупреждение живёт в том же сообщении, что и меню, и отдельная кнопка
-    «В главное меню» не нужна (иначе она создаёт второе сообщение с меню).
-    """
+    """Главное меню пользователя — для экранов, которые его заменяют."""
     return _menu_keyboard(user_id)
+
+
+async def show_warning_with_menu(
+    user_id: int,
+    api: MaxAPI,
+    msg_id,
+    warning: str,
+    title: str = "Выбери раздел:",
+) -> None:
+    """Предупреждение — отдельным эфемерным сообщением, действие — в меню.
+
+    Разделение ролей: меню — это действие (кнопки, живёт в одном сообщении),
+    предупреждение — эфемерная плашка без кнопок, которая исчезнет при следующем
+    нажатии. Поэтому предупреждение не превращается в тупик и не дублирует меню.
+    """
+    from utils import notify
+
+    await notify.send_warning(api, user_id, warning)
+    await render(user_id, api, msg_id, title, _menu_keyboard(user_id))
 
 
 def is_menu_command(text: str) -> bool:

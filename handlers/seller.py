@@ -966,15 +966,15 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 
 async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str] = None) -> None:
     """Список объявлений продавца — в живом экране."""
+    from handlers import menu as menu_handler
+
     listings = get_seller_listings(user_id)
     if not listings:
-        # Без кнопок: любая кнопка «в меню» рисовала второе сообщение с меню,
-        # а вернуться можно любым сообщением или кнопкой «Начать»
-        await render(
+        # Предупреждение — отдельной плашкой без кнопок, меню остаётся действием
+        await menu_handler.show_warning_with_menu(
             user_id, api, edit_msg_id,
-            "📋 Мои объявления\n\nУ тебя пока нет объявлений.\n\n"
-            "Любое сообщение или «Начать» вернут главное меню.",
-            None,
+            "📋 Мои объявления\n\nУ тебя пока нет объявлений.\n"
+            "Подать первое можно из главного меню.",
         )
         return
     rows: list = []

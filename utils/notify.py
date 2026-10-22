@@ -58,6 +58,29 @@ async def send_service(
     return True
 
 
+async def send_warning(api: MaxAPI, user_id: int, text: str) -> bool:
+    """Предупреждение — отдельным сообщением БЕЗ кнопок.
+
+    Такие сообщения не заменяют собой меню и не мешают навигации: они висят ниже
+    и удаляются при следующем нажатии любой кнопки (см. `fsm.add_service_msg`).
+    """
+    from utils import fsm
+    from utils.common import extract_message_id
+
+    try:
+        resp = await api.send_message(user_id=user_id, text=text)
+    except Exception:
+        logger.exception("Не удалось отправить предупреждение %s", user_id)
+        return False
+    mid = extract_message_id(resp)
+    if mid:
+        try:
+            fsm.add_service_msg(user_id, mid)
+        except Exception:
+            logger.exception("Не удалось запомнить предупреждение %s", mid)
+    return True
+
+
 async def notify_channel_staff(
     api: MaxAPI,
     channel_id: int,

@@ -78,11 +78,13 @@ def _extract_source_chat_id(callback: dict) -> Optional[int]:
 async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
     if not cities:
-        await render(
+        # Плашка-предупреждение отдельно, меню с кнопками — в живом экране
+        from handlers import menu as menu_handler
+
+        await menu_handler.show_warning_with_menu(
             user_id, api, msg_id,
-            "Каталог объявлений\n\n⚠️  Пока нет активных городов.\n\n"
-            "Любое сообщение или «Начать» вернут главное меню.",
-            None,
+            "📂 Каталог\n\n⚠️  Пока нет активных городов.\n"
+            "Как только администратор добавит город, каталог заработает.",
         )
         return
     kb = kb_cities_for_buyer(cities)
