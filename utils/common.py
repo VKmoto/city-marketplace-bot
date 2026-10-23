@@ -240,16 +240,23 @@ def promo_badge_html(listing: dict) -> str:
 
     Красным помечается только сам статус: красный заголовок во всю ширину читался
     как ошибка (тем же красным бот пишет предупреждения), а маленькая метка
-    воспринимается как ярлык «выделено». Размер акцента делает `<h1>`.
+    воспринимается как ярлык «выделено». Размер акцента делает `<h1>`, а полужирный
+    держит ярлык на фоне фотографий и текста.
     """
     tail = promo_until_text(listing)
-    return f"<mark>🔥 ПОДНЯТО</mark>" + (f" · {tail}" if tail else "")
+    return f"<mark><b>🔥 ПОДНЯТО</b></mark>" + (f" · {tail}" if tail else "")
 
 
 def promo_status_line(listing: dict) -> str:
     """Строка статуса для экранов: «🔥 Поднято в каталоге до 26.10»."""
     tail = promo_until_text(listing)
     return "🔥 Поднято в каталоге" + (f" {tail}" if tail else "")
+
+
+# Красная линия-рамка вокруг платного поста. Подчёркивания в моноширинном шрифте
+# соединяются в сплошную черту (в обычном шрифте между ними просветы), а `<mark>`
+# делает её красной — других цветов в MAX нет.
+PROMO_RULE = "<mark><code>" + "_" * 16 + "</code></mark>"
 
 
 def listing_post(listing: dict) -> tuple[str, Optional[str]]:
@@ -268,11 +275,11 @@ def listing_post(listing: dict) -> tuple[str, Optional[str]]:
 def listing_post_html(listing: dict) -> str:
     """Размеченный текст платного поста. Пользовательский текст экранируем."""
     title = escape(str(listing.get("title") or ""))
-    text = f"{promo_badge_html(listing)}\n<h1>{title}</h1>\n"
+    text = f"{PROMO_RULE}\n{promo_badge_html(listing)}\n<h1><b>{title}</b></h1>\n"
     text += f"💰 <code><b>{escape(fmt_price(listing.get('price')))}</b></code>\n"
     if listing.get("description"):
         text += f"📝  {escape(str(listing['description']))}\n"
-    text += f"📞  {escape(str(listing.get('contact_info') or ''))}"
+    text += f"📞  {escape(str(listing.get('contact_info') or ''))}\n{PROMO_RULE}"
     return text
 
 

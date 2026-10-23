@@ -51,10 +51,12 @@ def test_user_text_is_escaped():
 
 def test_highlight_keeps_structure():
     html = listing_post_html(_listing(is_promoted=True))
-    assert html.startswith("<mark>🔥 ПОДНЯТО</mark>")
-    assert html.count("<mark>") == 1, "красный — только на ярлыке статуса"
-    assert "<h1>Продам участок</h1>" in html
+    assert html.startswith("<mark><code>___")
+    assert "<mark><b>🔥 ПОДНЯТО</b></mark>" in html
+    assert html.count("<mark>") == 3, "красные — только ярлык и две линии рамки"
+    assert "<h1><b>Продам участок</b></h1>" in html
     assert "📞" in html
+    assert html.endswith("</code></mark>"), "рамка закрывается после контакта"
 
 
 def test_badge_shows_until_date():
@@ -67,9 +69,16 @@ def test_badge_shows_until_date():
 
 def test_badge_without_expiry_has_no_date():
     html = listing_post_html(_listing(is_promoted=True, promoted_until=None))
-    assert html.startswith("<mark>🔥 ПОДНЯТО</mark>\n<h1>")
+    assert "<mark><b>🔥 ПОДНЯТО</b></mark>\n<h1>" in html
     assert "до " not in html
     assert promo_until_text(_listing()) == ""
+
+
+def test_badge_and_title_are_bold():
+    """Без полужирного ярлык и заголовок выглядят «жидковато» на фоне фото."""
+    html = listing_post_html(_listing(is_promoted=True))
+    assert "<mark><b>" in html
+    assert "<h1><b>" in html
 
 
 def test_promo_status_line_has_date():
