@@ -2,6 +2,7 @@
 import json
 import logging
 import uuid
+from decimal import Decimal
 from typing import Optional
 from database import db_cursor
 from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
@@ -543,13 +544,14 @@ def send_listing_to_moderation(listing_id: int) -> None:
 
     Правка опубликованного объявления не применяется сразу: сначала модератор должен
     увидеть новый текст (цена, описание и контакт могут измениться как угодно).
+    `awaiting_payment` тоже возвращается в очередь: текст изменился, а оплачен он не был.
     """
     with db_cursor() as cur:
         cur.execute(
             """
             UPDATE listing_channels
             SET status = 'pending', message_id = NULL
-            WHERE listing_id = %s AND status IN ('active', 'pending')
+            WHERE listing_id = %s AND status IN ('active', 'pending', 'awaiting_payment')
             """,
             (listing_id,),
         )
@@ -1558,17 +1560,29 @@ def create_payment(
     days: int,
     provider: str = "manual",
     external_id: Optional[str] = None,
+    kind: str = "promotion",
+    channel_id: Optional[int] = None,
+    category_id: Optional[int] = None,
+    approved_by: Optional[int] = None,
 ) -> int:
+    """Заявка на оплату: продвижение (`kind='promotion'`) или размещение в канале.
+
+    Для размещения важны `channel_id` и `category_id`: по ним считается начисление
+    владельцу канала, а после подтверждения оплаты бот публикует объявление.
+    """
     if external_id is None:
         external_id = f"p{uuid.uuid4().hex[:12]}"
     with db_cursor() as cur:
         cur.execute(
             """
-            INSERT INTO payments (listing_id, user_id, amount, days, provider, external_id)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO payments
+                (listing_id, user_id, amount, days, provider, external_id,
+                 kind, channel_id, category_id, approved_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING payment_id
             """,
-            (listing_id, user_id, amount, days, provider, external_id),
+            (listing_id, user_id, amount, days, provider, external_id,
+             kind, channel_id, category_id, approved_by),
         )
         return cur.fetchone()["payment_id"]
 
@@ -1603,10 +1617,12 @@ def list_pending_payments(limit: int = 10) -> list[dict]:
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT p.*, l.title AS listing_title, u.username
+            SELECT p.*, l.title AS listing_title, u.username,
+                   c.title AS channel_title, c.city AS channel_city
             FROM payments p
             LEFT JOIN listings l ON l.listing_id = p.listing_id
             LEFT JOIN users u ON u.user_id = p.user_id
+            LEFT JOIN channels c ON c.channel_id = p.channel_id
             WHERE p.status = 'pending'
             ORDER BY p.created_at ASC
             LIMIT %s
@@ -1650,3 +1666,230 @@ def set_payment_external_id(payment_id: int, external_id: str) -> None:
             "UPDATE payments SET external_id = %s WHERE payment_id = %s",
             (external_id, payment_id),
         )
+
+
+# ==================== Платное размещение в разделах канала ====================
+
+def set_placement_price(channel_id: int, category_id: int, price) -> None:
+    """Владелец канала назначает цену за размещение в разделе (0 — снять плату)."""
+    if float(price) <= 0:
+        clear_placement_price(channel_id, category_id)
+        return
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO channel_placement_prices (channel_id, category_id, price, is_active)
+            VALUES (%s, %s, %s, TRUE)
+            ON CONFLICT (channel_id, category_id) DO UPDATE
+                SET price = EXCLUDED.price, is_active = TRUE, updated_at = NOW()
+            """,
+            (channel_id, category_id, price),
+        )
+
+
+def clear_placement_price(channel_id: int, category_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM channel_placement_prices
+            WHERE channel_id = %s AND category_id = %s
+            """,
+            (channel_id, category_id),
+        )
+
+
+def get_channel_placement_prices(channel_id: int) -> list[dict]:
+    """Платные разделы канала: цена, название раздела и уровень вложенности."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.category_id, p.price, c.name, c.emoji
+            FROM channel_placement_prices p
+            LEFT JOIN categories c ON c.category_id = p.category_id
+            WHERE p.channel_id = %s AND p.is_active = TRUE
+            ORDER BY c.name
+            """,
+            (channel_id,),
+        )
+        return cur.fetchall()
+
+
+def find_placement_price(channel_id: int, category_id: Optional[int]) -> Optional[Decimal]:
+    """Цена размещения для раздела канала с учётом вложенности.
+
+    Цена, заданная на узел, действует и на его подкатегории, поэтому ищем по цепочке
+    вверх и берём ближайшую найденную. None — размещение в этом разделе бесплатное.
+    """
+    if not category_id:
+        return None
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            WITH RECURSIVE chain AS (
+                SELECT category_id, parent_id, 1 AS depth
+                FROM categories WHERE category_id = %s
+                UNION ALL
+                SELECT c.category_id, c.parent_id, chain.depth + 1
+                FROM categories c JOIN chain ON c.category_id = chain.parent_id
+            )
+            SELECT p.price
+            FROM chain
+            JOIN channel_placement_prices p ON p.category_id = chain.category_id
+            WHERE p.channel_id = %s AND p.is_active = TRUE
+            ORDER BY chain.depth
+            LIMIT 1
+            """,
+            (category_id, channel_id),
+        )
+        row = cur.fetchone()
+        return row["price"] if row else None
+
+
+def get_pending_placement_payment(listing_id: int, channel_id: int) -> Optional[dict]:
+    """Незакрытая заявка на оплату размещения этого объявления в этом канале."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM payments
+            WHERE listing_id = %s AND channel_id = %s
+              AND kind = 'placement' AND status = 'pending'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (listing_id, channel_id),
+        )
+        return cur.fetchone()
+
+
+def set_listing_channel_status(listing_id: int, channel_id: int, status: str) -> None:
+    """Меняет статус объявления в одном канале (например, awaiting_payment)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = %s
+            WHERE listing_id = %s AND channel_id = %s
+            """,
+            (status, listing_id, channel_id),
+        )
+
+
+def get_listing_channel_status(listing_id: int, channel_id: int) -> Optional[str]:
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT status FROM listing_channels WHERE listing_id = %s AND channel_id = %s",
+            (listing_id, channel_id),
+        )
+        row = cur.fetchone()
+        return row["status"] if row else None
+
+
+# ==================== Начисления и выплаты владельцам каналов ====================
+
+def list_channel_accruals() -> list[dict]:
+    """Начисления по каналам, которые ещё не вошли ни в одну выплату."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.channel_id,
+                   c.title, c.city, c.owner_user_id,
+                   COALESCE(c.owner_share_percent, 100) AS owner_share_percent,
+                   COALESCE(SUM(p.amount), 0) AS accrued,
+                   COUNT(*) AS payments_count
+            FROM payments p
+            LEFT JOIN channels c ON c.channel_id = p.channel_id
+            WHERE p.kind = 'placement' AND p.status = 'succeeded' AND p.payout_id IS NULL
+            GROUP BY p.channel_id, c.title, c.city, c.owner_user_id,
+                     c.owner_share_percent
+            ORDER BY accrued DESC
+            """
+        )
+        return cur.fetchall()
+
+
+def get_channel_accrual(channel_id: int) -> dict:
+    """Сколько начислено каналу и не выплачено (сумма, число платежей, доля)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT COALESCE(SUM(amount), 0) AS accrued, COUNT(*) AS payments_count
+            FROM payments
+            WHERE kind = 'placement' AND status = 'succeeded'
+              AND payout_id IS NULL AND channel_id = %s
+            """,
+            (channel_id,),
+        )
+        row = cur.fetchone() or {"accrued": 0, "payments_count": 0}
+        ch = get_channel(channel_id) or {}
+        row["title"] = ch.get("title") or str(channel_id)
+        row["city"] = ch.get("city") or ""
+        row["owner_user_id"] = ch.get("owner_user_id")
+        row["owner_share_percent"] = ch.get("owner_share_percent")
+        if row["owner_share_percent"] is None:
+            row["owner_share_percent"] = 100
+        return row
+
+
+def set_channel_owner_share(channel_id: int, percent: int) -> None:
+    """Доля владельца канала в процентах от начислений (остальное — комиссия админа)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET owner_share_percent = %s WHERE channel_id = %s",
+            (percent, channel_id),
+        )
+
+
+def create_channel_payout(channel_id: int, percent: int, created_by: Optional[int]) -> Optional[dict]:
+    """Фиксирует выплату: считает сумму, помечает платежи выплаченными.
+
+    Возвращает запись о выплате или None, если платить нечего. Идемпотентно по
+    смыслу: в выплату попадают только платежи без payout_id.
+    """
+    percent = max(0, min(100, int(percent)))
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT payment_id, amount FROM payments
+            WHERE kind = 'placement' AND status = 'succeeded'
+              AND payout_id IS NULL AND channel_id = %s
+            FOR UPDATE
+            """,
+            (channel_id,),
+        )
+        rows = cur.fetchall()
+        if not rows:
+            return None
+        total = sum((row["amount"] for row in rows), Decimal("0"))
+        to_pay = (total * Decimal(percent) / Decimal(100)).quantize(Decimal("0.01"))
+        cur.execute(
+            """
+            INSERT INTO channel_payouts
+                (channel_id, amount, owner_share_percent, payments_count, created_by)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING payout_id, channel_id, amount, owner_share_percent,
+                      payments_count, created_at
+            """,
+            (channel_id, to_pay, percent, len(rows), created_by),
+        )
+        payout = cur.fetchone()
+        cur.execute(
+            """
+            UPDATE payments SET payout_id = %s
+            WHERE channel_id = %s AND kind = 'placement' AND status = 'succeeded'
+              AND payout_id IS NULL
+            """,
+            (payout["payout_id"], channel_id),
+        )
+        payout["gross"] = total
+        return payout
+
+
+def list_channel_payouts(channel_id: int, limit: int = 10) -> list[dict]:
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM channel_payouts
+            WHERE channel_id = %s
+            ORDER BY created_at DESC LIMIT %s
+            """,
+            (channel_id, limit),
+        )
+        return cur.fetchall()

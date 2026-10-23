@@ -88,6 +88,8 @@ class S:
     MOD_CH_RENAME = "mod_ch_rename"
     MOD_REJECT_REASON = "mod_reject_reason"
     MOD_TEAM_ADD = "mod_team_add"
+    MOD_PLACE_PRICE = "mod_place_price"
+    ADMIN_PAYOUT_PERCENT = "admin_payout_percent"
 
 
 # ==================== Резервное хранилище в памяти ====================

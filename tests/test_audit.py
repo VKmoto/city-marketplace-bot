@@ -78,6 +78,8 @@ def _setup(monkeypatch):
     })
     # после отклонения бот открывает следующее объявление из очереди
     monkeypatch.setattr(mod, "get_listings_for_moderation", lambda cid, limit=1: [])
+    # карточка канала показывает число платных разделов
+    monkeypatch.setattr(mod, "get_channel_placement_prices", lambda cid: [])
 
 
 def test_reject_is_logged(monkeypatch, fake_redis):

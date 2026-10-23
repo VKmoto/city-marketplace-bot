@@ -210,6 +210,8 @@ def _admin_setup(monkeypatch):
     monkeypatch.setattr(admin, "log_action", lambda *a, **k: logged.append(a))
     monkeypatch.setattr(admin, "get_listing", lambda lid: _listing())
     monkeypatch.setattr(admin, "list_pending_payments", lambda limit=10: [])
+    # Продвижение включает utils.billing — он читает модель напрямую
+    monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
     return logged
 
 
@@ -239,7 +241,7 @@ def test_admin_confirms_payment_and_activates_promotion(monkeypatch, fake_redis)
     monkeypatch.setattr(admin, "get_payment", lambda pid: _payment())
     monkeypatch.setattr(admin, "mark_payment_succeeded", lambda pid: True)
     activated = []
-    monkeypatch.setattr(admin, "activate_promotion",
+    monkeypatch.setattr(models, "activate_promotion",
                         lambda lid, days: activated.append((lid, days)))
     api = AsyncMock()
     fsm.clear(ADMIN_USER_ID)
@@ -257,7 +259,7 @@ def test_confirm_is_idempotent(monkeypatch, fake_redis):
     monkeypatch.setattr(admin, "get_payment", lambda pid: _payment(status="succeeded"))
     monkeypatch.setattr(admin, "mark_payment_succeeded", lambda pid: False)
     activated = []
-    monkeypatch.setattr(admin, "activate_promotion", lambda lid, days: activated.append(lid))
+    monkeypatch.setattr(models, "activate_promotion", lambda lid, days: activated.append(lid))
     api = AsyncMock()
     fsm.clear(ADMIN_USER_ID)
     fsm.set_msg_id(ADMIN_USER_ID, "a-3")

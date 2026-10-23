@@ -25,6 +25,13 @@ from models import (
     claim_listing_for_channel,
     reject_listing_in_channel,
     set_listing_message_id,
+    get_channel_placement_prices,
+    set_placement_price,
+    clear_placement_price,
+    get_channel_accrual,
+    get_root_categories,
+    get_subcategories,
+    get_category,
     set_channel_paused,
     update_channel_title,
     mark_channel_messages_deleted,
@@ -47,11 +54,14 @@ from keyboards import (
     kb_back,
     kb_moderator_settings,
     kb_mute_settings,
+    kb_placement_prices,
+    kb_price_categories,
     inline_kb,
 )
 from utils import fsm
 from utils import audit
 from utils import notify
+from handlers.publishing import publish_listing_to_channel, requires_payment
 from utils.fsm import S
 from utils.common import (
     extract_message_id,
@@ -328,9 +338,142 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     )
     if ch.get("pause_reason"):
         text += f"\n💬  Причина паузы: {ch['pause_reason']}"
+    prices = get_channel_placement_prices(channel_id) if is_owner else []
+    if prices:
+        text += f"\n💳 Платных разделов: {len(prices)}"
     if not is_owner:
         text += "\n\nНастройки канала меняет владелец."
-    await render(user_id, api, msg_id, text, kb_moderator_channel(is_owner))
+    await render(
+        user_id, api, msg_id, text,
+        kb_moderator_channel(is_owner, paid_sections=bool(is_owner)),
+    )
+
+
+# ==================== Платные разделы канала (владелец) ====================
+
+async def _render_placement_prices(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Список платных разделов: цена и название, тап по строке — снять плату."""
+    if not is_channel_owner(user_id, channel_id):
+        await _deny_owner(user_id, api, msg_id)
+        return
+    ch = get_channel(channel_id) or {}
+    prices = get_channel_placement_prices(channel_id)
+    text = (
+        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал', '💳 Платные разделы')}\n\n"
+        f"Канал: «{ch.get('title') or channel_id}»\n"
+    )
+    if prices:
+        text += f"Платных разделов: {len(prices)}\n"
+        for p in prices:
+            name = " ".join(x for x in (p.get("emoji"), p.get("name")) if x) or f"#{p['category_id']}"
+            text += f"• {p['price']:g} ₽ — {name}\n"
+    else:
+        text += "Пока размещение везде бесплатное.\n"
+    text += (
+        "\nЦена задаётся на раздел, подкатегорию или корневую категорию — "
+        "и действует на всё, что внутри.\n"
+        "Продавец платит после проверки модератором, деньги приходят администратору."
+    )
+    # Владельцу видно, сколько уже начислено и сколько к выплате — это его заработок
+    try:
+        accrual = get_channel_accrual(channel_id)
+        if accrual.get("accrued"):
+            percent = int(accrual.get("owner_share_percent") or 100)
+            total = float(accrual["accrued"])
+            to_pay = total * percent / 100
+            text += (
+                f"\n\n💰 Начислено за размещения: {total:,.0f} ₽"
+                .replace(",", "\u00a0")
+            )
+            text += f"\n➡️ К выплате тебе: {to_pay:,.0f} ₽ ({percent}%)".replace(",", "\u00a0")
+    except Exception:
+        logger.exception("Не удалось показать начисления каналу %s", channel_id)
+    await render(user_id, api, msg_id, text, kb_placement_prices(prices))
+
+
+async def _render_price_categories(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, path: list[int]
+) -> None:
+    """Спуск по дереву категорий, чтобы задать цену конкретному разделу."""
+    if not path:
+        categories = get_root_categories()
+        node = None
+    else:
+        node = get_category(path[-1])
+        categories = get_subcategories(path[-1])
+    parts = [MOD_CRUMB, "📢 Мой канал", "💳 Платные разделы"]
+    if node:
+        parts.append(" ".join(x for x in (node.get("emoji"), node.get("name")) if x))
+    text = f"{breadcrumb(*parts)}\n\n"
+    if categories:
+        text += "Выбери раздел — или задай цену на этот уровень:"
+    else:
+        text += "Подкатегорий нет — можно задавать цену на этот раздел."
+    kb = kb_price_categories(categories, can_pick=bool(node))
+    await render(user_id, api, msg_id, text, kb)
+
+
+async def _render_price_prompt(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, category_id: int
+) -> None:
+    """Ввод цены за размещение в выбранном разделе."""
+    if not is_channel_owner(user_id, channel_id):
+        await _deny_owner(user_id, api, msg_id)
+        return
+    category = get_category(category_id) or {}
+    name = " ".join(x for x in (category.get("emoji"), category.get("name")) if x) or f"#{category_id}"
+    fsm.set_state(user_id, S.MOD_PLACE_PRICE)
+    fsm.update_data(
+        user_id, channel_id=channel_id, price_category_id=category_id, price_path=None
+    )
+    await render(
+        user_id, api, msg_id,
+        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал', '💳 Платные разделы', name)}\n\n"
+        "Сколько стоит размещение одного объявления в этом разделе?\n"
+        "Напиши число в рублях, например 200. Чтобы сделать раздел бесплатным — 0.",
+        kb_back(),
+    )
+
+
+async def _set_price_from_text(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], text: str, data: dict
+) -> None:
+    """Проверяет и сохраняет цену, введённую владельцем канала."""
+    channel_id = data.get("channel_id")
+    category_id = data.get("price_category_id")
+    if not channel_id or not category_id:
+        fsm.set_state(user_id, S.IDLE)
+        await _render_channel_card(user_id, api, msg_id, channel_id or 0)
+        return
+    if not is_channel_owner(user_id, channel_id):
+        await _deny_owner(user_id, api, msg_id)
+        return
+    try:
+        price = int(str(text).strip().replace(" ", "").replace("₽", ""))
+    except ValueError:
+        await edit(msg_id, api, "❌ Нужно число, например 200 (или 0 — бесплатно).", kb_back())
+        return
+    if price < 0 or price > 100000:
+        await edit(msg_id, api, "❌ Цена должна быть от 0 до 100 000 ₽.", kb_back())
+        return
+
+    if price == 0:
+        clear_placement_price(channel_id, category_id)
+        log_action(
+            user_id, audit.ACTION_PLACEMENT_PRICE, "channel", channel_id, channel_id,
+            details=f"раздел #{category_id}: бесплатно",
+        )
+    else:
+        set_placement_price(channel_id, category_id, price)
+        log_action(
+            user_id, audit.ACTION_PLACEMENT_PRICE, "channel", channel_id, channel_id,
+            details=f"раздел #{category_id}: {price} ₽",
+        )
+    fsm.set_state(user_id, S.IDLE)
+    fsm.update_data(user_id, price_category_id=None, price_path=None)
+    await _render_placement_prices(user_id, api, msg_id, channel_id)
 
 
 async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
@@ -495,6 +638,66 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await edit(msg_id, api, "Введи новое название канала:", kb_back())
         return
 
+    # === ПЛАТНЫЕ РАЗДЕЛЫ КАНАЛА ===
+    if payload == "mod_prices":
+        await _render_placement_prices(user_id, api, msg_id, channel_id)
+        return
+
+    if payload == "mod_price_add":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        fsm.update_data(user_id, price_path=[], channel_id=channel_id)
+        await _render_price_categories(user_id, api, msg_id, channel_id, [])
+        return
+
+    if payload.startswith("mod_price_cat:"):
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        try:
+            category_id = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        path = list(data.get("price_path") or [])
+        path.append(category_id)
+        fsm.update_data(user_id, price_path=path)
+        await _render_price_categories(user_id, api, msg_id, channel_id, path)
+        return
+
+    if payload == "mod_price_pick":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        path = list(data.get("price_path") or [])
+        if path:
+            await _render_price_prompt(user_id, api, msg_id, channel_id, path[-1])
+        return
+
+    if payload == "mod_price_up":
+        path = list(data.get("price_path") or [])
+        if path:
+            path.pop()
+        fsm.update_data(user_id, price_path=path)
+        await _render_price_categories(user_id, api, msg_id, channel_id, path)
+        return
+
+    if payload.startswith("mod_price_del:"):
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        try:
+            category_id = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        clear_placement_price(channel_id, category_id)
+        log_action(
+            user_id, audit.ACTION_PLACEMENT_PRICE, "channel", channel_id, channel_id,
+            details=f"раздел #{category_id}: плата снята",
+        )
+        await _render_placement_prices(user_id, api, msg_id, channel_id)
+        return
+
     if payload == "mod_channel_leave":
         if not is_channel_owner(user_id, channel_id):
             await _deny_owner(user_id, api, msg_id)
@@ -602,36 +805,27 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
         await _show_next(user_id, api, msg_id, channel_id)
         return
 
-    photos = get_listing_photos(listing_id)
-    kb = inline_kb([
-        [("💬  Связаться с продавцом", f"contact:{listing_id}")],
-        [("🚩 Пожаловаться", f"report:{listing_id}")],
-    ])
-    attachments = photos_to_attachments(photos) + [kb]
-
-    resp = await api.send_message(
-        chat_id=channel_id, text=listing_post_text(listing), attachments=attachments
-    )
-    if "error" in resp:
-        logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
-        release_listing_claim(listing_id, channel_id)
-        log_action(
-            user_id, audit.ACTION_PUBLISH_FAIL, "listing", listing_id, channel_id,
-            details=str(resp.get("error")),
+    # Платный раздел: пост выйдет после оплаты, а пока объявление ждёт продавца
+    gate = await requires_payment(api, listing, channel_id, user_id)
+    if gate["needed"]:
+        await edit(
+            msg_id, api,
+            f"✅ Объявление «{listing['title']}» одобрено.\n\n"
+            f"💳 Размещение в этом разделе платное: {gate['price']} ₽.\n"
+            "Продавец получил заявку на оплату — объявление появится в канале "
+            "сразу после подтверждения оплаты.",
+            kb_back(),
         )
+        return
+
+    result = await publish_listing_to_channel(api, listing_id, channel_id, user_id)
+    if not result["ok"]:
         await edit(
             msg_id, api,
             "⚠️  Не удалось опубликовать объявление в канал. Попробуй ещё раз.",
             kb_back(),
         )
         return
-
-    channel_msg_id = extract_message_id(resp)
-    if channel_msg_id:
-        set_listing_message_id(listing_id, channel_id, channel_msg_id)
-
-    approve_listing_in_channel(listing_id, channel_id, user_id)
-    log_action(user_id, audit.ACTION_APPROVE, "listing", listing_id, channel_id)
 
     try:
         await api.send_message(
@@ -692,6 +886,10 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         log_action(user_id, audit.ACTION_CHANNEL_RENAME, "channel", ch_id, ch_id, details=text)
         fsm.set_state(user_id, S.IDLE)
         await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if state == S.MOD_PLACE_PRICE:
+        await _set_price_from_text(user_id, api, msg_id, text, data)
         return
 
     if state == S.MOD_TEAM_ADD:

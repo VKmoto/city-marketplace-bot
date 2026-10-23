@@ -40,6 +40,7 @@ from models import (
     update_listing_field,
     create_payment,
     get_pending_payment_for_listing,
+    get_pending_placement_payment,
     get_payment,
     set_payment_external_id,
     set_user_profile_link,
@@ -573,14 +574,24 @@ async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payme
         return
 
     url = None
+    is_placement = (payment.get("kind") or "promotion") == "placement"
+    if is_placement:
+        channel_id = payment.get("channel_id")
+        channel = (get_channel(channel_id) or {}) if channel_id else {}
+        description = (
+            f"Размещение объявления #{payment.get('listing_id')} "
+            f"в канале «{channel.get('title') or channel_id or '—'}»"
+        )
+    else:
+        description = (
+            f"Продвижение объявления #{payment.get('listing_id')} "
+            f"на {payment.get('days')} дн."
+        )
     if PAYMENT_PROVIDER == "yookassa" and payments.yookassa_configured():
         created = await payments.create_yookassa_payment(
             payment,
             return_url=PAYMENT_RETURN_URL,
-            description=(
-                f"Продвижение объявления #{payment.get('listing_id')} "
-                f"на {payment.get('days')} дн."
-            ),
+            description=description,
         )
         if created:
             if created.get("id"):
@@ -592,15 +603,18 @@ async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payme
             user_id, api, msg_id,
             f"💳 Оплата {payment.get('amount')} ₽\n\n"
             f"Ссылка на оплату:\n{url}\n\n"
-            "После оплаты продвижение включится автоматически — вернись в этот чат.",
+            "После оплаты всё включится автоматически — вернись в этот чат.",
             kb_back(),
         )
         return
 
+    what_happens = (
+        "объявление выйдет в канал" if is_placement else "продвижение включится"
+    )
     await notify.send_warning(
         api, user_id,
         "💳 Онлайн-оплата ещё подключается.\n"
-        "Заявка передана администратору: он подтвердит поступление, и продвижение включится.",
+        f"Заявка передана администратору: он подтвердит поступление, и {what_happens}.",
     )
 
 
@@ -970,6 +984,38 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
 # ==================== Экраны предпросмотра и управления ====================
 
+def _paid_sections_note(data: dict, cities_ids: list) -> str:
+    """Предупреждение в предпросмотре: размещение в этих разделах платное.
+
+    Продавец должен увидеть цену до подачи — иначе оплата после модерации
+    становится неприятной неожиданностью.
+    """
+    category_id = data.get("subcategory_id") or data.get("category_id")
+    if not category_id or not cities_ids:
+        return ""
+    try:
+        from models import find_placement_price, get_channel
+
+        prices = []
+        for channel_id in cities_ids:
+            price = find_placement_price(channel_id, category_id)
+            if price:
+                channel = get_channel(channel_id) or {}
+                prices.append((channel.get("title") or str(channel_id), price))
+    except Exception:
+        logger.exception("Не удалось проверить платное размещение для разделов")
+        return ""
+    if not prices:
+        return ""
+    lines = "\n".join(f"• {title} — {price:g} ₽" for title, price in prices)
+    return (
+        "💳 В выбранных разделах размещение платное (разово, за объявление):\n"
+        f"{lines}\n"
+        "Оплата — после проверки модератором: объявление выйдет в канал только "
+        "после неё."
+    )
+
+
 async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
     title = data.get("title", "")
@@ -992,6 +1038,11 @@ async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> N
     text += f"📞  {contact}\n"
     text += f"📷 Фото: {len(photos)}\n"
     text += f"🌍 Города: {city_names}"
+
+    # Платное размещение: продавец должен знать цену до подачи, а не после модерации
+    paid_note = _paid_sections_note(data, cities_ids)
+    if paid_note:
+        text += f"\n\n{paid_note}"
 
     # Один вызов: фото + клавиатура вместе
     attachments = photos_to_attachments(photos) + [kb_listing_preview()]
@@ -1133,6 +1184,24 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
     )
 
 
+def _pending_placement_payment(listing_id: int) -> Optional[dict]:
+    """Незакрытая заявка на оплату размещения этого объявления (для карточки)."""
+    try:
+        rows = get_listing_channel_ids(listing_id)
+    except Exception:
+        logger.exception("Не удалось получить каналы объявления %s", listing_id)
+        return None
+    for channel_id in rows:
+        try:
+            payment = get_pending_placement_payment(listing_id, channel_id)
+        except Exception:
+            logger.exception("Не удалось проверить оплату размещения %s", listing_id)
+            continue
+        if payment:
+            return payment
+    return None
+
+
 async def _render_listing_manage(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int, note: Optional[str] = None
 ) -> None:
@@ -1145,10 +1214,20 @@ async def _render_listing_manage(
     if listing.get("is_promoted"):
         # Продавец должен видеть, за что заплатил и до какого числа это работает
         text += f"\n{promo_status_line(listing)}"
+    pay_payment = _pending_placement_payment(listing_id)
+    if pay_payment:
+        text += (
+            f"\n💳 Ждёт оплаты размещения: {pay_payment.get('amount')} ₽ — "
+            "после оплаты объявление выйдет в канал."
+        )
     text += f"\n📊  Статус: {listing['status']}"
     if note:
         text = f"{note}\n\n{text}"
-    kb = kb_listing_manage(listing_id, promotion=PROMOTION_ENABLED)
+    kb = kb_listing_manage(
+        listing_id,
+        promotion=PROMOTION_ENABLED,
+        pay_payment_id=pay_payment["payment_id"] if pay_payment else None,
+    )
     attachments = photos_to_attachments(photos) + [kb]
     if msg_id:
         await api.update_message(msg_id, text, attachments=attachments)

@@ -31,6 +31,10 @@ ACTION_SELLER_UNBLOCK = "seller_unblock"
 ACTION_PROMO_REQUEST = "promotion_request"
 ACTION_PROMO_ACTIVATED = "promotion_activated"
 ACTION_PAYMENT_CANCELLED = "payment_cancelled"
+ACTION_PLACEMENT_PRICE = "placement_price"
+ACTION_PLACEMENT_PAID = "placement_paid"
+ACTION_PAYOUT = "channel_payout"
+ACTION_PAYOUT_PERCENT = "payout_percent"
 
 _TITLES = {
     ACTION_APPROVE: "✅ Объявление одобрено",
@@ -57,6 +61,10 @@ _TITLES = {
     ACTION_PROMO_REQUEST: "⬆️ Заявка на продвижение",
     ACTION_PROMO_ACTIVATED: "⭐ Продвижение включено",
     ACTION_PAYMENT_CANCELLED: "❌ Платёж отклонён",
+    ACTION_PLACEMENT_PRICE: "💳 Цена размещения",
+    ACTION_PLACEMENT_PAID: "💳 Размещение оплачено",
+    ACTION_PAYOUT: "💸 Выплата каналу",
+    ACTION_PAYOUT_PERCENT: "💸 Доля владельца",
 }
 
 

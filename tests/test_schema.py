@@ -21,6 +21,9 @@ INDEX_RE = re.compile(
     r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS\s+(\w+)\s+ON\s+(\w+)\s*\(([^)]*)\)", re.I
 )
 MIGRATED_COLUMN_RE = re.compile(r"ADD COLUMN IF NOT EXISTS\s+(\w+)", re.I)
+MIGRATED_PAIR_RE = re.compile(
+    r"ALTER TABLE\s+(\w+)\s+ADD COLUMN IF NOT EXISTS\s+(\w+)", re.I
+)
 
 
 def _schema_indexes() -> list[tuple[str, str, list[str]]]:
@@ -40,6 +43,14 @@ def _migrated_columns() -> set[str]:
     """Колонки, которые добавляются миграциями (значит, на старой БД их может не быть)."""
     source = inspect.getsource(database)
     return {name.lower() for name in MIGRATED_COLUMN_RE.findall(source)}
+
+
+def _migrated_pairs() -> set[tuple[str, str]]:
+    """То же, но с таблицей: `payments.channel_id` не делает мигрируемой
+    `channels.channel_id` — раньше проверка путала одноимённые колонки разных таблиц.
+    """
+    source = inspect.getsource(database)
+    return {(t.lower(), c.lower()) for t, c in MIGRATED_PAIR_RE.findall(source)}
 
 
 # ==================== Разбор схемы ====================
@@ -63,7 +74,8 @@ def test_no_schema_index_uses_migrated_column():
     offenders = []
     for name, table, columns in _schema_indexes():
         for column in columns:
-            if column in migrated:
+            # Сравниваем таблицу+колонку: одинаковые имена есть в разных таблицах
+            if (table, column) in _migrated_pairs():
                 offenders.append(f"{name} ({table}.{column})")
 
     assert offenders == [], (

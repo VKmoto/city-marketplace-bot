@@ -1,0 +1,106 @@
+"""Что включается после подтверждения оплаты.
+
+Оплата одна на два вида услуг: продвижение объявления (`kind='promotion'`) и разовое
+размещение в платном разделе канала (`kind='placement'`). Здесь единая точка: и админ
+(подтверждает вручную), и ЮKassa (webhook) вызывают одно и то же, иначе услуга
+включалась бы по-разному в зависимости от того, кто подтвердил платёж.
+"""
+import logging
+
+import models
+from config import ADMIN_USER_ID
+from max_api import MaxAPI
+
+logger = logging.getLogger("bot.billing")
+
+
+async def apply_successful_payment(api: MaxAPI, payment: dict) -> str:
+    """Включает оплаченную услугу и возвращает текст сообщения продавцу."""
+    title = _listing_title(payment)
+
+    if (payment.get("kind") or "promotion") == "placement":
+        return await _publish_paid_placement(api, payment, title)
+
+    days = payment.get("days") or 0
+    if days <= 0:
+        return "✅ Оплата получена."
+    models.activate_promotion(payment["listing_id"], days)
+    try:
+        from handlers.seller import _sync_channel_posts
+
+        await _sync_channel_posts(api, payment["listing_id"])
+    except Exception:
+        logger.exception("Не удалось обновить пост после активации продвижения")
+    return f"⭐ Оплата получена: объявление «{title}» поднято в каталоге на {days} дн."
+
+
+def _listing_title(payment: dict) -> str:
+    """Название объявления для текста. Не критично: сбой БД не должен ломать оплату."""
+    listing_id = payment.get("listing_id")
+    if not listing_id:
+        return "объявление"
+    try:
+        listing = models.get_listing(listing_id)
+    except Exception:
+        logger.exception("Не удалось прочитать объявление %s после оплаты", listing_id)
+        return "объявление"
+    return (listing or {}).get("title") or "объявление"
+
+
+async def _publish_paid_placement(api: MaxAPI, payment: dict, title: str) -> str:
+    """Публикует оплаченное объявление в оплаченный канал."""
+    from handlers.publishing import publish_listing_to_channel
+
+    channel_id = payment.get("channel_id")
+    if not channel_id:
+        logger.error(
+            "В заявке #%s нет канала — размещение публиковать некуда",
+            payment.get("payment_id"),
+        )
+        await _notify_admin(
+            api, f"⚠️ Оплата размещения #{payment.get('payment_id')} получена, "
+                 "но в заявке нет канала. Нужно опубликовать вручную."
+        )
+        return "⚠️ Оплата получена, но канал потерялся — администратор уже знает."
+
+    try:
+        channel = models.get_channel(channel_id) or {}
+    except Exception:
+        logger.exception("Не удалось прочитать канал %s", channel_id)
+        channel = {}
+    channel_title = channel.get("title") or str(channel_id)
+
+    result = await publish_listing_to_channel(
+        api, payment["listing_id"], channel_id, payment.get("approved_by")
+    )
+    if not result.get("ok"):
+        logger.error(
+            "Оплата размещения получена, но публикация не удалась (объявление %s, канал %s): %s",
+            payment["listing_id"], channel_id, result.get("error"),
+        )
+        await _notify_admin(
+            api,
+            f"⚠️ Оплата размещения получена, но объявление «{title}» не опубликовалось "
+            f"в канале «{channel_title}».\n"
+            f"Причина: {result.get('error')}\n"
+            "Опубликуй вручную или верни объявление в модерацию.",
+        )
+        return (
+            "⚠️ Оплата получена, но опубликовать не удалось — администратор уже знает "
+            "и разберётся."
+        )
+    return (
+        f"✅ Оплата получена: объявление «{title}» опубликовано в канале "
+        f"«{channel_title}»."
+    )
+
+
+async def _notify_admin(api: MaxAPI, text: str) -> None:
+    if not ADMIN_USER_ID:
+        return
+    try:
+        from utils import notify
+
+        await notify.send_warning(api, ADMIN_USER_ID, text)
+    except Exception:
+        logger.exception("Не удалось уведомить админа о проблеме с оплатой")

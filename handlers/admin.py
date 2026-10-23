@@ -3,6 +3,7 @@
 категории, модераторы, настройки.
 """
 import logging
+from decimal import Decimal
 from typing import Optional
 
 from config import ADMIN_USER_ID, MAX_CATEGORY_LEVELS
@@ -49,6 +50,12 @@ from models import (
     mark_payment_succeeded,
     mark_payment_cancelled,
     activate_promotion,
+    list_channel_accruals,
+    get_channel_accrual,
+    create_channel_payout,
+    list_channel_payouts,
+    set_channel_owner_share,
+    set_listing_channel_status,
     get_stats_global,
     get_stats_for_channel,
     get_listing_photos,
@@ -76,6 +83,11 @@ from keyboards import (
     kb_user_card,
     kb_payments,
     kb_payment_card,
+    kb_payout_channels,
+    kb_payout_card,
+    kb_payout_history,
+    kb_placement_prices,
+    kb_listing_post,
     kb_back,
     inline_kb,
     kb_channel_header,
@@ -83,6 +95,7 @@ from keyboards import (
 from utils import fsm
 from utils import audit
 from utils import notify
+from utils import timefmt
 from utils.fsm import S
 from utils.common import (
     bot_deep_link,
@@ -293,30 +306,12 @@ async def offer_new_channel(
 def _listing_post_keyboard(
     listing: dict, report_link: str = "", similar_link: str = ""
 ) -> dict:
-    """Клавиатура поста в канале.
+    """Клавиатура поста в канале (реализация — в `keyboards.kb_listing_post`).
 
-    «Похожие объявления» и «Пожаловаться» — ссылки в бота с параметром запуска
-    (`?start=similar_<id>` / `?start=report_<id>`): колбэки из постов канала ведут себя
-    ненадёжно, а ссылка работает всегда.
-    Телефоны печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
-    (MAX принимает в `link` только http/https).
+    Оставлена как обёртка: публикацией пользуются модератор, админ и оплата, поэтому
+    клавиатура переехала в keyboards, а имя сохранено для прежних вызовов.
     """
-    listing_id = listing["listing_id"]
-    if similar_link:
-        similar_button = {"type": "link", "text": "📌 Похожие объявления",
-                          "url": similar_link}
-    else:
-        similar_button = {"type": "callback", "text": "📌 Похожие объявления",
-                          "payload": f"similar:{listing_id}"}
-    if report_link:
-        report_button = {"type": "link", "text": "🚩 Пожаловаться", "url": report_link}
-    else:
-        report_button = {"type": "callback", "text": "🚩 Пожаловаться",
-                         "payload": f"report:{listing_id}"}
-    return {
-        "type": "inline_keyboard",
-        "payload": {"buttons": [[similar_button], [report_button]]},
-    }
+    return kb_listing_post(listing, report_link, similar_link)
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -698,6 +693,47 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _cancel_payment(user_id, api, msg_id, payment_id)
         return
 
+    # === ВЫПЛАТЫ КАНАЛАМ ===
+    if payload == "admin_payouts":
+        await _render_payouts(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_payout:"):
+        channel_id = _int_tail(payload)
+        if channel_id is not None:
+            await _render_payout_card(user_id, api, msg_id, channel_id)
+        return
+
+    if payload.startswith("admin_payout_pay:"):
+        channel_id = _int_tail(payload)
+        if channel_id is not None:
+            await _pay_out_channel(user_id, api, msg_id, channel_id)
+        return
+
+    if payload.startswith("admin_payout_hist:"):
+        channel_id = _int_tail(payload)
+        if channel_id is not None:
+            await _render_payout_history(user_id, api, msg_id, channel_id)
+        return
+
+    if payload.startswith("admin_payout_pct:"):
+        channel_id = _int_tail(payload)
+        if channel_id is None:
+            return
+        info = get_channel_accrual(channel_id)
+        fsm.set_state(user_id, S.ADMIN_PAYOUT_PERCENT)
+        fsm.update_data(user_id, payout_channel_id=channel_id)
+        await edit(
+            msg_id, api,
+            f"{breadcrumb(ADMIN_CRUMB, '💸 Выплаты каналам')}\n\n"
+            f"📢 {info['title']}\n"
+            f"Текущая доля владельца: {int(info['owner_share_percent'])}%.\n\n"
+            "Сколько процентов от начислений получает владелец канала?\n"
+            "Напиши число от 0 до 100 (например 80 — остальное твоя комиссия).",
+            kb_back(),
+        )
+        return
+
     # === ЖУРНАЛ ДЕЙСТВИЙ ===
     if payload == "admin_audit":
         rows = get_audit_log(limit=15)
@@ -871,11 +907,24 @@ async def _render_payment_card(
         await _render_payments(user_id, api, msg_id)
         return
     listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
+    is_placement = (payment.get("kind") or "promotion") == "placement"
+    if is_placement:
+        ch = get_channel(payment.get("channel_id")) if payment.get("channel_id") else None
+        kind_line = (
+            "📢 Размещение в канале: "
+            f"«{ch['title'] if ch else payment.get('channel_id')}»"
+            + (f" ({ch['city']})" if ch and ch.get("city") else "")
+        )
+        term_line = "🔁 Разово, за размещение"
+    else:
+        kind_line = "⬆️ Продвижение объявления"
+        term_line = f"⬆️ Срок: {payment.get('days')} дн."
     text = (
         f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}\n\n"
-        f"💰 Заявка #{payment_id}\n\n"
+        f"💰 Заявка #{payment_id}\n"
+        f"{kind_line}\n\n"
         f"📦 {listing['title'] if listing else 'объявление удалено'}\n"
-        f"⬆️ Срок: {payment.get('days')} дн.\n"
+        f"{term_line}\n"
         f"💵 Сумма: {payment.get('amount')} ₽\n"
         f"👤 Продавец: {payment.get('user_id')}\n"
         f"📊  Статус: {payment.get('status')}\n"
@@ -885,7 +934,7 @@ async def _render_payment_card(
 
 
 async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) -> None:
-    """Информационная плашка продавцу об оплате — эфемерная, как и все остальные.
+    """Информационная плашка продавцу по заявке — эфемерная, как и все остальные.
 
     Раньше это было обычное сообщение: оно не удалялось никогда и висело в чате
     рядом с меню. Теперь живёт по общему правилу — до следующего действия продавца.
@@ -895,10 +944,16 @@ async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) 
         return
     listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
     title = listing["title"] if listing else "объявление"
+    is_placement = (payment.get("kind") or "promotion") == "placement"
     if activated:
         text = (
             f"⭐ Оплата подтверждена: объявление «{title}» поднято в каталоге "
             f"на {payment.get('days')} дн."
+        )
+    elif is_placement:
+        text = (
+            f"❌ Оплата размещения не подтверждена: объявление «{title}» не "
+            "опубликовано.\nЕсли это ошибка — напиши администратору."
         )
     else:
         text = (
@@ -914,7 +969,9 @@ async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) 
 async def _confirm_payment(
     user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
 ) -> None:
-    """Подтверждает оплату и включает продвижение (идемпотентно)."""
+    """Подтверждает оплату: включает продвижение или публикует размещение."""
+    from utils.billing import apply_successful_payment
+
     payment = get_payment(payment_id)
     if not payment:
         await _render_payments(user_id, api, msg_id)
@@ -929,21 +986,25 @@ async def _confirm_payment(
             kb_payments(list_pending_payments(limit=10)),
         )
         return
-    days = payment.get("days") or 0
-    if days > 0:
-        activate_promotion(payment["listing_id"], days)
-        # Пост должен получить подсветку сразу после подтверждения оплаты
-        try:
-            from handlers.seller import _sync_channel_posts
 
-            await _sync_channel_posts(api, payment["listing_id"])
+    # Одна точка для обоих видов оплаты: продвижение и размещение в канале
+    seller_text = await apply_successful_payment(api, payment)
+    if (payment.get("kind") or "promotion") == "placement":
+        log_action(
+            user_id, audit.ACTION_PLACEMENT_PAID, "listing", payment["listing_id"],
+            payment.get("channel_id"),
+            details=f"заявка #{payment_id}, {payment.get('amount')} ₽",
+        )
+        try:
+            await notify.send_warning(api, payment["user_id"], seller_text)
         except Exception:
-            logger.exception("Не удалось обновить пост после активации продвижения")
-    log_action(
-        user_id, audit.ACTION_PROMO_ACTIVATED, "listing", payment["listing_id"],
-        details=f"заявка #{payment_id}, {days} дн.",
-    )
-    await _notify_seller_promotion(api, payment, activated=True)
+            logger.exception("Не удалось уведомить продавца об оплате размещения")
+    else:
+        log_action(
+            user_id, audit.ACTION_PROMO_ACTIVATED, "listing", payment["listing_id"],
+            details=f"заявка #{payment_id}, {payment.get('days')} дн.",
+        )
+        await _notify_seller_promotion(api, payment, activated=True)
     await _render_payments(user_id, api, msg_id)
 
 
@@ -965,8 +1026,154 @@ async def _cancel_payment(
         user_id, audit.ACTION_PAYMENT_CANCELLED, "listing", payment.get("listing_id"),
         details=f"заявка #{payment_id}",
     )
+    if (payment.get("kind") or "promotion") == "placement" and payment.get("channel_id"):
+        # Иначе объявление навсегда осталось бы «ждущим оплаты» и выпало из очереди
+        try:
+            set_listing_channel_status(
+                payment["listing_id"], payment["channel_id"], "pending",
+            )
+        except Exception:
+            logger.exception("Не удалось вернуть объявление в очередь модерации")
     await _notify_seller_promotion(api, payment, activated=False)
     await _render_payments(user_id, api, msg_id)
+
+
+async def _render_payouts(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Каналы с невыплаченными начислениями за платное размещение."""
+    rows = list_channel_accruals()
+    if not rows:
+        await _warn_and_panel(
+            user_id, api, msg_id,
+            "💸 Выплаты каналам\n\nНачислений за платное размещение пока нет.",
+        )
+        return
+    total = sum((row["accrued"] for row in rows), Decimal("0"))
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '💸 Выплаты каналам')} ({len(rows)}):\n\n"
+        f"Начислено всего: {_money(total)} ₽\n"
+        "Выбери канал: там доля владельца, сумма к выплате и отметка «выплачено».",
+        kb_payout_channels(rows),
+    )
+
+
+def _money(value) -> str:
+    """Деньги без лишних нулей: 1200 → «1 200», 960.5 → «960,50»."""
+    try:
+        amount = Decimal(str(value))
+    except Exception:
+        return str(value)
+    if amount == amount.to_integral_value():
+        return f"{int(amount):,}".replace(",", "\u00a0")
+    return f"{amount:.2f}".replace(".", ",")
+
+
+def _payout_split(accrued, percent: int) -> tuple[Decimal, Decimal]:
+    """(вся сумма, к выплате владельцу) с округлением до копеек."""
+    total = Decimal(str(accrued or 0))
+    to_pay = (total * Decimal(int(percent)) / Decimal(100)).quantize(Decimal("0.01"))
+    return total, to_pay
+
+
+async def _render_payout_card(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Карточка расчётов по каналу: начислено, доля владельца, к выплате."""
+    info = get_channel_accrual(channel_id)
+    percent = int(info.get("owner_share_percent") or 100)
+    total, to_pay = _payout_split(info.get("accrued"), percent)
+    text = (
+        f"{breadcrumb(ADMIN_CRUMB, '💸 Выплаты каналам')}\n\n"
+        f"📢 {info.get('title')}"
+        + (f" ({info['city']})" if info.get("city") else "")
+        + "\n"
+        f"💰 Начислено: {_money(total)} ₽ · платежей: {info.get('payments_count') or 0}\n"
+        f"👤 Доля владельца: {percent}% · комиссия сервиса: {100 - percent}%\n"
+        f"➡️ К выплате: {_money(to_pay)} ₽"
+    )
+    if not info.get("payments_count"):
+        text += "\n\nНевыплаченных начислений нет."
+    await edit(
+        msg_id, api, text, kb_payout_card(channel_id, bool(info.get("payments_count")))
+    )
+
+
+async def _pay_out_channel(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Фиксирует выплату владельцу: помечает начисления выплаченными."""
+    info = get_channel_accrual(channel_id)
+    percent = int(info.get("owner_share_percent") or 100)
+    payout = create_channel_payout(channel_id, percent, user_id)
+    if not payout:
+        await _render_payout_card(user_id, api, msg_id, channel_id)
+        return
+    log_action(
+        user_id, audit.ACTION_PAYOUT, "channel", channel_id, channel_id,
+        details=(
+            f"выплата #{payout['payout_id']}: {_money(payout['amount'])} ₽ "
+            f"({percent}% от {_money(payout['gross'])} ₽, платежей {payout['payments_count']})"
+        ),
+    )
+    owner_id = info.get("owner_user_id")
+    if owner_id:
+        try:
+            await notify.send_warning(
+                api, owner_id,
+                f"💸 Выплата за платное размещение: {_money(payout['amount'])} ₽ "
+                f"по каналу «{info.get('title')}». Спасибо за работу!",
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить владельца канала о выплате")
+    await _render_payouts(user_id, api, msg_id)
+
+
+async def _render_payout_history(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """История выплат по каналу — чтобы не спорить «сколько уже перевели»."""
+    info = get_channel_accrual(channel_id)
+    rows = list_channel_payouts(channel_id)
+    text = f"{breadcrumb(ADMIN_CRUMB, '💸 Выплаты каналам')}\n\n📢 {info.get('title')}\n"
+    if not rows:
+        text += "\nВыплат ещё не было."
+    else:
+        text += f"\nВыплат: {len(rows)}\n"
+        for row in rows:
+            stamp = timefmt.fmt(row.get("created_at"))
+            text += (
+                f"• {stamp} — {_money(row.get('amount'))} ₽ "
+                f"({int(row.get('owner_share_percent') or 0)}% от начислений, "
+                f"платежей {row.get('payments_count')})\n"
+            )
+    await edit(msg_id, api, text, kb_payout_history(channel_id))
+
+
+async def _set_payout_percent(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], text: str, data: dict
+) -> None:
+    """Сохраняет долю владельца канала: процент вводится один раз и живёт в БД."""
+    channel_id = data.get("payout_channel_id")
+    if not channel_id:
+        fsm.set_state(user_id, S.IDLE)
+        await _render_payouts(user_id, api, msg_id)
+        return
+    try:
+        percent = int(str(text).strip().replace("%", ""))
+    except ValueError:
+        await edit(msg_id, api, "❌ Нужно число от 0 до 100, например 80.", kb_back())
+        return
+    if percent < 0 or percent > 100:
+        await edit(msg_id, api, "❌ Процент должен быть от 0 до 100.", kb_back())
+        return
+    set_channel_owner_share(channel_id, percent)
+    log_action(
+        user_id, audit.ACTION_PAYOUT_PERCENT, "channel", channel_id, channel_id,
+        details=f"доля владельца {percent}%",
+    )
+    fsm.set_state(user_id, S.IDLE)
+    fsm.update_data(user_id, payout_channel_id=None)
+    await _render_payout_card(user_id, api, msg_id, channel_id)
 
 
 async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None:
@@ -990,6 +1197,9 @@ async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None
 
 
 async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Одобрение из админской очереди: публикация или заявка на оплату размещения."""
+    from handlers.publishing import publish_listing_to_channel, requires_payment
+
     _, data, _ = fsm.get_state(user_id)
     listing_id = data.get("current_listing_id")
     channel_id = data.get("current_channel_id")
@@ -1008,46 +1218,21 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         await _show_next_for_moderation(user_id, api, msg_id)
         return
 
-    photos = get_listing_photos(listing_id)
-    phone = extract_phone(listing.get("contact_info"))
-    try:
-        bot_username = await api.get_username()
-    except Exception:
-        logger.exception("Не удалось получить username бота")
-        bot_username = ""
-    report_link = bot_deep_link(bot_username, f"report_{listing_id}")
-    similar_link = bot_deep_link(bot_username, f"similar_{listing_id}")
-    logger.info(
-        "Пост %s: contact=%r phone=%r report=%r similar=%r",
-        listing_id, listing.get("contact_info"), phone, report_link, similar_link,
-    )
-    attachments = photos_to_attachments(photos) + [
-        _listing_post_keyboard(listing, report_link, similar_link)
-    ]
+    # Платный раздел: публикуем не сейчас, а после оплаты продавцом
+    gate = await requires_payment(api, listing, channel_id, user_id)
+    if gate["needed"]:
+        await edit(
+            msg_id, api,
+            f"✅ Объявление «{listing['title']}» одобрено.\n\n"
+            f"💳 Размещение в этом разделе платное: {gate['price']} ₽.\n"
+            "Продавец получил заявку на оплату — объявление выйдет в канал "
+            "сразу после подтверждения оплаты.",
+            kb_back(),
+        )
+        return
 
-    post_text, post_format = listing_post(listing)
-    resp = await api.send_message(
-        chat_id=channel_id, text=post_text, format=post_format,
-        attachments=attachments,
-    )
-    if isinstance(resp, dict) and "error" in resp and report_link:
-        # Ссылка в кнопке могла не понравиться MAX — публикуем с действиями
-        logger.warning(
-            "Пост %s с кнопками-ссылками отклонён (%s) — публикую с кнопками-действиями",
-            listing_id, resp.get("error"),
-        )
-        attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]
-        resp = await api.send_message(
-            chat_id=channel_id, text=post_text, format=post_format,
-            attachments=attachments,
-        )
-    if "error" in resp:
-        logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))
-        release_listing_claim(listing_id, channel_id)
-        log_action(
-            user_id, audit.ACTION_PUBLISH_FAIL, "listing", listing_id, channel_id,
-            details=str(resp.get("error")),
-        )
+    result = await publish_listing_to_channel(api, listing_id, channel_id, user_id)
+    if not result["ok"]:
         await edit(
             msg_id, api,
             "⚠️  Не удалось опубликовать объявление в канал. Попробуй ещё раз.",
@@ -1055,12 +1240,6 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         )
         return
 
-    channel_msg_id = extract_message_id(resp)
-    if channel_msg_id:
-        set_listing_message_id(listing_id, channel_id, channel_msg_id)
-
-    approve_listing_in_channel(listing_id, channel_id, user_id)
-    log_action(user_id, audit.ACTION_APPROVE, "listing", listing_id, channel_id)
     await _notify_seller_approved(api, listing)
     await _show_next_for_moderation(user_id, api, msg_id)
 
@@ -1229,6 +1408,10 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         # Состояние остаётся до нажатия admin_mod_assign (сбрасывается там) —
         # но кнопки сработают и без FSM, поэтому выходим в IDLE сразу.
         fsm.set_state(user_id, S.IDLE)
+        return
+
+    if state == S.ADMIN_PAYOUT_PERCENT:
+        await _set_payout_percent(user_id, api, msg_id, text, data)
         return
 
     if state == S.ADMIN_REJECT_REASON:

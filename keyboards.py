@@ -102,11 +102,16 @@ def kb_listing_preview() -> dict:
     ])
 
 
-def kb_listing_manage(listing_id: int, promotion: bool = False) -> dict:
+def kb_listing_manage(
+    listing_id: int, promotion: bool = False, pay_payment_id: Optional[int] = None
+) -> dict:
     rows: list[list[tuple[str, str]]] = [
         [("✏️  Редактировать", f"editf_menu:{listing_id}"), ("🗑 Удалить", f"mydel:{listing_id}")],
         [("✅ Продано", f"mysold:{listing_id}")],
     ]
+    if pay_payment_id:
+        # Объявление одобрено, но ждёт оплаты размещения — путь к оплате всегда под рукой
+        rows.insert(0, [("💳 Оплатить размещение", f"pay:{pay_payment_id}")])
     if promotion:
         rows.insert(0, [("🔥 Выделить объявление", f"promo_menu:{listing_id}")])
     rows.append([("⬅️  К списку", "my_listings")])
@@ -124,11 +129,12 @@ def kb_promo_durations(listing_id: int, prices: dict) -> dict:
 
 
 def kb_payments(payments: list[dict]) -> dict:
-    """Заявки на оплату продвижения (админ)."""
+    """Заявки на оплату: продвижение объявления или размещение в канале (админ)."""
     rows: list[list[tuple[str, str]]] = []
     for p in _cap(payments):
         title = p.get("listing_title") or f"объявление #{p.get('listing_id')}"
-        rows.append([(f"💰 {title} · {p.get('amount')} ₽"[:60], f"admin_pay:{p['payment_id']}")])
+        mark = "📢 " if (p.get("kind") or "promotion") == "placement" else ""
+        rows.append([(f"💰 {mark}{title} · {p.get('amount')} ₽"[:60], f"admin_pay:{p['payment_id']}")])
     rows.append([("⬅️  В меню", "admin_menu")])
     return inline_kb(rows)
 
@@ -139,6 +145,58 @@ def kb_payment_card(payment_id: int) -> dict:
         [("❌ Отклонить заявку", f"admin_pay_no:{payment_id}")],
         [("⬅️  К платежам", "admin_payments")],
     ])
+
+
+def kb_payout_channels(rows: list[dict]) -> dict:
+    """Каналы с невыплаченными начислениями (админ)."""
+    buttons: list[list[tuple[str, str]]] = []
+    for row in _cap(rows):
+        label = f"📢 {row.get('title') or row['channel_id']} — {row.get('accrued')} ₽"
+        buttons.append([(label[:60], f"admin_payout:{row['channel_id']}")])
+    buttons.append([("⬅️  В меню", "admin_menu")])
+    return inline_kb(buttons)
+
+
+def kb_payout_card(channel_id: int, has_debt: bool) -> dict:
+    rows: list[list[tuple[str, str]]] = [[("✏️  Доля владельца", f"admin_payout_pct:{channel_id}")]]
+    if has_debt:
+        rows.append([("✅ Выплатить (отметить)", f"admin_payout_pay:{channel_id}")])
+    rows.append([("📜 История выплат", f"admin_payout_hist:{channel_id}")])
+    rows.append([("⬅️  К каналам", "admin_payouts")])
+    return inline_kb(rows)
+
+
+def kb_payout_history(channel_id: int) -> dict:
+    return inline_kb([[("⬅️  Назад", f"admin_payout:{channel_id}")]])
+
+
+def kb_placement_prices(prices: list[dict]) -> dict:
+    """Платные разделы канала: цена + название, тап — снять плату (владелец канала)."""
+    rows: list[list[tuple[str, str]]] = []
+    for p in _cap(prices):
+        name = " ".join(x for x in (p.get("emoji"), p.get("name")) if x) or f"раздел #{p['category_id']}"
+        rows.append([(f"🗑 {p['price']:g} ₽ — {name}"[:60], f"mod_price_del:{p['category_id']}")])
+    rows.append([("➕ Добавить раздел", "mod_price_add")])
+    rows.append([("⬅️  В меню", "mod_menu")])
+    return inline_kb(rows)
+
+
+def kb_price_categories(categories: list[dict], can_pick: bool = False) -> dict:
+    """Выбор раздела для цены: спуск по дереву категорий."""
+    rows: list[list[tuple[str, str]]] = []
+    if can_pick:
+        rows.append([("✅ Взять этот раздел", "mod_price_pick")])
+    row: list[tuple[str, str]] = []
+    for c in _cap(categories, per_row=2):
+        text = f"{c.get('emoji') or ''} {c['name']}".strip()
+        row.append((text[:40], f"mod_price_cat:{c['category_id']}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([("⬅️  Назад", "mod_price_up")])
+    return inline_kb(rows)
 
 
 def kb_listing_edit_fields(listing_id: int) -> dict:
@@ -205,7 +263,7 @@ def kb_admin_menu() -> dict:
         [("📢  Каналы", "admin_channels"), ("🗂 Категории", "admin_cats")],
         [("👤  Модераторы", "admin_mods"), ("👥  Пользователи", "admin_users")],
         [("🚩 Жалобы", "admin_reports"), ("📜 Журнал действий", "admin_audit")],
-        [("💰 Платежи", "admin_payments")],
+        [("💰 Платежи", "admin_payments"), ("💸 Выплаты каналам", "admin_payouts")],
         [("⚙️  Настройки", "admin_settings")],
         [("⬅️  В главное меню", "start_menu")],
     ])
@@ -255,7 +313,7 @@ def kb_moderator_channels(channels: list[dict]) -> dict:
     return inline_kb(rows)
 
 
-def kb_moderator_channel(is_owner: bool = False) -> dict:
+def kb_moderator_channel(is_owner: bool = False, paid_sections: bool = False) -> dict:
     """Карточка канала. Настройки канала — только владельцу, остальные только смотрят."""
     rows: list[list[tuple[str, str]]] = []
     if is_owner:
@@ -263,6 +321,10 @@ def kb_moderator_channel(is_owner: bool = False) -> dict:
             [("⏸ Поставить на паузу", "mod_channel_pause")],
             [("✏️  Переименовать", "mod_channel_rename")],
             [("📜 Журнал канала", "mod_audit")],
+        ])
+        if paid_sections:
+            rows.append([("💳 Платные разделы", "mod_prices")])
+        rows.extend([
             [("🚪  Отказаться от сотрудничества", "mod_channel_leave")],
         ])
     rows.append([("⬅️  В меню", "mod_menu")])
@@ -273,6 +335,35 @@ def kb_confirm_leave() -> dict:
     return inline_kb([
         [("✅ Да, уверен", "mod_leave_confirm"), ("❌ Отмена", "mod_menu")],
     ])
+
+
+def kb_listing_post(
+    listing: dict, report_link: str = "", similar_link: str = ""
+) -> dict:
+    """Клавиатура поста в канале.
+
+    «Похожие объявления» и «Пожаловаться» — ссылки в бота с параметром запуска
+    (`?start=similar_<id>` / `?start=report_<id>`): колбэки из постов канала ведут себя
+    ненадёжно, а ссылка работает всегда.
+    Телефоны печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
+    (MAX принимает в `link` только http/https).
+    """
+    listing_id = listing["listing_id"]
+    if similar_link:
+        similar_button = {"type": "link", "text": "📌 Похожие объявления",
+                          "url": similar_link}
+    else:
+        similar_button = {"type": "callback", "text": "📌 Похожие объявления",
+                          "payload": f"similar:{listing_id}"}
+    if report_link:
+        report_button = {"type": "link", "text": "🚩 Пожаловаться", "url": report_link}
+    else:
+        report_button = {"type": "callback", "text": "🚩 Пожаловаться",
+                         "payload": f"report:{listing_id}"}
+    return {
+        "type": "inline_keyboard",
+        "payload": {"buttons": [[similar_button], [report_button]]},
+    }
 
 
 def kb_categories_admin(categories: list[dict]) -> dict:

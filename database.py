@@ -149,8 +149,30 @@ CREATE TABLE IF NOT EXISTS reports (
     reviewed_by BIGINT
 );
 
-CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
-CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
+-- Платное размещение в разделе канала. Цену задаёт владелец канала: цена на узел
+-- действует и на его подкатегории. Нет строки — размещение в этом разделе бесплатное.
+CREATE TABLE IF NOT EXISTS channel_placement_prices (
+    channel_id BIGINT NOT NULL,
+    category_id INT NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    updated_at TIMESTAMP DEFAULT NOW(),
+    PRIMARY KEY (channel_id, category_id)
+);
+
+-- Выплаты владельцам каналов: админ перечисляет вручную, бот считает начисления.
+-- payments.payout_id связывает платёж с выплатой, в которую он вошёл.
+CREATE TABLE IF NOT EXISTS channel_payouts (
+    payout_id SERIAL PRIMARY KEY,
+    channel_id BIGINT,
+    amount DECIMAL(10,2),
+    owner_share_percent INT,
+    payments_count INT,
+    created_at TIMESTAMP DEFAULT NOW(),
+    created_by BIGINT
+);
+
+CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
 CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings(seller_id);
 CREATE INDEX IF NOT EXISTS idx_listing_channels_status ON listing_channels(status, channel_id);
 CREATE INDEX IF NOT EXISTS idx_dialogs_buyer_listing ON dialogs(buyer_id, listing_id);
@@ -163,6 +185,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_reports_listing_reporter ON reports(listing
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_external ON payments(external_id);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_placement_prices_channel ON channel_placement_prices(channel_id);
+CREATE INDEX IF NOT EXISTS idx_channel_payouts_channel ON channel_payouts(channel_id, created_at DESC);
 -- Индекс по listings(is_promoted, promoted_until) создаётся отдельно, ПОСЛЕ миграции:
 -- на существующей базе CREATE TABLE IF NOT EXISTS колонку promoted_until не добавляет,
 -- и индекс по ней в этом блоке упал бы (column "promoted_until" does not exist).
@@ -264,6 +288,20 @@ def init_db() -> None:
             cur.execute(
                 "ALTER TABLE listings ADD COLUMN IF NOT EXISTS search_text TEXT"
             )
+            # Платное размещение в разделах канала: платёж должен знать, за что он —
+            # за продвижение объявления или за размещение в конкретном канале
+            cur.execute(
+                "ALTER TABLE payments ADD COLUMN IF NOT EXISTS kind VARCHAR(20) DEFAULT 'promotion'"
+            )
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS channel_id BIGINT")
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS category_id INT")
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS payout_id INT")
+            # Кто одобрил объявление: публикация после оплаты должна сохранить автора
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS approved_by BIGINT")
+            # Доля владельца канала в процентах от начислений (остальное — комиссия админа)
+            cur.execute(
+                "ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner_share_percent INT DEFAULT 100"
+            )
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.
@@ -271,6 +309,12 @@ def init_db() -> None:
                 """
                 CREATE INDEX IF NOT EXISTS idx_listings_promoted
                 ON listings(is_promoted, promoted_until)
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_payments_channel
+                ON payments(channel_id, status)
                 """
             )
         conn.commit()
