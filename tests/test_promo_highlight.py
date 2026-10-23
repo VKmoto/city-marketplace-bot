@@ -51,7 +51,7 @@ def test_user_text_is_escaped():
 
 def test_highlight_keeps_structure():
     html = listing_post_html(_listing(is_promoted=True))
-    assert html.startswith("<mark><code>___")
+    assert html.startswith("<mark><code>────")
     assert "<mark><b>🔥 ПОДНЯТО</b></mark>" in html
     assert html.count("<mark>") == 3, "красные — только ярлык и две линии рамки"
     assert "<h1><b>Продам участок</b></h1>" in html
