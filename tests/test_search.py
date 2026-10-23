@@ -29,14 +29,22 @@ def _listing(title="Саженец сортовой розы Амнезия"):
 # ==================== Морфология ====================
 
 def test_stem_matches_other_endings():
-    """«Роза» должна находить «Розы» — иначе поиск бесполезен."""
-    assert models._search_like("Роза") == "%Роз%"
-    assert models._search_like("Амнезия") == "%Амнези%"
+    """«Роза» должна находить «Розы», а регистр не должен мешать."""
+    assert models._search_like("Роза") == "%роз%"
+    assert models._search_like("Амнезия") == "%амнези%"
+    assert models._search_like("роза") == models._search_like("Роза")
 
 
 def test_short_words_are_not_truncated():
     assert models._search_like("ус") == "%ус%"
     assert models._search_like("") == "%%"
+
+
+def test_search_blob_is_lowercase():
+    """Нормализация считается в Python: ILIKE в Postgres зависит от коллации."""
+    assert models.search_blob("Роза", "Сорт Амнезия") == "роза сорт амнезия"
+    assert models.search_blob(None, None) == ""
+    assert models.search_blob("Велосипед", None) == "велосипед"
 
 
 # ==================== Поиск без выбранного города ====================

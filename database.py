@@ -258,6 +258,12 @@ def init_db() -> None:
             )
             # Ссылка на канал (GET /chats/{id} → link): нужна кнопке «Вернуться в канал»
             cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS link TEXT")
+            # Нормализованный текст объявления для поиска: нижний регистр считается
+            # в Python, потому что ILIKE в Postgres зависит от коллации и для кириллицы
+            # не всегда складывает регистр (клавиатура Android пишет слово с большой)
+            cur.execute(
+                "ALTER TABLE listings ADD COLUMN IF NOT EXISTS search_text TEXT"
+            )
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.
@@ -269,8 +275,7 @@ def init_db() -> None:
             )
         conn.commit()
         logger.info("Схема БД инициализирована")
-    except Exception:
-        # Без отката соединение вернётся в пул в прерванной транзакции.
+    except Exception:        # Без отката соединение вернётся в пул в прерванной транзакции.
         try:
             conn.rollback()
         except psycopg2.Error:
@@ -280,7 +285,49 @@ def init_db() -> None:
     finally:
         _pool.putconn(conn)
 
+    _fill_search_text()
     _enable_trigrams()
+
+
+def _fill_search_text() -> None:
+    """Заполняет listings.search_text для объявлений, созданных до этой колонки.
+
+    Регистр складываем в Python: `lower()` в Postgres зависит от коллации, а Python
+    гарантированно приводит кириллицу к нижнему регистру.
+    """
+    conn = None
+    try:
+        conn = _pool.getconn()
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT listing_id, title, description FROM listings "
+                "WHERE search_text IS NULL"
+            )
+            rows = cur.fetchall()
+            if not rows:
+                return
+            data = [
+                (
+                    f"{row['title'] or ''} {row['description'] or ''}".strip().lower(),
+                    row["listing_id"],
+                )
+                for row in rows
+            ]
+            cur.executemany(
+                "UPDATE listings SET search_text = %s WHERE listing_id = %s", data
+            )
+        conn.commit()
+        logger.info("Нормализованный текст поиска заполнен: %s объявлений", len(rows))
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except psycopg2.Error:
+                logger.debug("Не удалось откатить заполнение search_text")
+        logger.exception("Не удалось заполнить search_text")
+    finally:
+        if conn is not None:
+            _pool.putconn(conn)
 
 
 def _enable_trigrams() -> None:
@@ -297,12 +344,8 @@ def _enable_trigrams() -> None:
         with conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
             cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_listings_title_trgm "
-                "ON listings USING gin (title gin_trgm_ops)"
-            )
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_listings_description_trgm "
-                "ON listings USING gin (description gin_trgm_ops)"
+                "CREATE INDEX IF NOT EXISTS idx_listings_search_trgm "
+                "ON listings USING gin (search_text gin_trgm_ops)"
             )
         conn.commit()
         logger.info("pg_trgm включён: поиск по словам использует триграммные индексы")

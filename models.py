@@ -385,12 +385,12 @@ def create_listing(
             """
             INSERT INTO listings
                 (seller_id, category_id, title, description, price, contact_info,
-                 contact_shared, status)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending')
+                 contact_shared, search_text, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending')
             RETURNING listing_id
             """,
             (seller_id, category_id, title, description, price, contact_info,
-             bool(contact_shared)),
+             bool(contact_shared), search_blob(title, description)),
         )
         return cur.fetchone()["listing_id"]
 
@@ -621,6 +621,17 @@ def update_listing_field(listing_id: int, field: str, value) -> None:
         raise ValueError(f"Недопустимое поле объявления: {field}")
     with db_cursor() as cur:
         cur.execute(f"UPDATE listings SET {field} = %s WHERE listing_id = %s", (value, listing_id))
+        if field in ("title", "description"):
+            # Нормализованный текст поиска пересобираем из актуальных полей
+            cur.execute(
+                "SELECT title, description FROM listings WHERE listing_id = %s",
+                (listing_id,),
+            )
+            row = cur.fetchone() or {}
+            cur.execute(
+                "UPDATE listings SET search_text = %s WHERE listing_id = %s",
+                (search_blob(row.get("title"), row.get("description")), listing_id),
+            )
 
 
 def get_listing_post_targets(listing_id: int) -> list[dict]:
@@ -707,15 +718,13 @@ def search_listings_in_channel(
 
     if search_words:
         for word in search_words:
-            query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-            pattern = _search_like(word)
-            params.extend([pattern, pattern])
+            query += " AND l.search_text LIKE %s"
+            params.append(_search_like(word))
 
     if exclude_words:
         for word in exclude_words:
-            query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-            pattern = _search_like(word)
-            params.extend([pattern, pattern])
+            query += " AND l.search_text NOT LIKE %s"
+            params.append(_search_like(word))
 
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
@@ -756,13 +765,11 @@ def search_listings_across_channels(
         query += " AND l.category_id = %s"
         params.append(category_id)
     for word in search_words or []:
-        query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-        pattern = _search_like(word)
-        params.extend([pattern, pattern])
+        query += " AND l.search_text LIKE %s"
+        params.append(_search_like(word))
     for word in exclude_words or []:
-        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-        pattern = _search_like(word)
-        params.extend([pattern, pattern])
+        query += " AND l.search_text NOT LIKE %s"
+        params.append(_search_like(word))
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
     with db_cursor() as cur:
@@ -795,13 +802,11 @@ def count_listings_across_channels(
         query += " AND l.category_id = %s"
         params.append(category_id)
     for word in search_words or []:
-        query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-        pattern = _search_like(word)
-        params.extend([pattern, pattern])
+        query += " AND l.search_text LIKE %s"
+        params.append(_search_like(word))
     for word in exclude_words or []:
-        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-        pattern = _search_like(word)
-        params.extend([pattern, pattern])
+        query += " AND l.search_text NOT LIKE %s"
+        params.append(_search_like(word))
     with db_cursor() as cur:
         cur.execute(query, params)
         return cur.fetchone()["c"]
@@ -857,12 +862,11 @@ def search_listings_fuzzy(
         query += " AND l.category_id = %s"
         params.append(category_id)
     for word in search_words:
-        query += " AND (similarity(l.title, %s) > %s OR similarity(l.description, %s) > %s)"
-        params.extend([word, threshold, word, threshold])
+        query += " AND similarity(l.search_text, %s) > %s"
+        params.extend([word.lower(), threshold])
     for word in exclude_words or []:
-        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-        pattern = _search_like(word)
-        params.extend([pattern, pattern])
+        query += " AND l.search_text NOT LIKE %s"
+        params.append(_search_like(word))
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
     with db_cursor() as cur:
@@ -870,13 +874,23 @@ def search_listings_fuzzy(
         return cur.fetchall()
 
 
+def search_blob(title: Optional[str], description: Optional[str]) -> str:
+    """Нормализованный текст для поиска: нижний регистр считается в Python.
+
+    Postgres-овый `ILIKE` зависит от коллации и для кириллицы не всегда складывает
+    регистр, а клавиатура Android пишет первое слово с большой буквы — поэтому
+    сравниваем заранее приведённые к нижнему регистру строки.
+    """
+    return f"{title or ''} {description or ''}".strip().lower()
+
+
 def _search_like(word: str) -> str:
-    """Образец для ILIKE с усечённой основой: «Роза» находит «Розы».
+    """Образец для поиска по search_text: «Роза» находит «Розы» и «розы».
 
     Морфологии в Postgres нет (без расширений), поэтому для слов от 4 символов
     отбрасываем последнюю букву — этого хватает для падежных окончаний.
     """
-    w = (word or "").strip()
+    w = (word or "").strip().lower()
     if len(w) >= 4:
         w = w[:-1]
     return f"%{w}%"
@@ -904,14 +918,12 @@ def count_search_listings(
         params.append(category_id)
     if search_words:
         for word in search_words:
-            query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-            pattern = _search_like(word)
-            params.extend([pattern, pattern])
+            query += " AND l.search_text LIKE %s"
+            params.append(_search_like(word))
     if exclude_words:
         for word in exclude_words:
-            query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-            pattern = _search_like(word)
-            params.extend([pattern, pattern])
+            query += " AND l.search_text NOT LIKE %s"
+            params.append(_search_like(word))
 
     with db_cursor() as cur:
         cur.execute(query, params)
