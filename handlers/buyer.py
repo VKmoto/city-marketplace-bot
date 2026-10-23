@@ -207,10 +207,34 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
             category_ids=subtree_ids,
         )
 
+    if is_search:
+        # Видно в логе: какие слова и город реально использованы и сколько нашлось.
+        # Без этой строки «ничего не найдено» невозможно отличить от пустого каталога.
+        logger.info(
+            "Поиск: words=%r exclude=%r channel=%r category=%r city_found=%s total=%s",
+            search_words, exclude_words, channel_id, category_id, len(listings), total,
+        )
+
     channel = get_channel(channel_id) if channel_id else None
     city_name = channel["city"] if channel else "?"
 
     fuzzy_used = False
+    worldwide_used = False
+    if not listings and is_search and channel_id:
+        # Ничего в этом городе — ищем по всем городам: объявление могло быть
+        # опубликовано в другом канале, а человек этого не знает
+        try:
+            total = count_listings_across_channels(None, search_words, exclude_words)
+            listings = search_listings_across_channels(
+                None, search_words, exclude_words,
+                limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
+            )
+            worldwide_used = bool(listings)
+            logger.info("Поиск: в этом городе пусто, по всем городам — %s", len(listings))
+        except Exception:
+            logger.exception("Не удалось выполнить поиск по всем городам")
+            listings, total = [], 0
+
     if not listings and is_search and trigrams_available():
         # Обычный поиск пуст — пробуем прощение опечаток через триграммы
         try:
@@ -236,7 +260,12 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
         return
 
     if is_search:
-        where = f"📍  {city_name} / " if channel_id else "🔍 Поиск по всем городам / "
+        if fuzzy_used:
+            where = f"📍  {city_name} / "
+        elif worldwide_used:
+            where = "🔍 Нашлось в других городах / "
+        else:
+            where = f"📍  {city_name} / " if channel_id else "🔍 Поиск по всем городам / "
         hint = " (похожие по написанию)" if fuzzy_used else ""
         text = f"{where}найдено {total}{hint}."
     else:

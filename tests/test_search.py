@@ -153,6 +153,29 @@ def test_fuzzy_fallback_is_used_when_nothing_found(monkeypatch, fake_redis):
     assert "похожие по написанию" in text
 
 
+def test_search_falls_back_to_other_cities(monkeypatch, fake_redis):
+    """Объявление может быть в другом канале — не молчим «ничего не нашлось»."""
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda *a, **kw: [])
+    monkeypatch.setattr(buyer, "count_search_listings", lambda *a, **kw: 0)
+    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Город"})
+    monkeypatch.setattr(buyer, "trigrams_available", lambda: False)
+    monkeypatch.setattr(buyer, "count_listings_across_channels", lambda *a, **kw: 1)
+    monkeypatch.setattr(buyer, "search_listings_across_channels", lambda *a, **kw: [_listing()])
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.BUYER_LIST)
+    fsm.update_data(UID, city_channel_id=10, search_words=["Снег"])
+
+    _run(buyer._render_list_screen(UID, api, "m-1"))
+
+    text = api.update_message.await_args.args[1]
+    assert "других городах" in text
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    payloads = [b["payload"] for row in kb["payload"]["buttons"] for b in row]
+    assert "buyer_card:7" in payloads
+
+
 def test_no_fuzzy_without_trigrams(monkeypatch, fake_redis):
     monkeypatch.setattr(buyer, "search_listings_in_channel", lambda *a, **kw: [])
     monkeypatch.setattr(buyer, "count_search_listings", lambda *a, **kw: 0)

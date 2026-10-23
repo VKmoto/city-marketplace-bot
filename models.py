@@ -718,12 +718,16 @@ def search_listings_in_channel(
 
     if search_words:
         for word in search_words:
-            query += " AND l.search_text LIKE %s"
-            params.append(_search_like(word))
+            query += (
+                " AND (l.search_text LIKE %s OR (l.search_text IS NULL AND "
+                "(l.title ILIKE %s OR l.description ILIKE %s)))"
+            )
+            pattern = _search_like(word)
+            params.extend([pattern, pattern, pattern])
 
     if exclude_words:
         for word in exclude_words:
-            query += " AND l.search_text NOT LIKE %s"
+            query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
             params.append(_search_like(word))
 
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
@@ -765,10 +769,14 @@ def search_listings_across_channels(
         query += " AND l.category_id = %s"
         params.append(category_id)
     for word in search_words or []:
-        query += " AND l.search_text LIKE %s"
-        params.append(_search_like(word))
+        query += (
+            " AND (l.search_text LIKE %s OR (l.search_text IS NULL AND "
+            "(l.title ILIKE %s OR l.description ILIKE %s)))"
+        )
+        pattern = _search_like(word)
+        params.extend([pattern, pattern, pattern])
     for word in exclude_words or []:
-        query += " AND l.search_text NOT LIKE %s"
+        query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
         params.append(_search_like(word))
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
@@ -802,10 +810,14 @@ def count_listings_across_channels(
         query += " AND l.category_id = %s"
         params.append(category_id)
     for word in search_words or []:
-        query += " AND l.search_text LIKE %s"
-        params.append(_search_like(word))
+        query += (
+            " AND (l.search_text LIKE %s OR (l.search_text IS NULL AND "
+            "(l.title ILIKE %s OR l.description ILIKE %s)))"
+        )
+        pattern = _search_like(word)
+        params.extend([pattern, pattern, pattern])
     for word in exclude_words or []:
-        query += " AND l.search_text NOT LIKE %s"
+        query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
         params.append(_search_like(word))
     with db_cursor() as cur:
         cur.execute(query, params)
@@ -865,7 +877,7 @@ def search_listings_fuzzy(
         query += " AND similarity(l.search_text, %s) > %s"
         params.extend([word.lower(), threshold])
     for word in exclude_words or []:
-        query += " AND l.search_text NOT LIKE %s"
+        query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
         params.append(_search_like(word))
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
@@ -918,11 +930,15 @@ def count_search_listings(
         params.append(category_id)
     if search_words:
         for word in search_words:
-            query += " AND l.search_text LIKE %s"
-            params.append(_search_like(word))
+            query += (
+                " AND (l.search_text LIKE %s OR (l.search_text IS NULL AND "
+                "(l.title ILIKE %s OR l.description ILIKE %s)))"
+            )
+            pattern = _search_like(word)
+            params.extend([pattern, pattern, pattern])
     if exclude_words:
         for word in exclude_words:
-            query += " AND l.search_text NOT LIKE %s"
+            query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
             params.append(_search_like(word))
 
     with db_cursor() as cur:
