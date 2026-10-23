@@ -43,6 +43,7 @@ from models import (
     get_payment,
     set_payment_external_id,
     set_user_profile_link,
+    send_listing_to_moderation,
     log_action,
 )
 from keyboards import (
@@ -759,11 +760,7 @@ async def _notify_moderators_about_edit(api: MaxAPI, listing_id: int, title: str
         if ADMIN_USER_ID:
             try:
                 if not is_muted(ADMIN_USER_ID, ch_id):
-                    await notify.send_service(
-                        api, ADMIN_USER_ID, text,
-                        keyboard=inline_kb([[("📋 Открыть очередь", "admin_mod"),
-                                             ("✅  ОК", "dismiss")]]),
-                    )
+                    await notify.send_warning(api, ADMIN_USER_ID, text)
             except Exception:
                 logger.exception("Не удалось уведомить админа об изменении объявления")
 
@@ -806,16 +803,21 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
         details=f"{field}: {value}"[:180],
     )
 
-    updated = await _sync_channel_posts(api, listing_id)
+    # Правка опубликованного объявления уходит на повторную модерацию: пост скрываем,
+    # статус сбрасываем — модератор увидит новый текст и решит заново
+    was_published = bool(get_listing_post_targets(listing_id))
+    await _hide_channel_posts(api, listing_id)
+    if was_published:
+        send_listing_to_moderation(listing_id)
     await _notify_moderators_about_edit(api, listing_id, listing.get("title") or "")
 
-    note = "✅ Изменения сохранены."
-    if get_listing_post_targets(listing_id):
-        note += (
-            f"\nПостов в каналах обновлено: {updated}."
-            if updated
-            else "\n⚠️ Посты в каналах обновить не удалось — проверь права бота."
+    if was_published:
+        note = (
+            "✏️ Изменения сохранены и отправлены на повторную проверку.\n"
+            "Пост в канале снова появится после одобрения модератором."
         )
+    else:
+        note = "✅ Изменения сохранены."
     await _render_listing_manage(user_id, api, msg_id, listing_id, note=note)
 
 
@@ -1011,22 +1013,15 @@ async def _notify_moderators(api: MaxAPI, seller_id: int, data: dict) -> None:
             f"📦 {title}\n💰 {price}"
         )
         try:
-            await notify.notify_channel_staff(
-                api, ch_id, text,
-                attachments=[inline_kb([[("📋 Открыть очередь", "modq_open"), ("✅  ОК", "dismiss")]])],
-                skip_user_id=seller_id,
-            )
+            # Плашка без кнопок: очередь открывается из меню, а не из уведомления
+            await notify.notify_channel_staff(api, ch_id, text, skip_user_id=seller_id)
         except Exception:
             logger.exception("Не удалось уведомить модераторов канала %s", ch_id)
-        # Админу — своя кнопка: очередь открывается в админ-панели
+        # Админу — такая же плашка
         if ADMIN_USER_ID and ADMIN_USER_ID != seller_id:
             try:
                 if not is_muted(ADMIN_USER_ID, ch_id):
-                    await notify.send_service(
-                        api, ADMIN_USER_ID, text,
-                        keyboard=inline_kb([[("📋 Открыть очередь", "admin_mod"),
-                                             ("✅  ОК", "dismiss")]]),
-                    )
+                    await notify.send_warning(api, ADMIN_USER_ID, text)
             except Exception:
                 logger.exception("Не удалось уведомить админа о новом объявлении")
 

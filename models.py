@@ -528,6 +528,26 @@ def release_listing_claim(listing_id: int, channel_id: int) -> None:
         )
 
 
+def send_listing_to_moderation(listing_id: int) -> None:
+    """Возвращает изменённое объявление в очередь модерации во всех его каналах.
+
+    Правка опубликованного объявления не применяется сразу: сначала модератор должен
+    увидеть новый текст (цена, описание и контакт могут измениться как угодно).
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels
+            SET status = 'pending', message_id = NULL
+            WHERE listing_id = %s AND status IN ('active', 'pending')
+            """,
+            (listing_id,),
+        )
+        cur.execute(
+            "UPDATE listings SET status = 'pending' WHERE listing_id = %s", (listing_id,)
+        )
+
+
 def approve_listing_in_channel(listing_id: int, channel_id: int, moderator_id: int) -> None:
     with db_cursor() as cur:
         cur.execute(

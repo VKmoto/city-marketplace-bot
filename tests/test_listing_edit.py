@@ -54,6 +54,14 @@ def _setup(monkeypatch, *, listing=None, targets=None, channels=(10,)):
 
     monkeypatch.setattr(seller.notify, "notify_channel_staff", fake_staff)
     monkeypatch.setattr(seller.notify, "channel_label", lambda cid: f"канал {cid}")
+    monkeypatch.setattr(seller.notify, "send_service", AsyncMock(return_value=True))
+    monkeypatch.setattr(seller.notify, "send_warning", AsyncMock(return_value=True))
+    monkeypatch.setattr(seller, "is_muted", lambda uid, cid=None: False)
+    # Правка опубликованного объявления возвращает его в модерацию
+    moderation: list[int] = []
+    monkeypatch.setattr(seller, "send_listing_to_moderation",
+                        lambda lid: moderation.append(lid))
+    monkeypatch.setattr(seller, "_hide_channel_posts", AsyncMock())
     return updates, logged, staff
 
 
@@ -104,20 +112,27 @@ def test_choosing_field_sets_state(monkeypatch, fake_redis):
 def test_foreign_listing_cannot_be_edited(monkeypatch, fake_redis):
     """Чужое объявление править нельзя — отвечаем плашкой, экран не трогаем."""
     _setup(monkeypatch, listing=_listing(seller_id=12345))
+    warned = []
+
+    async def fake_warning(api, uid, text, keyboard=None):
+        warned.append(text)
+        return True
+
+    monkeypatch.setattr(seller.notify, "send_warning", fake_warning)
     api = AsyncMock()
-    api.send_message.return_value = {"message": {"body": {"mid": "toast-1"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-3")
 
     _run(seller.on_callback({"payload": f"editf:title:{LISTING_ID}",
                              "user": {"user_id": SELLER_ID}}, api))
 
-    assert "не найдено" in api.send_message.await_args.kwargs["text"]
+    assert warned and "не найдено" in warned[0]
 
 
 # ==================== Применение правки ====================
 
-def test_title_edit_is_saved_and_post_updated(monkeypatch, fake_redis):
+def test_title_edit_returns_listing_to_moderation(monkeypatch, fake_redis):
+    """Правка опубликованного объявления больше не применяется сразу."""
     updates, logged, staff = _setup(monkeypatch)
     api = AsyncMock()
     fsm.clear(SELLER_ID)
@@ -129,10 +144,11 @@ def test_title_edit_is_saved_and_post_updated(monkeypatch, fake_redis):
 
     assert updates == [(LISTING_ID, "title", "Горный велосипед")]
     assert logged and logged[0][1] == audit.ACTION_LISTING_EDIT
-    # пост в канале отредактирован тем же mid
-    edited = [c for c in api.update_message.await_args_list if c.args and c.args[0] == "m-post"]
-    assert edited and "Горный велосипед" in edited[0].args[1]
-    assert staff and staff[0][0] == 10          # модераторов предупредили
+    assert staff and staff[0][0] == 10, "модераторов предупредили"
+    # пост скрыт до повторного одобрения, статус сброшен
+    seller._hide_channel_posts.assert_awaited()
+    text = api.update_message.await_args.args[1]
+    assert "на повторную проверку" in text
     assert fsm.get_state(SELLER_ID)[0] == S.IDLE
 
 
@@ -218,6 +234,7 @@ def test_valid_contact_passes(monkeypatch, fake_redis):
 
 
 def test_failed_post_update_is_reported(monkeypatch, fake_redis):
+    """Пост скрыть не удалось — это не должно ломать отправку на модерацию."""
     updates, _, _ = _setup(monkeypatch)
     api = AsyncMock()
     api.update_message.return_value = False
@@ -228,12 +245,13 @@ def test_failed_post_update_is_reported(monkeypatch, fake_redis):
 
     _run(seller.on_edit_message(_message("Горный велосипед"), api))
 
-    assert updates  # правка в БД всё равно сохранена
+    assert updates  # правка в БД сохранена
     texts = [c.args[1] for c in api.update_message.await_args_list if len(c.args) > 1]
-    assert any("обновить не удалось" in t for t in texts)
+    assert any("на повторную проверку" in t for t in texts)
 
 
-def test_no_posts_means_no_warning(monkeypatch, fake_redis):
+def test_edit_without_published_post_stays_active(monkeypatch, fake_redis):
+    """Если объявление ещё не опубликовано, повторная модерация не нужна."""
     updates, _, _ = _setup(monkeypatch, targets=[])
     api = AsyncMock()
     fsm.clear(SELLER_ID)
@@ -243,8 +261,10 @@ def test_no_posts_means_no_warning(monkeypatch, fake_redis):
 
     _run(seller.on_edit_message(_message("Горный велосипед"), api))
 
-    texts = [c.args[1] for c in api.update_message.await_args_list if len(c.args) > 1]
-    assert not any("обновить не удалось" in t for t in texts)
+    assert updates
+    text = api.update_message.await_args.args[1]
+    assert "Изменения сохранены" in text
+    assert "повторную проверку" not in text
 
 
 # ==================== Маршрутизация ====================
