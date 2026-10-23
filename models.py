@@ -1521,6 +1521,23 @@ def activate_promotion(listing_id: int, days: int) -> None:
         )
 
 
+def get_promoted_listing_ids() -> list[int]:
+    """Id активных объявлений с продвижением — для перерисовки их постов при старте.
+
+    Оформление платного поста живёт только в канале, и без перерисовки уже
+    опубликованные посты остаются со старым видом: в канале их некому обновить.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT listing_id FROM listings
+            WHERE is_promoted = TRUE AND status = 'active'
+            ORDER BY listing_id
+            """
+        )
+        return [row["listing_id"] for row in cur.fetchall()]
+
+
 def expire_promotions() -> list[int]:
     """Снимает продвижение с истёкших объявлений. Возвращает их id (для правки постов)."""
     with db_cursor() as cur:

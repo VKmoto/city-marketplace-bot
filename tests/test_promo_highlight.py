@@ -100,6 +100,25 @@ def test_catalog_list_marks_promoted_rows():
     assert not labels[1].startswith("🔥 ")
 
 
+def test_startup_refreshes_promoted_posts(monkeypatch):
+    """Иначе уже опубликованный платный пост останется со старым оформлением."""
+    import bot as bot_module
+    import handlers.seller as seller_module
+
+    monkeypatch.setattr("models.get_promoted_listing_ids", lambda: [7, 9])
+    refreshed = []
+
+    async def fake_sync(api, listing_id):
+        refreshed.append(listing_id)
+        return 1
+
+    monkeypatch.setattr(seller_module, "_sync_channel_posts", fake_sync)
+
+    asyncio.run(bot_module._refresh_promoted_posts(AsyncMock()))
+
+    assert refreshed == [7, 9]
+
+
 def test_send_message_passes_format():
     """format уходит в тело запроса — без него MAX отрисует разметку текстом."""
     api = MaxAPI("token")

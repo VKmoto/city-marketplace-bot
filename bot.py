@@ -370,7 +370,35 @@ async def on_startup(app: web.Application) -> None:
 
     _start_background_tasks()
     await _backfill_channel_links(api)
+    await _refresh_promoted_posts(api)
     await _notify_admin_on_start(api)
+
+
+async def _refresh_promoted_posts(api: MaxAPI) -> None:
+    """Перерисовывает посты платных объявлений при старте.
+
+    Оформление «ПОДНЯТО» (ярлык, крупный заголовок, цена-ценник) живёт только в
+    посте канала. После изменения разметки уже опубликованные посты остались бы
+    прежними до следующей правки объявления, поэтому обновляем их на старте.
+    Список маленький — только активные продвижения, и правка идемпотентна.
+    """
+    from handlers.seller import _sync_channel_posts
+    from models import get_promoted_listing_ids
+
+    try:
+        listing_ids = await asyncio.to_thread(get_promoted_listing_ids)
+    except Exception:
+        logger.exception("Не удалось получить список платных объявлений")
+        return
+    updated = 0
+    for listing_id in listing_ids:
+        try:
+            updated += await _sync_channel_posts(api, listing_id)
+        except Exception:
+            logger.exception("Не удалось перерисовать пост платного объявления %s", listing_id)
+    if listing_ids:
+        logger.info("Платные посты перерисованы: объявлений %s, постов %s",
+                    len(listing_ids), updated)
 
 
 async def _backfill_channel_links(api: MaxAPI) -> None:
