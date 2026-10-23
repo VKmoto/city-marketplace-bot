@@ -261,7 +261,24 @@ def check_yookassa() -> bool | None:
             data = _json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
-            print("[3] GET /v3/me: 401 — ключи не приняты (проверьте shopId и секретный ключ)")
+            body = ""
+            try:
+                body = (exc.read() or b"").decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                body = ""
+            print(f"[3] GET /v3/me: 401 — ключи не приняты\n    {body[:300]}")
+            if "authentication type" in body.lower():
+                print(
+                    "    Похоже, ключ выпущен для другого API: «Секретный ключ» из шлюза\n"
+                    "    ВЫПЛАТ (или OAuth-токен) для приёма платежей не подходит."
+                )
+            print(
+                "    Что проверить:\n"
+                "      • ключ выпущен в шлюзе ПРИЁМА ПЛАТЕЖЕЙ: магазин → Интеграция → Ключи API;\n"
+                "      • shopId — число из карточки ТОГО ЖЕ магазина, что и ключ;\n"
+                "      • у тестового магазина свои shopId и ключ;\n"
+                "      • в значениях нет кавычек, пробелов и переводов строки."
+            )
         else:
             print(f"[3] GET /v3/me: HTTP {exc.code}")
         return False

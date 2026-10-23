@@ -94,6 +94,72 @@ def describe_yookassa_account(me: dict) -> str:
     return f"магазин {shop_id}, режим: {mode}, статус: {status}"
 
 
+# Что проверить, если ЮKassa ответила 401. Текст ошибки «Authentication type is not
+# allowed» означает «такой способ авторизации здесь не разрешён»: ключ настоящий, но
+# выпущен для другого API (шлюз выплат, OAuth-токен партнёрки), либо пара shopId+ключ
+# собрана из разных магазинов.
+YOOKASSA_AUTH_HINTS = (
+    "ключ должен быть выпущен в ШЛЮЗЕ ПРИЁМА ПЛАТЕЖЕЙ: магазин → Интеграция → Ключи API;",
+    "секретный ключ со страницы «Выплаты» (шлюз выплат) для приёма платежей не подходит — "
+    "он ходит в другой API и даёт ровно эту ошибку;",
+    "shopId — число из карточки ТОГО ЖЕ магазина, что и ключ, их нельзя брать из разных мест;",
+    "у тестового магазина свои shopId и ключ, отдельные от боевого;",
+    "в значениях не должно быть кавычек, пробелов и переводов строки — Amvera сохранит их "
+    "как часть значения.",
+)
+
+
+def credentials_diagnosis() -> list[str]:
+    """Замечания к реквизитам — безопасно, без вывода самого ключа.
+
+    Нужно, чтобы 401 разбирался по логу, а не перебором «а может, пробел?».
+    """
+    notes: list[str] = []
+    shop = YOOKASSA_SHOP_ID or ""
+    key = YOOKASSA_SECRET_KEY or ""
+    if not shop:
+        notes.append("YOOKASSA_SHOP_ID пуст")
+    elif not shop.isdigit():
+        notes.append(f"YOOKASSA_SHOP_ID не похож на число (длина {len(shop)}) — shopId числовой")
+    if not key:
+        notes.append("YOOKASSA_SECRET_KEY пуст")
+    else:
+        if key != key.strip():
+            notes.append("в YOOKASSA_SECRET_KEY есть пробелы или переводы строки по краям")
+        if any(ch in key for ch in ('"', "'")) or any(ch in shop for ch in ('"', "'")):
+            notes.append("в значениях остались кавычки — скорее всего они попали из файла/чата")
+        letters = "".join(ch for ch in key[:12] if ch.isalpha())
+        notes.append(
+            f"ключ: длина {len(key)}, начинается с «{key[:4]}…»"
+            + (f", префикс-буквы {letters}" if letters else "")
+        )
+        if "\n" in key:
+            notes.append("в ключе есть перевод строки — Amvera могла вставить его при копировании")
+    return notes
+
+
+def explain_auth_error(status: int, data) -> str:
+    """Человеческое объяснение отказа авторизации ЮKassa (в лог, без секретов)."""
+    if status != 401:
+        return ""
+    description = ""
+    if isinstance(data, dict):
+        description = str(data.get("description") or "")
+    lines = [f"ЮKassa: 401 {description or 'unauthorized'}"]
+    if "authentication type" in description.lower():
+        lines.append(
+            "Похоже, ключ выпущен для другого API (шлюз выплат или OAuth), а не для "
+            "приёма платежей."
+        )
+    lines.append("Что проверить:")
+    lines.extend(f"  • {hint}" for hint in YOOKASSA_AUTH_HINTS)
+    notes = credentials_diagnosis()
+    if notes:
+        lines.append("Как выглядят текущие значения:")
+        lines.extend(f"  • {note}" for note in notes)
+    return "\n".join(lines)
+
+
 def provider_configured() -> bool:
     """Есть ли всё нужное для автоматической проверки уведомлений."""
     if PAYMENT_PROVIDER == "yoomoney":
@@ -240,7 +306,12 @@ async def create_yookassa_payment(
             ) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status >= 400:
-                    logger.error("ЮKassa отклонила платёж (%s): %s", resp.status, data)
+                    explanation = explain_auth_error(resp.status, data)
+                    if explanation:
+                        logger.error("ЮKassa отклонила платёж (%s): %s\n%s",
+                                     resp.status, data, explanation)
+                    else:
+                        logger.error("ЮKassa отклонила платёж (%s): %s", resp.status, data)
                     return None
                 return data if isinstance(data, dict) else None
     except (aiohttp.ClientError, TimeoutError) as exc:
@@ -287,7 +358,15 @@ async def fetch_yookassa_account() -> Optional[dict]:
         ) as session:
             async with session.get(f"{YOOKASSA_API_BASE}/me", auth=auth) as resp:
                 if resp.status == 401:
-                    logger.error("ЮKassa не приняла ключи (401): проверьте shopId и ключ")
+                    data = None
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception:
+                        data = {}
+                    logger.error(
+                        "ЮKassa не приняла ключи (401)\n%s",
+                        explain_auth_error(401, data),
+                    )
                     return None
                 if resp.status >= 400:
                     logger.warning("ЮKassa /me ответила HTTP %s", resp.status)

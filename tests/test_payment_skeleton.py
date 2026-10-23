@@ -70,6 +70,32 @@ def test_account_check_is_skipped_without_keys(monkeypatch):
     assert _run(payments.fetch_yookassa_account()) is None
 
 
+def test_auth_error_explains_wrong_gateway(monkeypatch):
+    """401 «Authentication type is not allowed» — ключ от другого API, а не «неверный пароль»."""
+    monkeypatch.setattr(payments, "YOOKASSA_SHOP_ID", "123456")
+    monkeypatch.setattr(payments, "YOOKASSA_SECRET_KEY", "test_abcdefghijklmnop")
+    text = payments.explain_auth_error(401, {
+        "type": "error", "code": "invalid_credentials",
+        "description": "Authentication type is not allowed", "parameter": "Authorization",
+    })
+    assert "401" in text
+    assert "шлюз" in text.lower()
+    assert "123456" in text or "shopId" in text
+    assert "test_abcdefghijklmnop" not in text, "секрет в лог попадать не должен"
+
+
+def test_credentials_diagnosis_flags_formatting(monkeypatch):
+    monkeypatch.setattr(payments, "YOOKASSA_SHOP_ID", '"123456"')
+    monkeypatch.setattr(payments, "YOOKASSA_SECRET_KEY", " test_key \n")
+    notes = "\n".join(payments.credentials_diagnosis())
+    assert "кавычки" in notes
+    assert "пробелы" in notes or "перевод" in notes
+
+
+def test_no_explanation_for_other_errors():
+    assert payments.explain_auth_error(500, {"description": "oops"}) == ""
+
+
 # ==================== Цены из переменной окружения ====================
 
 def test_prices_follow_the_agreed_formula():
