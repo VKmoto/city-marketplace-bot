@@ -280,13 +280,15 @@ def add_service_msg(user_id: int, msg_id) -> None:
     """Запоминает id сервисного сообщения — его удалим при следующем действии.
 
     Так сводки и уведомления становятся «эфемерными»: живут до следующего нажатия.
+    Плашки больше не вытесняют друг друга, поэтому между двумя действиями их может
+    быть несколько; запас списка большой, чтобы ничего не потерялось в чате навсегда.
     """
     if not msg_id:
         return
     _, data, _ = get_state(user_id)
     ids = [str(x) for x in (data.get("service_ids") or [])]
     ids.append(str(msg_id))
-    update_data(user_id, service_ids=ids[-10:])
+    update_data(user_id, service_ids=ids[-50:])
 
 
 def pop_service_msgs(user_id: int) -> list[str]:

@@ -885,6 +885,11 @@ async def _render_payment_card(
 
 
 async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) -> None:
+    """Информационная плашка продавцу об оплате — эфемерная, как и все остальные.
+
+    Раньше это было обычное сообщение: оно не удалялось никогда и висело в чате
+    рядом с меню. Теперь живёт по общему правилу — до следующего действия продавца.
+    """
     seller_id = payment.get("user_id")
     if not seller_id:
         return
@@ -901,7 +906,7 @@ async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) 
             "Если это ошибка — напиши администратору."
         )
     try:
-        await api.send_message(user_id=seller_id, text=text)
+        await notify.send_warning(api, seller_id, text)
     except Exception:
         logger.exception("Не удалось уведомить продавца %s о продвижении", seller_id)
 
