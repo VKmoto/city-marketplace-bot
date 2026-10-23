@@ -51,12 +51,21 @@ def test_user_text_is_escaped():
 
 def test_highlight_keeps_structure():
     html = listing_post_html(_listing(is_promoted=True))
-    assert html.startswith("<mark><code>────")
+    assert html.startswith("<mark><b><code>────")
     assert "<mark><b>🔥 ПОДНЯТО</b></mark>" in html
     assert html.count("<mark>") == 3, "красные — только ярлык и две линии рамки"
     assert "<h1><b>Продам участок</b></h1>" in html
     assert "📞" in html
-    assert html.endswith("</code></mark>"), "рамка закрывается после контакта"
+    assert html.endswith("</code></b></mark>"), "рамка закрывается после контакта"
+
+
+def test_frame_is_longer_and_bold():
+    """Владелец: линии коротковаты и хочется полужирные."""
+    from utils.common import PROMO_RULE, PROMO_RULE_WIDTH
+
+    assert PROMO_RULE_WIDTH == 20
+    assert "<mark><b><code>" in PROMO_RULE
+    assert PROMO_RULE.count("─") == PROMO_RULE_WIDTH
 
 
 def test_badge_shows_until_date():
