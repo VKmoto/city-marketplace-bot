@@ -231,6 +231,57 @@ def check_max_api() -> bool:
     return False
 
 
+def check_yookassa() -> bool | None:
+    """Проверяет реквизиты ЮKassa запросом `GET /v3/me` (денег не двигает).
+
+    None — реквизиты не заданы (ручной режим подтверждения оплаты).
+    """
+    import base64
+
+    shop_id = (os.getenv("YOOKASSA_SHOP_ID") or "").strip()
+    secret = (os.getenv("YOOKASSA_SECRET_KEY") or "").strip()
+    provider = (os.getenv("PAYMENT_PROVIDER") or "").strip().lower()
+
+    print("\n=== ЮKassa ===")
+    if not (shop_id and secret):
+        print("[1] YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY не заданы — оплату подтверждает админ")
+        return None
+    if provider and provider != "yookassa":
+        print(f"[1] PAYMENT_PROVIDER={provider}, а реквизиты ЮKassa заданы — проверьте, что это задумано")
+    if not provider:
+        print("[1] PAYMENT_PROVIDER не задан: бот считает это ЮKassa, но лучше указать явно")
+    print(f"[2] shopId: {shop_id}")
+
+    credentials = base64.b64encode(f"{shop_id}:{secret}".encode()).decode()
+    request = urllib.request.Request(
+        "https://api.yookassa.ru/v3/me", headers={"Authorization": f"Basic {credentials}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+            data = _json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            print("[3] GET /v3/me: 401 — ключи не приняты (проверьте shopId и секретный ключ)")
+        else:
+            print(f"[3] GET /v3/me: HTTP {exc.code}")
+        return False
+    except Exception as exc:  # noqa: BLE001
+        print(f"[3] GET /v3/me: {type(exc).__name__}: {exc}")
+        return False
+
+    mode = "ТЕСТОВЫЙ магазин" if data.get("test") else "боевой магазин"
+    status = data.get("status") or data.get("account_status") or "—"
+    account = data.get("account_id") or data.get("shop_id") or shop_id
+    print(f"[3] GET /v3/me: OK — {mode}, статус {status}, аккаунт {account}")
+
+    webhook_url = (os.getenv("WEBHOOK_URL") or "").strip().rstrip("/")
+    if webhook_url:
+        print(f"[4] в кабинете ЮKassa (Интеграция → HTTP-уведомления) укажите:")
+        print(f"    {webhook_url}/payments/yookassa   события: payment.succeeded")
+        print("    корень домена указывать нельзя: он отвечает 'bot is alive'")
+    return True
+
+
 def main() -> int:
     load_env()
     print("=== PostgreSQL ===")
@@ -247,11 +298,13 @@ def main() -> int:
         rd_ok = bool(rd) and check_dns(rd) and check_tcp(rd) and check_redis(rd)
 
     max_ok = check_max_api()
+    yk_ok = check_yookassa()
 
     print("\n=== ИТОГ ===")
     print(f"PostgreSQL: {'OK' if pg_ok else 'ПРОБЛЕМА'}")
     print(f"Redis:      {'OK' if rd_ok else 'ПРОБЛЕМА'}")
     print(f"MAX Bot API:{' OK' if max_ok else ' ПРОБЛЕМА'}")
+    print(f"ЮKassa:     {'не настроена (ручной режим)' if yk_ok is None else ('OK' if yk_ok else 'ПРОБЛЕМА')}")
     return 0 if (pg_ok and rd_ok and max_ok) else 1
 
 

@@ -22,6 +22,7 @@ import aiohttp
 
 from config import (
     PAYMENT_PROVIDER,
+    WEBHOOK_URL,
     YOOKASSA_PAYMENT_PASSWORD,
     YOOKASSA_SECRET_KEY,
     YOOKASSA_SHOP_ID,
@@ -62,6 +63,35 @@ YOOKASSA_MD5_FIELDS = (
 def yookassa_configured() -> bool:
     """Есть ли shopId и секретный ключ для работы с API ЮKassa."""
     return bool(YOOKASSA_SHOP_ID and YOOKASSA_SECRET_KEY)
+
+
+def yookassa_enabled() -> bool:
+    """Можно ли создавать платежи: ключи есть и провайдер не переключён на ЮMoney.
+
+    Пустой `PAYMENT_PROVIDER` при заданных ключах считаем ЮKassa: иначе человек,
+    вставивший реквизиты, но забывший переменную провайдера, получил бы бота,
+    который молча не создаёт платежи. О забытой переменной предупреждает старт.
+    """
+    return yookassa_configured() and PAYMENT_PROVIDER in ("", "yookassa")
+
+
+def yookassa_notification_url() -> str:
+    """Адрес, который нужно прописать в кабинете ЮKassa (Интеграция → HTTP-уведомления).
+
+    Это НЕ корень домена: `/` отвечает «bot is alive» и на уведомление не реагирует.
+    """
+    base = (WEBHOOK_URL or "").rstrip("/")
+    return f"{base}/payments/yookassa"
+
+
+def describe_yookassa_account(me: dict) -> str:
+    """Строка про аккаунт по ответу `GET /v3/me` — без секретов."""
+    if not isinstance(me, dict):
+        return "ответ не распознан"
+    shop_id = me.get("account_id") or me.get("shop_id") or "?"
+    mode = "ТЕСТОВЫЙ" if me.get("test") else "боевой"
+    status = me.get("status") or me.get("account_status") or "?"
+    return f"магазин {shop_id}, режим: {mode}, статус: {status}"
 
 
 def provider_configured() -> bool:
@@ -238,4 +268,32 @@ async def fetch_yookassa_payment(external_id: str) -> Optional[dict]:
                 return data if isinstance(data, dict) else None
     except (aiohttp.ClientError, TimeoutError) as exc:
         logger.warning("ЮKassa недоступна при проверке платежа %s: %s", external_id, exc)
+        return None
+
+
+async def fetch_yookassa_account() -> Optional[dict]:
+    """`GET /v3/me`: проверка реквизитов без создания платежа.
+
+    Полезно на старте и в диагностике: сразу видно, приняла ли ЮKassa ключи,
+    тестовый это магазин или боевой. Секретный ключ никуда не выводится.
+    """
+    auth = _yookassa_auth()
+    if auth is None:
+        return None
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=15),
+            connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
+        ) as session:
+            async with session.get(f"{YOOKASSA_API_BASE}/me", auth=auth) as resp:
+                if resp.status == 401:
+                    logger.error("ЮKassa не приняла ключи (401): проверьте shopId и ключ")
+                    return None
+                if resp.status >= 400:
+                    logger.warning("ЮKassa /me ответила HTTP %s", resp.status)
+                    return None
+                data = await resp.json(content_type=None)
+                return data if isinstance(data, dict) else None
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning("ЮKassa недоступна при проверке аккаунта: %s", exc)
         return None

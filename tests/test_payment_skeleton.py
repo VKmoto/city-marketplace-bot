@@ -30,6 +30,46 @@ def _payment(**kwargs) -> dict:
     return row
 
 
+# ==================== Подключение ЮKassa ====================
+
+def test_notification_url_points_to_provider_path(monkeypatch):
+    """Корень домена отвечает «bot is alive» — ЮKassa нужен /payments/yookassa."""
+    monkeypatch.setattr(payments, "WEBHOOK_URL", "https://example.amvera.tech/")
+    assert payments.yookassa_notification_url() == (
+        "https://example.amvera.tech/payments/yookassa"
+    )
+
+
+def test_account_description_marks_test_shop():
+    text = payments.describe_yookassa_account(
+        {"account_id": "123456", "test": True, "status": "enabled"}
+    )
+    assert "123456" in text and "ТЕСТОВЫЙ" in text
+    assert "ТЕСТОВЫЙ" not in payments.describe_yookassa_account(
+        {"account_id": "9", "test": False, "status": "enabled"}
+    )
+
+
+def test_enabled_requires_keys(monkeypatch):
+    monkeypatch.setattr(payments, "YOOKASSA_SHOP_ID", "")
+    monkeypatch.setattr(payments, "YOOKASSA_SECRET_KEY", "")
+    monkeypatch.setattr(payments, "PAYMENT_PROVIDER", "yookassa")
+    assert payments.yookassa_enabled() is False
+
+    monkeypatch.setattr(payments, "YOOKASSA_SHOP_ID", "123")
+    monkeypatch.setattr(payments, "YOOKASSA_SECRET_KEY", "test_key")
+    assert payments.yookassa_enabled() is True, "пустой провайдер при ключах = ЮKassa"
+
+    monkeypatch.setattr(payments, "PAYMENT_PROVIDER", "yoomoney")
+    assert payments.yookassa_enabled() is False, "явно выбран другой провайдер"
+
+
+def test_account_check_is_skipped_without_keys(monkeypatch):
+    monkeypatch.setattr(payments, "YOOKASSA_SHOP_ID", "")
+    monkeypatch.setattr(payments, "YOOKASSA_SECRET_KEY", "")
+    assert _run(payments.fetch_yookassa_account()) is None
+
+
 # ==================== Цены из переменной окружения ====================
 
 def test_prices_follow_the_agreed_formula():
@@ -102,7 +142,11 @@ def test_zero_base_price_is_rejected():
 def _setup(monkeypatch, *, payment=None, provider="", configured=False, created=None):
     monkeypatch.setattr(seller, "get_listing", lambda lid: _listing())
     monkeypatch.setattr(seller, "get_payment", lambda pid: payment if payment is not None else _payment())
-    monkeypatch.setattr(seller, "PAYMENT_PROVIDER", provider)
+    # Провайдер включён, когда выбрана ЮKassa и есть ключи (см. payments.yookassa_enabled)
+    monkeypatch.setattr(
+        seller.payments, "yookassa_enabled",
+        lambda: provider == "yookassa" and configured,
+    )
     monkeypatch.setattr(seller.payments, "yookassa_configured", lambda: configured)
     called = []
 

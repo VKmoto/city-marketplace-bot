@@ -10,7 +10,6 @@ from config import (
     MAX_CITIES_PER_LISTING,
     MAX_PHOTOS_PER_LISTING,
     MAX_LISTINGS_PER_SELLER,
-    PAYMENT_PROVIDER,
     PAYMENT_RETURN_URL,
     PROMOTION_ENABLED,
     PROMOTION_PRICES,
@@ -587,7 +586,7 @@ async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payme
             f"Продвижение объявления #{payment.get('listing_id')} "
             f"на {payment.get('days')} дн."
         )
-    if PAYMENT_PROVIDER == "yookassa" and payments.yookassa_configured():
+    if payments.yookassa_enabled():
         created = await payments.create_yookassa_payment(
             payment,
             return_url=PAYMENT_RETURN_URL,

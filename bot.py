@@ -23,6 +23,8 @@ from config import (
     ADMIN_HOURLY_SUMMARY,
     LISTING_AUTODELETE_DAYS,
     LISTING_EXPIRY_WARNING_DAYS,
+    PAYMENT_PROVIDER,
+    PAYMENT_RETURN_URL,
 )
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
@@ -354,6 +356,8 @@ async def on_startup(app: web.Application) -> None:
     tls_ok, tls_detail = await asyncio.to_thread(check_max_api_tls)
     (logger.info if tls_ok else logger.error)("Проверка TLS до MAX Bot API: %s", tls_detail)
 
+    await _log_payment_setup()
+
     webhook_full = f"{WEBHOOK_URL.rstrip('/')}/webhook"
     # Пересоздаём подписку: старая могла остаться с прежним секретом (MAX присылает
     # апдейты с чужим заголовком, мы отвечаем 403 — и бот молчит без ошибок)
@@ -390,6 +394,52 @@ async def _refresh_promoted_posts(api: MaxAPI) -> None:
     if listing_ids:
         logger.info("Платные посты перерисованы: объявлений %s, постов %s",
                     len(listing_ids), updated)
+
+
+async def _log_payment_setup() -> None:
+    """Пишет на старте, настроены ли платежи и куда придут уведомления.
+
+    Без этой строки подключение ЮKassa — угадывание: непонятно, приняла ли ЮKassa
+    ключи, тестовый магазин или боевой, и на какой адрес настроены уведомления.
+    Самая частая ошибка — указать в кабинете корень домена: он отвечает «bot is alive»
+    и оплата никогда не подтверждается.
+    """
+    from utils import payments
+
+    if PAYMENT_PROVIDER not in ("yookassa", "yoomoney"):
+        if payments.yookassa_configured():
+            logger.warning(
+                "Реквизиты ЮKassa заданы, но PAYMENT_PROVIDER не указан — считаю ЮKassa. "
+                "Добавьте PAYMENT_PROVIDER=yookassa в переменные проекта."
+            )
+        else:
+            logger.info(
+                "Онлайн-оплата не настроена: заявки на продвижение и размещение "
+                "подтверждает админ вручную"
+            )
+        return
+
+    if PAYMENT_PROVIDER == "yoomoney":
+        logger.info("Платёжный провайдер: ЮMoney (уведомления на /payments/yoomoney)")
+        return
+
+    if not payments.yookassa_configured():
+        logger.warning(
+            "PAYMENT_PROVIDER=yookassa, но YOOKASSA_SHOP_ID/YOOKASSA_SECRET_KEY не заданы — "
+            "работает ручное подтверждение оплаты"
+        )
+        return
+
+    account = await payments.fetch_yookassa_account()
+    if account:
+        logger.info("ЮKassa: %s", payments.describe_yookassa_account(account))
+    else:
+        logger.warning("ЮKassa: реквизиты заданы, но /v3/me не ответила — проверьте ключи")
+    logger.info(
+        "HTTP-уведомления ЮKassa должны быть настроены на %s",
+        payments.yookassa_notification_url(),
+    )
+    logger.info("После оплаты человек вернётся на %s", PAYMENT_RETURN_URL)
 
 
 async def _backfill_channel_links(api: MaxAPI) -> None:
