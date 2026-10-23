@@ -54,6 +54,7 @@ from utils.common import (
     fmt_price,
     phone_list,
     photos_to_attachments,
+    promo_status_line,
     send_new,
     edit,
     render,
@@ -152,7 +153,10 @@ async def _render_subcategory_screen(
 def _build_list_keyboard(listings: list, page: int, total: int) -> dict:
     rows: list = []
     for l in listings:
-        label = f"📦 {truncate(l['title'])} — {fmt_price(l.get('price'))}"
+        # Платные объявления и так стоят первыми (is_promoted DESC) — огонёк объясняет
+        # покупателю, почему они сверху, и делает подъём заметным там, где он действует
+        mark = "🔥 " if l.get("is_promoted") else ""
+        label = f"{mark}📦 {truncate(l['title'])} — {fmt_price(l.get('price'))}"
         rows.append([(label, f"buyer_card:{l['listing_id']}")])
 
     nav: list = []
@@ -338,6 +342,9 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
         bot_username = ""
     report_link = bot_deep_link(bot_username, f"report_{listing_id}")
     text = f"📦 {listing['title']}\n💰 {fmt_price(listing.get('price'))}\n"
+    if listing.get("is_promoted"):
+        # Покупатель видит, почему объявление выделено, а не просто яркое
+        text += f"{promo_status_line(listing)}\n"
     if listing.get("description"):
         text += f"📝  {listing['description']}\n"
     text += f"📞  {listing['contact_info']}"

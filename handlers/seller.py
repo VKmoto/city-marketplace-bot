@@ -74,6 +74,7 @@ from utils.common import (
     listing_post,
     photo_token,
     photos_to_attachments,
+    promo_status_line,
     send_new,
     edit,
     render,
@@ -1121,7 +1122,9 @@ async def _show_my_listings(user_id: int, api: MaxAPI, edit_msg_id: Optional[str
         status_mark = {
             "active": "🟢 ", "pending": "🟡 ", "paused": "⏸ ", "sold": "🔴 ", "rejected": "⚫",
         }.get(l["status"], "⚪")
-        label = f"{status_mark} {l['title'][:30]}"
+        # Огонёк — чтобы продвижение было видно там, где продавец смотрит свои объявления
+        promo_mark = "🔥 " if l.get("is_promoted") else ""
+        label = f"{status_mark}{promo_mark}{l['title'][:30]}"
         rows.append([(label, f"myedit:{l['listing_id']}")])
     rows.append([("⬅️  Назад", "start_menu")])
     await render(
@@ -1139,6 +1142,9 @@ async def _render_listing_manage(
         return
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
+    if listing.get("is_promoted"):
+        # Продавец должен видеть, за что заплатил и до какого числа это работает
+        text += f"\n{promo_status_line(listing)}"
     text += f"\n📊  Статус: {listing['status']}"
     if note:
         text = f"{note}\n\n{text}"

@@ -174,10 +174,13 @@ def bot_deep_link(bot_username: str, payload: str = "") -> str:
 
 
 def fmt_price(price) -> str:
+    """Цена для показа: «2 500 ₽». Разряд разделяем пробелом — цифру видно сразу."""
     if price in (0, None):
         return "Бесплатно"
     try:
-        return f"{int(price)} ₽" if float(price).is_integer() else f"{price} ₽"
+        if float(price).is_integer():
+            return f"{int(price):,} ₽".replace(",", "\u00a0")
+        return f"{price} ₽"
     except (TypeError, ValueError):
         return str(price)
 
@@ -212,12 +215,50 @@ def breadcrumb(*parts) -> str:
     return " · ".join(str(p).strip() for p in parts if p)
 
 
+def promo_until_text(listing: dict) -> str:
+    """«до 26.10» — до какого числа объявление поднято (пусто, если срока нет).
+
+    Показываем дату, а не «3 дн.»: пост в канале живёт днями, число дней в нём
+    устаревает уже на следующее утро, а дата остаётся верной до перерисовки поста
+    при истечении срока.
+    """
+    until = listing.get("promoted_until")
+    if not hasattr(until, "strftime"):
+        return ""
+    try:
+        from utils import timefmt
+
+        stamp = timefmt.fmt(until, "%d.%m")
+    except Exception:
+        logger.debug("Не удалось отформатировать срок продвижения %s", listing.get("listing_id"))
+        return ""
+    return f"до {stamp}" if stamp else ""
+
+
+def promo_badge_html(listing: dict) -> str:
+    """Ярлык статуса для платного поста: «🔥 ПОДНЯТО · до 26.10».
+
+    Красным помечается только сам статус: красный заголовок во всю ширину читался
+    как ошибка (тем же красным бот пишет предупреждения), а маленькая метка
+    воспринимается как ярлык «выделено». Размер акцента делает `<h1>`.
+    """
+    tail = promo_until_text(listing)
+    return f"<mark>🔥 ПОДНЯТО</mark>" + (f" · {tail}" if tail else "")
+
+
+def promo_status_line(listing: dict) -> str:
+    """Строка статуса для экранов: «🔥 Поднято в каталоге до 26.10»."""
+    tail = promo_until_text(listing)
+    return "🔥 Поднято в каталоге" + (f" {tail}" if tail else "")
+
+
 def listing_post(listing: dict) -> tuple[str, Optional[str]]:
     """Текст поста и разметка для MAX.
 
-    Платное объявление (is_promoted) выделяем: заголовок жирным в маркере (`<mark>`),
-    плюс огонёк. Позицию в канале менять нельзя — новые посты и так внизу, а закреп
-    один и занят шапкой, поэтому выделение это единственный видимый акцент.
+    Платное объявление (is_promoted) выделяем: ярлык-статус красным (`<mark>`) и
+    заголовок крупным (`<h1>`) — размер цепляет взгляд сильнее цвета, а цена уходит
+    в моноширинный «ценник». Позицию в канале менять нельзя — новые посты и так внизу,
+    а закреп один и занят шапкой, поэтому выделение это единственный видимый акцент.
     """
     if listing.get("is_promoted"):
         return listing_post_html(listing), "html"
@@ -227,7 +268,8 @@ def listing_post(listing: dict) -> tuple[str, Optional[str]]:
 def listing_post_html(listing: dict) -> str:
     """Размеченный текст платного поста. Пользовательский текст экранируем."""
     title = escape(str(listing.get("title") or ""))
-    text = f"🔥 <mark><b>{title}</b></mark>\n💰 {escape(fmt_price(listing.get('price')))}\n"
+    text = f"{promo_badge_html(listing)}\n<h1>{title}</h1>\n"
+    text += f"💰 <code><b>{escape(fmt_price(listing.get('price')))}</b></code>\n"
     if listing.get("description"):
         text += f"📝  {escape(str(listing['description']))}\n"
     text += f"📞  {escape(str(listing.get('contact_info') or ''))}"

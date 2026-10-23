@@ -1,9 +1,18 @@
-"""Выделение платного объявления: разметка в посте канала."""
+"""Выделение платного объявления: разметка в посте канала и метки в списках."""
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock
 
+import handlers.buyer as buyer
 from max_api import MaxAPI
-from utils.common import listing_post, listing_post_html, listing_post_text
+from utils.common import (
+    fmt_price,
+    listing_post,
+    listing_post_html,
+    listing_post_text,
+    promo_status_line,
+    promo_until_text,
+)
 
 UID = 91001
 
@@ -42,9 +51,53 @@ def test_user_text_is_escaped():
 
 def test_highlight_keeps_structure():
     html = listing_post_html(_listing(is_promoted=True))
-    assert html.startswith("🔥 ")
-    assert html.count("<mark>") == 1
+    assert html.startswith("<mark>🔥 ПОДНЯТО</mark>")
+    assert html.count("<mark>") == 1, "красный — только на ярлыке статуса"
+    assert "<h1>Продам участок</h1>" in html
     assert "📞" in html
+
+
+def test_badge_shows_until_date():
+    """Ярлык говорит, до какого числа подъём, а не просто «выделено»."""
+    html = listing_post_html(_listing(
+        is_promoted=True, promoted_until=datetime(2026, 10, 26, 12, 0)
+    ))
+    assert "· до 26.10" in html
+
+
+def test_badge_without_expiry_has_no_date():
+    html = listing_post_html(_listing(is_promoted=True, promoted_until=None))
+    assert html.startswith("<mark>🔥 ПОДНЯТО</mark>\n<h1>")
+    assert "до " not in html
+    assert promo_until_text(_listing()) == ""
+
+
+def test_promo_status_line_has_date():
+    """Строка для экранов: покупатель и продавец видят, до какого числа подъём."""
+    line = promo_status_line(_listing(promoted_until=datetime(2026, 10, 26, 12, 0)))
+    assert line == "🔥 Поднято в каталоге до 26.10"
+    assert promo_status_line(_listing()) == "🔥 Поднято в каталоге"
+
+
+def test_price_is_grouped():
+    """«2 500 ₽» читается как ценник, «2500 ₽» — нет."""
+    assert fmt_price(2500) == "2\u00a0500 ₽"
+    assert fmt_price(500) == "500 ₽"
+    assert fmt_price(0) == "Бесплатно"
+
+
+def test_catalog_list_marks_promoted_rows():
+    """Платные стоят первыми в списке — огонёк объясняет, почему."""
+    kb = buyer._build_list_keyboard(
+        [
+            _listing(listing_id=1, title="Уборка снега", is_promoted=True),
+            _listing(listing_id=2, title="Дрова", is_promoted=False),
+        ],
+        page=0, total=2,
+    )
+    labels = [row[0]["text"] for row in kb["payload"]["buttons"]]
+    assert labels[0].startswith("🔥 ")
+    assert not labels[1].startswith("🔥 ")
 
 
 def test_send_message_passes_format():
