@@ -165,6 +165,13 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
         days = payment.get("days") or 0
         if days > 0:
             activate_promotion(payment["listing_id"], days)
+            # Подсвечиваем пост: платное объявление видно по маркеру
+            try:
+                from handlers.seller import _sync_channel_posts
+
+                await _sync_channel_posts(api, payment["listing_id"])
+            except Exception:
+                logger.exception("Не удалось обновить пост после оплаты")
         logger.info("Оплата подтверждена (%s), заявка #%s", provider, payment["payment_id"])
         try:
             await notify.send_service(
@@ -539,7 +546,13 @@ async def _maintenance_loop() -> None:
                 await _warn_about_expiring(api)
                 n = autodelete_old_listings()
                 expired = expire_promotions()
-                logger.info("Автоудаление: %s, снято продвижение: %s", n, expired)
+                logger.info("Автоудаление: %s, снято продвижение: %s", n, len(expired))
+                if expired:
+                    # Снимаем подсветку с постов, у которых продвижение закончилось
+                    from handlers.seller import _sync_channel_posts
+
+                    for listing_id in expired:
+                        await _sync_channel_posts(api, listing_id)
             except Exception:
                 logger.exception("Ошибка обслуживания объявлений")
             await asyncio.sleep(DAY_SECONDS)

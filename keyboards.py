@@ -108,7 +108,7 @@ def kb_listing_manage(listing_id: int, promotion: bool = False) -> dict:
         [("✅ Продано", f"mysold:{listing_id}")],
     ]
     if promotion:
-        rows.insert(0, [("⬆️ Поднять объявление", f"promo_menu:{listing_id}")])
+        rows.insert(0, [("🔥 Выделить объявление", f"promo_menu:{listing_id}")])
     rows.append([("⬅️  К списку", "my_listings")])
     return inline_kb(rows)
 

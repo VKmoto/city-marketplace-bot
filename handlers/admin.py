@@ -90,7 +90,7 @@ from utils.common import (
     extract_profile_link,
     fmt_price,
     listing_card_text,
-    listing_post_text,
+    listing_post,
     photos_to_attachments,
     seller_profile_link,
     send_new,
@@ -926,6 +926,13 @@ async def _confirm_payment(
     days = payment.get("days") or 0
     if days > 0:
         activate_promotion(payment["listing_id"], days)
+        # Пост должен получить подсветку сразу после подтверждения оплаты
+        try:
+            from handlers.seller import _sync_channel_posts
+
+            await _sync_channel_posts(api, payment["listing_id"])
+        except Exception:
+            logger.exception("Не удалось обновить пост после активации продвижения")
     log_action(
         user_id, audit.ACTION_PROMO_ACTIVATED, "listing", payment["listing_id"],
         details=f"заявка #{payment_id}, {days} дн.",
@@ -1012,8 +1019,10 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         _listing_post_keyboard(listing, report_link, similar_link)
     ]
 
+    post_text, post_format = listing_post(listing)
     resp = await api.send_message(
-        chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
+        chat_id=channel_id, text=post_text, format=post_format,
+        attachments=attachments,
     )
     if isinstance(resp, dict) and "error" in resp and report_link:
         # Ссылка в кнопке могла не понравиться MAX — публикуем с действиями
@@ -1023,7 +1032,8 @@ async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
         )
         attachments = photos_to_attachments(photos) + [_listing_post_keyboard(listing)]
         resp = await api.send_message(
-            chat_id=channel_id, text=listing_post_text(listing), attachments=attachments,
+            chat_id=channel_id, text=post_text, format=post_format,
+            attachments=attachments,
         )
     if "error" in resp:
         logger.error("Не удалось опубликовать объявление %s: %s", listing_id, resp.get("error"))

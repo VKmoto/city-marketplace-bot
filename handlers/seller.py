@@ -70,7 +70,7 @@ from utils.common import (
     extract_phone,
     fmt_price,
     listing_card_text,
-    listing_post_text,
+    listing_post,
     photo_token,
     photos_to_attachments,
     send_new,
@@ -472,7 +472,10 @@ async def _render_promo_durations(
         return
     await render(
         user_id, api, msg_id,
-        "⬆️ Поднять объявление в каталоге\n\nНа сколько дней?",
+        "🔥 Выделить объявление в канале\n\n"
+        "Платное объявление выходит с акцентом: заголовок жирным на подсветке и 🔥 — "
+        "его видно в ленте, даже когда пост уже не первый.\n\n"
+        "На сколько дней?",
         kb_promo_durations(listing_id, PROMOTION_PRICES),
     )
 
@@ -724,10 +727,13 @@ async def _sync_channel_posts(api: MaxAPI, listing_id: int) -> int:
     listing = get_listing(listing_id)
     if not listing:
         return 0
+    post_text, post_format = listing_post(listing)
     updated = 0
     for target in get_listing_post_targets(listing_id):
         try:
-            if await api.update_message(target["message_id"], listing_post_text(listing)):
+            if await api.update_message(
+                target["message_id"], post_text, format=post_format
+            ):
                 updated += 1
             else:
                 logger.warning(

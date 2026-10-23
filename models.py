@@ -1302,16 +1302,17 @@ def activate_promotion(listing_id: int, days: int) -> None:
         )
 
 
-def expire_promotions() -> int:
-    """Снимает продвижение с истёкших объявлений. Возвращает их число."""
+def expire_promotions() -> list[int]:
+    """Снимает продвижение с истёкших объявлений. Возвращает их id (для правки постов)."""
     with db_cursor() as cur:
         cur.execute(
             """
             UPDATE listings SET is_promoted = FALSE, promoted_until = NULL
             WHERE is_promoted = TRUE AND promoted_until IS NOT NULL AND promoted_until < NOW()
+            RETURNING listing_id
             """
         )
-        return cur.rowcount
+        return [row["listing_id"] for row in cur.fetchall()]
 
 
 def create_payment(

@@ -83,20 +83,28 @@ class MaxAPI:
         return result
 
     # === Сообщения ===
-    async def send_message(self, chat_id=None, user_id=None, text="", attachments=None):
+    async def send_message(
+        self, chat_id=None, user_id=None, text="", attachments=None, format: Optional[str] = None
+    ):
         params = {}
         if chat_id is not None:
             params["chat_id"] = chat_id
         elif user_id is not None:
             params["user_id"] = user_id
         body: dict = {"text": text}
+        if format:
+            body["format"] = format
         if attachments:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
-    async def update_message(self, message_id, text, attachments=None) -> bool:
+    async def update_message(
+        self, message_id, text, attachments=None, format: Optional[str] = None
+    ) -> bool:
         """Редактирует сообщение бота. message_id — строка Message.body.mid."""
         body: dict = {"text": text}
+        if format:
+            body["format"] = format
         if attachments is not None:
             body["attachments"] = attachments
         result = await self._request(

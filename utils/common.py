@@ -5,6 +5,7 @@
 """
 import logging
 import re
+from html import escape
 from typing import Optional
 
 from max_api import MaxAPI
@@ -209,6 +210,28 @@ def breadcrumb(*parts) -> str:
     возвращает на уровень выше, а крошки показывают, где этот уровень.
     """
     return " · ".join(str(p).strip() for p in parts if p)
+
+
+def listing_post(listing: dict) -> tuple[str, Optional[str]]:
+    """Текст поста и разметка для MAX.
+
+    Платное объявление (is_promoted) выделяем: заголовок жирным в маркере (`<mark>`),
+    плюс огонёк. Позицию в канале менять нельзя — новые посты и так внизу, а закреп
+    один и занят шапкой, поэтому выделение это единственный видимый акцент.
+    """
+    if listing.get("is_promoted"):
+        return listing_post_html(listing), "html"
+    return listing_post_text(listing), None
+
+
+def listing_post_html(listing: dict) -> str:
+    """Размеченный текст платного поста. Пользовательский текст экранируем."""
+    title = escape(str(listing.get("title") or ""))
+    text = f"🔥 <mark><b>{title}</b></mark>\n💰 {escape(fmt_price(listing.get('price')))}\n"
+    if listing.get("description"):
+        text += f"📝  {escape(str(listing['description']))}\n"
+    text += f"📞  {escape(str(listing.get('contact_info') or ''))}"
+    return text
 
 
 def listing_post_text(listing: dict, seller_link: str = "") -> str:
