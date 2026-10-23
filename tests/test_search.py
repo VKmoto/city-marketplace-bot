@@ -121,3 +121,117 @@ def test_search_state_parses_query(monkeypatch, fake_redis):
     _, data, _ = fsm.get_state(UID)
     assert data["search_words"] == ["роза"]
     assert data["exclude_words"] == ["шиповник"]
+
+
+# ==================== Поиск с опечатками (pg_trgm) ====================
+
+def test_fuzzy_fallback_is_used_when_nothing_found(monkeypatch, fake_redis):
+    """Точный поиск пуст, триграммы включены — показываем похожие по написанию."""
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda *a, **kw: [])
+    monkeypatch.setattr(buyer, "count_search_listings", lambda *a, **kw: 0)
+    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Город"})
+    monkeypatch.setattr(buyer, "trigrams_available", lambda: True)
+    monkeypatch.setattr(buyer, "search_listings_fuzzy", lambda *a, **kw: [_listing()])
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.BUYER_LIST)
+    fsm.update_data(UID, city_channel_id=10, search_words=["амнизия"])
+
+    _run(buyer._render_list_screen(UID, api, "m-1"))
+
+    text = api.update_message.await_args.args[1]
+    assert "найдено 1" in text
+    assert "похожие по написанию" in text
+
+
+def test_no_fuzzy_without_trigrams(monkeypatch, fake_redis):
+    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda *a, **kw: [])
+    monkeypatch.setattr(buyer, "count_search_listings", lambda *a, **kw: 0)
+    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Город"})
+    monkeypatch.setattr(buyer, "trigrams_available", lambda: False)
+    fuzzy = AsyncMock(return_value=[_listing()])
+    monkeypatch.setattr(buyer, "search_listings_fuzzy", fuzzy)
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.set_state(UID, S.BUYER_LIST)
+    fsm.update_data(UID, city_channel_id=10, search_words=["амнизия"])
+
+    _run(buyer._render_list_screen(UID, api, "m-1"))
+
+    assert "Ничего не нашлось" in api.update_message.await_args.args[1]
+    fuzzy.assert_not_awaited()
+
+
+class _FakeCursor:
+    def __init__(self, sql_log, fail=False):
+        self.sql_log = sql_log
+        self.fail = fail
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        if self.fail and "CREATE EXTENSION" in str(sql):
+            import psycopg2
+
+            raise psycopg2.Error("permission denied")
+        self.sql_log.append(str(sql))
+
+
+class _FakeConn:
+    def __init__(self, sql_log, fail=False):
+        self.sql_log = sql_log
+        self.fail = fail
+        self.rolled_back = False
+
+    def cursor(self):
+        return _FakeCursor(self.sql_log, self.fail)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        self.rolled_back = True
+
+
+class _FakePool:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def getconn(self):
+        return self.conn
+
+    def putconn(self, conn):
+        pass
+
+
+def test_trigrams_are_enabled_at_startup(monkeypatch):
+    import database
+
+    log = []
+    conn = _FakeConn(log)
+    monkeypatch.setattr(database, "_pool", _FakePool(conn))
+
+    database._enable_trigrams()
+
+    joined = " ".join(log)
+    assert "pg_trgm" in joined
+    assert "gin_trgm_ops" in joined
+
+
+def test_startup_survives_missing_extension_rights(monkeypatch):
+    """Без прав на CREATE EXTENSION бот должен просто работать дальше."""
+    import database
+
+    log = []
+    conn = _FakeConn(log, fail=True)
+    monkeypatch.setattr(database, "_pool", _FakePool(conn))
+
+    database._enable_trigrams()   # не должно бросить исключение
+
+    assert conn.rolled_back is True

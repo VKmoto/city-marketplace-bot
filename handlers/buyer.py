@@ -21,6 +21,8 @@ from models import (
     get_listing_channel_ids,
     search_listings_in_channel,
     search_listings_across_channels,
+    search_listings_fuzzy,
+    trigrams_available,
     count_search_listings,
     count_listings_across_channels,
     get_or_create_dialog,
@@ -208,6 +210,21 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
     channel = get_channel(channel_id) if channel_id else None
     city_name = channel["city"] if channel else "?"
 
+    fuzzy_used = False
+    if not listings and is_search and trigrams_available():
+        # Обычный поиск пуст — пробуем прощение опечаток через триграммы
+        try:
+            listings = search_listings_fuzzy(
+                channel_id, search_words or [], exclude_words,
+                limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
+                category_ids=subtree_ids, category_id=category_id,
+            )
+            total = len(listings)
+            fuzzy_used = bool(listings)
+        except Exception:
+            logger.exception("Не удалось выполнить поиск с опечатками")
+            listings = []
+
     if not listings:
         if is_search:
             text = "🔍 Ничего не нашлось. Попробуй другое слово или убери уточнения."
@@ -220,7 +237,8 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
 
     if is_search:
         where = f"📍  {city_name} / " if channel_id else "🔍 Поиск по всем городам / "
-        text = f"{where}найдено {total}."
+        hint = " (похожие по написанию)" if fuzzy_used else ""
+        text = f"{where}найдено {total}{hint}."
     else:
         text = f"📍  {city_name} / Найдено: {total}."
 

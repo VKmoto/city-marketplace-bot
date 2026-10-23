@@ -777,6 +777,69 @@ def count_listings_across_channels(
         return cur.fetchone()["c"]
 
 
+_TRIGRAMS: Optional[bool] = None
+
+
+def trigrams_available() -> bool:
+    """Есть ли в базе pg_trgm (проверяется один раз за процесс)."""
+    global _TRIGRAMS
+    if _TRIGRAMS is None:
+        try:
+            with db_cursor() as cur:
+                cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+                _TRIGRAMS = cur.fetchone() is not None
+        except Exception:
+            _TRIGRAMS = False
+    return bool(_TRIGRAMS)
+
+
+def search_listings_fuzzy(
+    channel_id: Optional[int],
+    search_words: list[str],
+    exclude_words: Optional[list[str]] = None,
+    limit: int = 10,
+    offset: int = 0,
+    threshold: float = 0.2,
+    category_ids: Optional[list[int]] = None,
+    category_id: Optional[int] = None,
+) -> list[dict]:
+    """Поиск с опечатками: similarity() из pg_trgm вместо точного вхождения.
+
+    Используется как запасной вариант, когда обычный поиск ничего не нашёл:
+    «амнизия» найдёт «Амнезия».
+    """
+    if not search_words:
+        return []
+    query = """
+        SELECT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
+        FROM listings l
+        JOIN listing_channels lc ON lc.listing_id = l.listing_id
+        WHERE lc.status = 'active'
+    """
+    params: list = []
+    if channel_id:
+        query += " AND lc.channel_id = %s"
+        params.append(channel_id)
+    if category_ids:
+        query += " AND l.category_id = ANY(%s)"
+        params.append(list(category_ids))
+    elif category_id is not None:
+        query += " AND l.category_id = %s"
+        params.append(category_id)
+    for word in search_words:
+        query += " AND (similarity(l.title, %s) > %s OR similarity(l.description, %s) > %s)"
+        params.extend([word, threshold, word, threshold])
+    for word in exclude_words or []:
+        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
+        pattern = _search_like(word)
+        params.extend([pattern, pattern])
+    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    params.extend([limit, offset])
+    with db_cursor() as cur:
+        cur.execute(query, params)
+        return cur.fetchall()
+
+
 def _search_like(word: str) -> str:
     """Образец для ILIKE с усечённой основой: «Роза» находит «Розы».
 

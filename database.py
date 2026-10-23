@@ -278,6 +278,47 @@ def init_db() -> None:
     finally:
         _pool.putconn(conn)
 
+    _enable_trigrams()
+
+
+def _enable_trigrams() -> None:
+    """Включает pg_trgm и GIN-индексы для поиска по словам.
+
+    Без триграмм `ILIKE '%слово%'` не может использовать индекс, а с ними поиск
+    ускоряется и появляется устойчивость к опечаткам (`similarity()`).
+    Нужны права на CREATE EXTENSION: если их нет (managed-Postgres с ограничениями),
+    бот продолжает работать на обычном ILIKE, а в лог уходит предупреждение.
+    """
+    conn = None
+    try:
+        conn = _pool.getconn()
+        with conn.cursor() as cur:
+            cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_listings_title_trgm "
+                "ON listings USING gin (title gin_trgm_ops)"
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_listings_description_trgm "
+                "ON listings USING gin (description gin_trgm_ops)"
+            )
+        conn.commit()
+        logger.info("pg_trgm включён: поиск по словам использует триграммные индексы")
+    except Exception:
+        # Отдельная транзакция: неудачный CREATE EXTENSION не должен ломать схему
+        if conn is not None:
+            try:
+                conn.rollback()
+            except psycopg2.Error:
+                logger.debug("Не удалось откатить попытку включить pg_trgm")
+        logger.warning(
+            "pg_trgm недоступен — поиск работает без триграмм "
+            "(нужны права на CREATE EXTENSION)"
+        )
+    finally:
+        if conn is not None:
+            _pool.putconn(conn)
+
 
 def get_conn():
     """Возвращает живое соединение из пула."""
