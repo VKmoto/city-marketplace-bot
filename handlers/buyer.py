@@ -20,7 +20,9 @@ from models import (
     get_listing_photos,
     get_listing_channel_ids,
     search_listings_in_channel,
+    search_listings_across_channels,
     count_search_listings,
+    count_listings_across_channels,
     get_or_create_dialog,
     save_message,
     create_report,
@@ -171,25 +173,44 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
     exclude_words = data.get("exclude_words")
     page = data.get("page", 0)
 
+    is_search = bool(search_words or exclude_words)
+    if is_search:
+        # Поиск по словам — по всему городу, а не внутри случайно открытого раздела
+        category_id = None
+
     subtree = bool(data.get("subtree"))
     # «Всё в разделе»: объявления самого узла и всех вложенных категорий
-    subtree_ids = get_category_descendants(category_id) if subtree and category_id else None
+    subtree_ids = (
+        get_category_descendants(category_id)
+        if subtree and category_id and not is_search else None
+    )
 
-    total = count_search_listings(
-        channel_id, category_id, search_words, exclude_words, category_ids=subtree_ids
-    )
-    listings = search_listings_in_channel(
-        channel_id, category_id, search_words, exclude_words,
-        limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
-        category_ids=subtree_ids,
-    )
+    if channel_id:
+        total = count_search_listings(
+            channel_id, category_id, search_words, exclude_words, category_ids=subtree_ids
+        )
+        listings = search_listings_in_channel(
+            channel_id, category_id, search_words, exclude_words,
+            limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
+            category_ids=subtree_ids,
+        )
+    else:
+        # Город ещё не выбран (например, поиск прямо с экрана городов) — ищем везде
+        total = count_listings_across_channels(
+            category_id, search_words, exclude_words, category_ids=subtree_ids
+        )
+        listings = search_listings_across_channels(
+            category_id, search_words, exclude_words,
+            limit=LISTINGS_PER_PAGE, offset=page * LISTINGS_PER_PAGE,
+            category_ids=subtree_ids,
+        )
 
     channel = get_channel(channel_id) if channel_id else None
     city_name = channel["city"] if channel else "?"
 
     if not listings:
-        if search_words or exclude_words:
-            text = "Результаты поиска: ничего не найдено."
+        if is_search:
+            text = "🔍 Ничего не нашлось. Попробуй другое слово или убери уточнения."
         elif subtree:
             text = "Пока нет объявлений в этом разделе."
         else:
@@ -197,8 +218,9 @@ async def _render_list_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) 
         await render(user_id, api, msg_id, text, kb_back())
         return
 
-    if search_words or exclude_words:
-        text = f"📍  {city_name} / Результаты поиска: найдено {total}."
+    if is_search:
+        where = f"📍  {city_name} / " if channel_id else "🔍 Поиск по всем городам / "
+        text = f"{where}найдено {total}."
     else:
         text = f"📍  {city_name} / Найдено: {total}."
 

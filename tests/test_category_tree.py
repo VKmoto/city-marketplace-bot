@@ -191,6 +191,9 @@ def _buyer_tree(monkeypatch, listings=None):
         return found
 
     monkeypatch.setattr(buyer, "search_listings_in_channel", fake_search)
+    # Поиск без выбранного города идёт по всем активным каналам
+    monkeypatch.setattr(buyer, "count_listings_across_channels", lambda *a, **kw: 1)
+    monkeypatch.setattr(buyer, "search_listings_across_channels", fake_search)
     return calls
 
 

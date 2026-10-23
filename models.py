@@ -678,12 +678,14 @@ def search_listings_in_channel(
     if search_words:
         for word in search_words:
             query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-            params.extend([f"%{word}%", f"%{word}%"])
+            pattern = _search_like(word)
+            params.extend([pattern, pattern])
 
     if exclude_words:
         for word in exclude_words:
             query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-            params.extend([f"%{word}%", f"%{word}%"])
+            pattern = _search_like(word)
+            params.extend([pattern, pattern])
 
     query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
     params.extend([limit, offset])
@@ -691,6 +693,100 @@ def search_listings_in_channel(
     with db_cursor() as cur:
         cur.execute(query, params)
         return cur.fetchall()
+
+
+def search_listings_across_channels(
+    category_id: Optional[int] = None,
+    search_words: Optional[list[str]] = None,
+    exclude_words: Optional[list[str]] = None,
+    limit: int = 10,
+    offset: int = 0,
+    category_ids: Optional[list[int]] = None,
+) -> list[dict]:
+    """Поиск по всем активным городам — когда покупатель ещё не выбрал город.
+
+    Иначе поиск по несуществующему каналу (city_channel_id = NULL) всегда даёт
+    «ничего не найдено», что и случилось при первом тесте.
+    """
+    query = """
+        SELECT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
+        FROM listings l
+        WHERE l.listing_id IN (
+            SELECT lc.listing_id
+            FROM listing_channels lc
+            JOIN channels c ON c.channel_id = lc.channel_id
+            WHERE lc.status = 'active' AND c.is_active AND NOT c.is_paused
+        )
+    """
+    params: list = []
+    if category_ids:
+        query += " AND l.category_id = ANY(%s)"
+        params.append(list(category_ids))
+    elif category_id is not None:
+        query += " AND l.category_id = %s"
+        params.append(category_id)
+    for word in search_words or []:
+        query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
+        pattern = _search_like(word)
+        params.extend([pattern, pattern])
+    for word in exclude_words or []:
+        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
+        pattern = _search_like(word)
+        params.extend([pattern, pattern])
+    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    params.extend([limit, offset])
+    with db_cursor() as cur:
+        cur.execute(query, params)
+        return cur.fetchall()
+
+
+def count_listings_across_channels(
+    category_id: Optional[int] = None,
+    search_words: Optional[list[str]] = None,
+    exclude_words: Optional[list[str]] = None,
+    category_ids: Optional[list[int]] = None,
+) -> int:
+    """Число объявлений по всем активным городам (для пагинации такого поиска)."""
+    query = """
+        SELECT COUNT(*) AS c
+        FROM listings l
+        WHERE l.listing_id IN (
+            SELECT lc.listing_id
+            FROM listing_channels lc
+            JOIN channels c ON c.channel_id = lc.channel_id
+            WHERE lc.status = 'active' AND c.is_active AND NOT c.is_paused
+        )
+    """
+    params: list = []
+    if category_ids:
+        query += " AND l.category_id = ANY(%s)"
+        params.append(list(category_ids))
+    elif category_id is not None:
+        query += " AND l.category_id = %s"
+        params.append(category_id)
+    for word in search_words or []:
+        query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
+        pattern = _search_like(word)
+        params.extend([pattern, pattern])
+    for word in exclude_words or []:
+        query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
+        pattern = _search_like(word)
+        params.extend([pattern, pattern])
+    with db_cursor() as cur:
+        cur.execute(query, params)
+        return cur.fetchone()["c"]
+
+
+def _search_like(word: str) -> str:
+    """Образец для ILIKE с усечённой основой: «Роза» находит «Розы».
+
+    Морфологии в Postgres нет (без расширений), поэтому для слов от 4 символов
+    отбрасываем последнюю букву — этого хватает для падежных окончаний.
+    """
+    w = (word or "").strip()
+    if len(w) >= 4:
+        w = w[:-1]
+    return f"%{w}%"
 
 
 def count_search_listings(
@@ -716,11 +812,13 @@ def count_search_listings(
     if search_words:
         for word in search_words:
             query += " AND (l.title ILIKE %s OR l.description ILIKE %s)"
-            params.extend([f"%{word}%", f"%{word}%"])
+            pattern = _search_like(word)
+            params.extend([pattern, pattern])
     if exclude_words:
         for word in exclude_words:
             query += " AND (l.title NOT ILIKE %s AND l.description NOT ILIKE %s)"
-            params.extend([f"%{word}%", f"%{word}%"])
+            pattern = _search_like(word)
+            params.extend([pattern, pattern])
 
     with db_cursor() as cur:
         cur.execute(query, params)
