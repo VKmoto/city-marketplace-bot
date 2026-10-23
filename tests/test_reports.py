@@ -351,7 +351,16 @@ def test_blocked_seller_cannot_start_listing(monkeypatch, fake_redis):
 
 
 def test_blocked_seller_cannot_publish(monkeypatch, fake_redis):
+    """Блокировка — плашка плюс список объявлений, а не экран с «Назад»."""
     monkeypatch.setattr(seller, "is_user_blocked", lambda uid: True)
+    warning = []
+
+    async def fake_warning(api, uid, text, keyboard=None):
+        warning.append(text)
+        return True
+
+    monkeypatch.setattr(seller.notify, "send_warning", fake_warning)
+    monkeypatch.setattr(seller, "_show_my_listings", AsyncMock())
     created = []
     monkeypatch.setattr(seller, "create_listing", lambda **kwargs: created.append(kwargs) or 1)
     api = AsyncMock()
@@ -363,4 +372,4 @@ def test_blocked_seller_cannot_publish(monkeypatch, fake_redis):
     _run(seller._publish_listing(SELLER_ID, api, "m-9"))
 
     assert created == []
-    assert "заблокирована" in api.update_message.await_args.args[1]
+    assert "заблокирована" in warning[0]

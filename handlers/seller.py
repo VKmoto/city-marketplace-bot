@@ -554,13 +554,17 @@ async def _render_payment_screen(
 
 
 async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int) -> None:
-    """Создаёт платёж у провайдера (если реквизиты заданы) и показывает ссылку на оплату."""
+    """Создаёт платёж у провайдера (если реквизиты заданы) и показывает ссылку на оплату.
+
+    Отказы (заявка не найдена, уже обработана) и «оплата ещё подключается» — эфемерные
+    плашки: это информация, а не экран, на котором нужно что-то нажимать.
+    """
     payment = get_payment(payment_id)
     if not payment or payment.get("user_id") != user_id:
-        await render(user_id, api, msg_id, "⚠️  Заявка не найдена.", kb_back())
+        await notify.send_warning(api, user_id, "⚠️  Заявка не найдена.")
         return
     if payment.get("status") != "pending":
-        await render(user_id, api, msg_id, "Эта заявка уже обработана.", kb_back())
+        await notify.send_warning(api, user_id, "Эта заявка уже обработана.")
         return
 
     url = None
@@ -588,11 +592,10 @@ async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payme
         )
         return
 
-    await render(
-        user_id, api, msg_id,
-        "💳 Онлайн-оплата ещё подключается.\n\n"
+    await notify.send_warning(
+        api, user_id,
+        "💳 Онлайн-оплата ещё подключается.\n"
         "Заявка передана администратору: он подтвердит поступление, и продвижение включится.",
-        kb_back(),
     )
 
 
@@ -603,7 +606,6 @@ CONTACT_PROMPT = (
     "Напиши контакт для связи — телефон, почту или ссылку.\n"
     "Можно указать контакт другого человека — например, если размещаешь чужое объявление.\n"
     "Можно несколько контактов сразу, по одному в строке.\n\n"
-    "С первого телефона в объявлении появится кнопка «📞 Позвонить мне».\n"
     "Или нажми «📱 Поделиться контактом» — подставится твой номер из MAX."
 )
 # TEL;TYPE=cell:+79990000000 в vcf_info от кнопки «Поделиться контактом»
@@ -1047,17 +1049,24 @@ async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
 async def _publish_listing_impl(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
     if not data.get("selected_cities") or not data.get("title"):
-        await edit(msg_id, api, "⚠️  Что-то потерялось. Начни заново.", kb_back())
         fsm.clear(user_id)
+        await notify.send_warning(api, user_id, "⚠️  Что-то потерялось. Начни заново.")
+        await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
     if is_user_blocked(user_id):
-        await edit(msg_id, api, "🚫 Подача объявлений заблокирована администратором.", kb_back())
         fsm.clear(user_id)
+        await notify.send_warning(
+            api, user_id, "🚫 Подача объявлений заблокирована администратором.",
+        )
+        await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
 
     if not can_create_listing(user_id):
-        await edit(msg_id, api, f"❌ Лимит {MAX_LISTINGS_PER_SELLER} активных объявлений.", kb_back())
         fsm.clear(user_id)
+        await notify.send_warning(
+            api, user_id, f"❌ Лимит {MAX_LISTINGS_PER_SELLER} активных объявлений.",
+        )
+        await _show_my_listings(user_id, api, edit_msg_id=msg_id)
         return
 
     category_id = data.get("subcategory_id") or data.get("category_id")

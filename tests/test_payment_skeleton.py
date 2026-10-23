@@ -135,15 +135,17 @@ def test_payment_screen_has_pay_button(monkeypatch, fake_redis):
 
 
 def test_pay_without_credentials_falls_back_to_manual(monkeypatch, fake_redis):
+    """Провайдер не настроен — плашка, а не экран."""
     called, ext = _setup(monkeypatch, provider="", configured=False)
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-1"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-2")
 
     _run(seller.on_callback({"payload": "pay:42", "user": {"user_id": SELLER_ID}}, api))
 
     assert called == []
-    assert "Онлайн-оплата ещё подключается" in api.update_message.await_args.args[1]
+    assert "Онлайн-оплата ещё подключается" in api.send_message.await_args.kwargs["text"]
 
 
 def test_pay_creates_yookassa_payment_and_shows_link(monkeypatch, fake_redis):
@@ -166,34 +168,37 @@ def test_pay_creates_yookassa_payment_and_shows_link(monkeypatch, fake_redis):
 def test_pay_falls_back_when_provider_fails(monkeypatch, fake_redis):
     _setup(monkeypatch, provider="yookassa", configured=True, created=None)
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-2"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-4")
 
     _run(seller.on_callback({"payload": "pay:42", "user": {"user_id": SELLER_ID}}, api))
 
-    assert "Онлайн-оплата ещё подключается" in api.update_message.await_args.args[1]
+    assert "Онлайн-оплата ещё подключается" in api.send_message.await_args.kwargs["text"]
 
 
 def test_pay_of_foreign_request_is_rejected(monkeypatch, fake_redis):
     _setup(monkeypatch, payment=_payment(user_id=12345))
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-3"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-5")
 
     _run(seller.on_callback({"payload": "pay:42", "user": {"user_id": SELLER_ID}}, api))
 
-    assert "не найдена" in api.update_message.await_args.args[1]
+    assert "не найдена" in api.send_message.await_args.kwargs["text"]
 
 
 def test_pay_of_processed_request_is_rejected(monkeypatch, fake_redis):
     _setup(monkeypatch, payment=_payment(status="succeeded"))
     api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "toast-4"}}}
     fsm.clear(SELLER_ID)
     fsm.set_msg_id(SELLER_ID, "m-6")
 
     _run(seller.on_callback({"payload": "pay:42", "user": {"user_id": SELLER_ID}}, api))
 
-    assert "уже обработана" in api.update_message.await_args.args[1]
+    assert "уже обработана" in api.send_message.await_args.kwargs["text"]
 
 
 # ==================== API ЮKassa (без живых запросов) ====================
