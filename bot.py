@@ -259,6 +259,10 @@ async def _on_bot_added(update: dict, api: MaxAPI) -> None:
     try:
         info = await api.get_chat(int(chat_id))
         title = str(info.get("title") or "")
+        # Ссылка канала: по ней кнопка «Вернуться в канал» вернёт человека в канал
+        from models import set_channel_link
+
+        set_channel_link(int(chat_id), str(info.get("link") or ""))
     except Exception:
         logger.exception("Не удалось получить данные чата %s", chat_id)
     is_channel = bool(update.get("is_channel"))
@@ -365,7 +369,51 @@ async def on_startup(app: web.Application) -> None:
     await _reset_webhook(api, webhook_full)
 
     _start_background_tasks()
+    await _backfill_channel_links(api)
     await _notify_admin_on_start(api)
+
+
+async def _backfill_channel_links(api: MaxAPI) -> None:
+    """Дозаполняет ссылки каналов и обновляет кнопки шапки на «назад в канал».
+
+    Каналы, добавленные раньше, не знают своей ссылки, а их шапка ведёт в бота без
+    параметра `start=ch_<id>` — значит кнопка «Вернуться в канал» у людей не появится.
+    Здесь мы один раз дозаполняем ссылку и перерисовываем клавиатуру нашей шапки.
+    """
+    from keyboards import kb_channel_header
+    from models import get_all_channels_for_admin, get_channel, set_channel_link
+    from utils.common import bot_deep_link, extract_message_id
+
+    try:
+        bot_username = await api.get_username()
+    except Exception:
+        logger.exception("Не удалось получить username бота для шапок каналов")
+        bot_username = ""
+
+    for ch in get_all_channels_for_admin():
+        channel_id = ch["channel_id"]
+        try:
+            existing = get_channel(channel_id) or {}
+            if not existing.get("link"):
+                info = await api.get_chat(channel_id)
+                set_channel_link(channel_id, str((info or {}).get("link") or ""))
+
+            start_url = bot_deep_link(bot_username, f"ch_{channel_id}")
+            if not start_url:
+                continue
+            pinned = await api.get_pinned_message(channel_id)
+            message = (pinned or {}).get("message") or {}
+            body = message.get("body") or {}
+            mid = str(body.get("mid") or "")
+            # Перерисовываем только свою шапку, а не закреплённый пост объявления
+            if not mid or not str(body.get("text") or "").startswith("Добро пожаловать"):
+                continue
+            await api.update_message(
+                mid, api.CHANNEL_HEADER_TEXT, attachments=[kb_channel_header(start_url)]
+            )
+            logger.info("Шапка канала %s обновлена: кнопки ведут с возвратом", channel_id)
+        except Exception:
+            logger.warning("Не удалось обновить шапку канала %s", channel_id)
 
 
 async def _notify_admin_on_start(api: MaxAPI) -> None:

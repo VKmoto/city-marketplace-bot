@@ -199,6 +199,17 @@ class MaxAPI:
         return await self._request("DELETE", f"/chats/{chat_id}/pin")
 
     # === Шапка канала ===
+    CHANNEL_HEADER_TEXT = (
+        "Добро пожаловать в городскую барахолку!\n\n"
+        "«Подать объявление» — разместить своё объявление.\n"
+        "«Каталог» — посмотреть, что продают рядом.\n\n"
+        "👇 Кнопки ниже откроют бота. В нём нажми «Начать» — и выбери нужный раздел."
+    )
+
+    async def get_pinned_message(self, chat_id: int) -> dict:
+        """Закреплённое сообщение канала (нужно, чтобы обновить шапку)."""
+        return await self._request("GET", f"/chats/{chat_id}/pin")
+
     async def publish_channel_header(self, chat_id: int, keyboard: dict) -> dict:
         """Публикует шапку с кнопками в канал.
 
@@ -207,11 +218,6 @@ class MaxAPI:
         """
         return await self.send_message(
             chat_id=chat_id,
-            text=(
-                "Добро пожаловать в городскую барахолку!\n\n"
-                "«Подать объявление» — разместить своё объявление.\n"
-                "«Каталог» — посмотреть, что продают рядом.\n\n"
-                "👇 Кнопки ниже откроют бота. В нём нажми «Начать» — и выбери нужный раздел."
-            ),
+            text=self.CHANNEL_HEADER_TEXT,
             attachments=[keyboard],
         )

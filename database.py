@@ -256,6 +256,8 @@ def init_db() -> None:
                 "ALTER TABLE listings ADD COLUMN IF NOT EXISTS "
                 "contact_shared BOOLEAN DEFAULT FALSE"
             )
+            # Ссылка на канал (GET /chats/{id} → link): нужна кнопке «Вернуться в канал»
+            cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS link TEXT")
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.

@@ -528,6 +528,16 @@ def release_listing_claim(listing_id: int, channel_id: int) -> None:
         )
 
 
+def set_channel_link(channel_id: int, link: str) -> None:
+    """Запоминает ссылку канала — из неё делается кнопка «Вернуться в канал»."""
+    if not link:
+        return
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET link = %s WHERE channel_id = %s", (link, channel_id)
+        )
+
+
 def send_listing_to_moderation(listing_id: int) -> None:
     """Возвращает изменённое объявление в очередь модерации во всех его каналах.
 

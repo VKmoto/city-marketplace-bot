@@ -194,10 +194,18 @@ def _restore_mid(key: str, user_id: int) -> Optional[str]:
         return None
     _restored_from_db.add(user_id)
     mid = _db_msg_id(user_id)
-    if mid:
-        _mem_write(key, {"msg_id": mid})
-        return mid
-    return None
+    if not mid:
+        return None
+    if redis_guard.ready():
+        try:
+            c = get_client()
+            c.hset(key, "msg_id", mid)
+            c.expire(key, FSM_TTL)
+            return mid
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    _mem_write(key, {"msg_id": mid})
+    return mid
 
 
 def set_state(user_id: int, state: str, msg_id: Optional[str] = None, **kwargs) -> None:
@@ -290,14 +298,28 @@ def pop_service_msgs(user_id: int) -> list[str]:
     return ids
 
 
+# Данные, которые переживают сброс состояния: канал, из которого пришёл человек,
+# нужен кнопке «Вернуться в канал» в главном меню после любых перезапусков сценария.
+_KEEP_ON_CLEAR = {"from_channel_id"}
+
+
 def clear(user_id: int) -> None:
-    """Сбрасывает состояние пользователя."""
+    """Сбрасывает состояние пользователя, сохраняя «откуда пришёл»."""
     key = f"fsm:{user_id}"
     _restored_from_db.discard(user_id)
+    saved: dict = {}
+    try:
+        state, data, _ = _parse(_mem_read(key)) if not redis_guard.ready() else _parse(
+            get_client().hgetall(key)
+        )
+        saved = {k: v for k, v in (data or {}).items() if k in _KEEP_ON_CLEAR}
+    except Exception:
+        saved = {}
     if redis_guard.ready():
         try:
             get_client().delete(key)
-            return
         except (redis.RedisError, OSError) as exc:
             redis_guard.mark_broken(exc)
     _mem_delete(key)
+    if saved:
+        update_data(user_id, **saved)

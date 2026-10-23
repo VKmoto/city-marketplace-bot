@@ -20,6 +20,7 @@ from models import (
     get_pending_count_all,
     get_all_channels_for_admin,
     add_channel,
+    set_channel_link,
     set_channel_owner,
     get_channel,
     update_channel_title,
@@ -1115,13 +1116,19 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             return
         add_channel(ch_id, text, text)
         log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=text)
+        # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека
+        try:
+            info = await api.get_chat(ch_id)
+            set_channel_link(ch_id, str((info or {}).get("link") or ""))
+        except Exception:
+            logger.exception("Не удалось получить ссылку канала %s", ch_id)
         # Публикуем шапку в канал и пытаемся закрепить.
-        # Кнопки ведут прямо в бота: из канала нельзя показать меню, а колбэк
-        # выглядел как «всплывающее сообщение» и путал людей.
+        # Кнопки ведут в бота со ссылкой на этот канал (start=ch_<id>): тогда в меню
+        # появляется кнопка «Вернуться в канал».
         try:
             bot_url = ""
             try:
-                bot_url = await api.bot_link()
+                bot_url = bot_deep_link(await api.get_username(), f"ch_{ch_id}")
             except Exception:
                 logger.exception("Не удалось получить ссылку на бота")
             resp = await api.publish_channel_header(ch_id, kb_channel_header(bot_url))

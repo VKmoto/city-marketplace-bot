@@ -461,8 +461,14 @@ def kb_moderation_reject_confirm() -> dict:
         [("⬅️  Отмена", "mod_menu")],
     ])
 
-def kb_main_menu(is_admin: bool = False, is_moderator: bool = False) -> dict:
-    """Главное меню. Кнопки панелей показываются только владельцу соответствующей роли."""
+def kb_main_menu(
+    is_admin: bool = False, is_moderator: bool = False, channel_link: str = ""
+) -> dict:
+    """Главное меню. Кнопки панелей показываются только владельцу соответствующей роли.
+
+    `channel_link` — ссылка на канал, из которого человек пришёл по закреплённой шапке:
+    тогда ниже «Мои объявления» появляется кнопка возврата в этот канал.
+    """
     rows: list[list[tuple[str, str]]] = [
         [("📝  Подать объявление", "seller_start")],
         [("📂  Каталог", "buyer_start")],
@@ -472,7 +478,13 @@ def kb_main_menu(is_admin: bool = False, is_moderator: bool = False) -> dict:
         rows.append([("👑  Админ-панель", "admin_open")])
     if is_moderator:
         rows.append([("🛡 Панель модератора", "mod_open")])
-    return inline_kb(rows)
+    kb = inline_kb(rows)
+    if channel_link:
+        # Возврат в канал — ссылка, поэтому добавляем отдельной строкой в конец
+        kb["payload"]["buttons"].insert(
+            3, [{"type": "link", "text": "⬅️  Вернуться в канал", "url": channel_link}]
+        )
+    return kb
 
 
 def link_kb(rows: list[list[tuple[str, str]]]) -> dict:

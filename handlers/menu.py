@@ -8,11 +8,12 @@
 - любое сообщение вне сценария (FSM в состоянии idle) — «не понял, вот меню».
 """
 import logging
+import re
 from typing import Optional
 
 from config import ADMIN_USER_ID
 from max_api import MaxAPI
-from models import is_admin, user_is_moderator
+from models import get_channel, is_admin, user_is_moderator
 from keyboards import kb_main_menu
 from utils import fsm
 from utils.common import extract_message_id, render, replace_screen, send_new
@@ -40,7 +41,27 @@ def _roles(user_id: int) -> tuple[bool, bool]:
 
 def _menu_keyboard(user_id: int) -> dict:
     is_adm, is_mod = _roles(user_id)
-    return kb_main_menu(is_admin=is_adm, is_moderator=is_mod)
+    return kb_main_menu(
+        is_admin=is_adm, is_moderator=is_mod, channel_link=_return_channel_link(user_id)
+    )
+
+
+def _return_channel_link(user_id: int) -> str:
+    """Ссылка на канал, откуда человек пришёл по шапке (для кнопки «Вернуться»).
+
+    Ссылку канала отдаёт `GET /chats/{chatId}` (поле `link`); сохраняем её при
+    добавлении канала. Если человек пришёл не из канала или ссылки нет — кнопки нет.
+    """
+    try:
+        _, data, _ = fsm.get_state(user_id)
+        chat_id = data.get("from_channel_id")
+        if not chat_id:
+            return ""
+        channel = get_channel(int(chat_id))
+        return str((channel or {}).get("link") or "")
+    except Exception:
+        logger.exception("Не удалось получить ссылку канала для %s", user_id)
+        return ""
 
 
 def main_menu_keyboard(user_id: int) -> dict:
@@ -113,9 +134,12 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
 
     payload = str(update.get("payload") or update.get("start_payload") or "")
     target = _start_payload_target(payload)
+    # Пришли из шапки канала — запоминаем, куда вернуть человека кнопкой в меню
+    channel_id = _channel_from_payload(payload)
+    if channel_id:
+        fsm.update_data(user_id, from_channel_id=channel_id)
     if target:
         kind, listing_id = target
-        _, _, msg_id = fsm.get_state(user_id)
         await replace_screen(user_id, api, "Загружаю…", None, reset=True)
         from handlers import buyer as buyer_handler
 
@@ -124,9 +148,24 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
             await buyer_handler._render_report_reasons(user_id, api, live_msg_id, listing_id)
         else:
             await buyer_handler._render_similar(user_id, api, live_msg_id, listing_id)
+        if channel_id:
+            fsm.update_data(user_id, from_channel_id=channel_id)
         return
 
-    await replace_screen(user_id, api, GREETING, _menu_keyboard(user_id), reset=True)
+    # Клавиатуру собираем до сброса состояния (в ней нужна ссылка на канал),
+    # а сам канал запоминаем заново уже после clear()
+    keyboard = _menu_keyboard(user_id)
+    await replace_screen(user_id, api, GREETING, keyboard, reset=True)
+    if channel_id:
+        fsm.update_data(user_id, from_channel_id=channel_id)
+
+
+def _channel_from_payload(payload: str) -> Optional[int]:
+    """ch_-1001234567890 → -1001234567890 (переход из шапки канала)."""
+    if not payload.startswith("ch_"):
+        return None
+    raw = payload[3:].strip()
+    return int(raw) if re.fullmatch(r"-?\d+", raw) else None
 
 
 def _start_payload_target(payload: str):
