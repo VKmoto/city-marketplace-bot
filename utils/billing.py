@@ -34,6 +34,35 @@ async def apply_successful_payment(api: MaxAPI, payment: dict) -> str:
     return f"⭐ Оплата получена: объявление «{title}» поднято в каталоге на {days} дн."
 
 
+async def apply_failed_payment(api: MaxAPI, payment: dict) -> str:
+    """Оплата не состоялась: закрывает заявку и возвращает ситуацию в рабочее русло.
+
+    Для размещения объявление возвращается в очередь модерации — иначе оно навсегда
+    осталось бы в статусе «ждёт оплаты» и выпало из работы.
+    """
+    from models import mark_payment_cancelled, set_listing_channel_status
+
+    if not mark_payment_cancelled(payment["payment_id"]):
+        return "⏳ Эта заявка уже закрыта — ничего не меняю."
+
+    title = _listing_title(payment)
+    if (payment.get("kind") or "promotion") == "placement" and payment.get("channel_id"):
+        try:
+            set_listing_channel_status(payment["listing_id"], payment["channel_id"], "pending")
+        except Exception:
+            logger.exception(
+                "Не удалось вернуть объявление %s в очередь модерации", payment["listing_id"]
+            )
+        return (
+            f"❌ Оплата размещения не прошла: объявление «{title}» вернулось "
+            "в очередь модерации. Оплатить можно снова после одобрения."
+        )
+    return (
+        f"❌ Оплата не прошла: продвижение объявления «{title}» не включено. "
+        "Можно попробовать ещё раз."
+    )
+
+
 def _listing_title(payment: dict) -> str:
     """Название объявления для текста. Не критично: сбой БД не должен ломать оплату."""
     listing_id = payment.get("listing_id")

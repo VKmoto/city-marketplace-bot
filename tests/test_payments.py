@@ -353,3 +353,112 @@ def test_provider_notification_unknown_label_ignored(monkeypatch):
     ))
 
     assert activated == []
+
+
+# ==================== payment.canceled и страница возврата ====================
+
+def _cancelled_notification(payment_id="42", external_id="yk-1") -> dict:
+    return {
+        "type": "notification", "event": "payment.canceled",
+        "object": {
+            "id": external_id, "status": "canceled",
+            "amount": {"value": "199.00", "currency": "RUB"},
+            "metadata": {"payment_id": payment_id},
+        },
+    }
+
+
+def test_canceled_payment_closes_request_and_warns_seller(monkeypatch):
+    """Иначе заявка висела бы «ждёт оплаты» вечно, а объявление — вне очереди."""
+    import bot
+    from utils import billing
+
+    monkeypatch.setattr(models, "get_payment", lambda pid: _payment())
+    monkeypatch.setattr(models, "get_payment_by_external_id", lambda ext: _payment())
+    monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: True)
+    monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
+    api = AsyncMock()
+    warnings = []
+
+    async def fake_warning(api_, uid, text):
+        warnings.append((uid, text))
+        return True
+
+    monkeypatch.setattr(bot.notify, "send_warning", fake_warning)
+
+    _run(bot.process_payment_notification(api, "yookassa", _cancelled_notification()))
+
+    assert warnings and warnings[0][0] == SELLER_ID
+    assert "не прошла" in warnings[0][1]
+    assert "продвижение" in warnings[0][1].lower() or "размещения" in warnings[0][1].lower()
+
+
+def test_canceled_placement_returns_listing_to_moderation(monkeypatch):
+    from utils import billing
+
+    monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
+    monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: True)
+    statuses = []
+    monkeypatch.setattr(
+        models, "set_listing_channel_status",
+        lambda lid, cid, status: statuses.append((lid, cid, status)),
+    )
+
+    text = _run(billing.apply_failed_payment(
+        AsyncMock(), _payment(kind="placement", channel_id=-100)
+    ))
+
+    assert statuses == [(LISTING_ID, -100, "pending")]
+    assert "в очередь модерации" in text
+
+
+def test_canceled_for_closed_request_does_nothing(monkeypatch):
+    from utils import billing
+
+    monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: False)
+    statuses = []
+    monkeypatch.setattr(models, "set_listing_channel_status", lambda *a: statuses.append(a))
+
+    text = _run(billing.apply_failed_payment(AsyncMock(), _payment()))
+
+    assert statuses == []
+    assert "уже закрыта" in text
+
+
+def test_canceled_unknown_payment_is_ignored(monkeypatch):
+    import bot
+
+    monkeypatch.setattr(models, "get_payment", lambda pid: None)
+    monkeypatch.setattr(models, "get_payment_by_external_id", lambda ext: None)
+    marked = []
+    monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: marked.append(pid))
+
+    _run(bot.process_payment_notification(AsyncMock(), "yookassa", _cancelled_notification()))
+
+    assert marked == []
+
+
+def _pay_request(result: str, username: str = "city_market_bot"):
+    import types
+
+    api = AsyncMock()
+    api.get_username = AsyncMock(return_value=username)
+    return types.SimpleNamespace(match_info={"result": result}, app={"max_api": api})
+
+
+def test_success_page_links_back_to_the_bot():
+    import bot
+
+    resp = _run(bot.handle_pay_result(_pay_request("success")))
+
+    assert "Оплата получена" in resp.text
+    assert "https://max.ru/city_market_bot" in resp.text
+
+
+def test_fail_page_links_back_to_the_bot():
+    import bot
+
+    resp = _run(bot.handle_pay_result(_pay_request("fail")))
+
+    assert "Оплата не завершена" in resp.text
+    assert "https://max.ru/city_market_bot" in resp.text

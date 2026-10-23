@@ -324,6 +324,10 @@ def test_modern_notification_without_api_confirmation_is_ignored(monkeypatch):
 
 
 def test_modern_notification_with_other_event_is_ignored(monkeypatch):
+    """Прочие события (например, ожидание подтверждения) ничего не включают.
+
+    `payment.canceled` — не «прочее»: он закрывает заявку, см. tests/test_payments.py.
+    """
     import bot
 
     activated = _patch_bot_models(monkeypatch, _payment())
@@ -335,7 +339,7 @@ def test_modern_notification_with_other_event_is_ignored(monkeypatch):
     api = AsyncMock()
 
     _run(bot.process_payment_notification(
-        api, "yookassa", _yookassa_notification("payment.canceled")
+        api, "yookassa", _yookassa_notification("payment.waiting_for_capture")
     ))
 
     assert activated == []

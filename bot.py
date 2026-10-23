@@ -95,17 +95,54 @@ async def handle_payment_notification(request: web.Request) -> web.Response:
 
 
 async def handle_pay_result(request: web.Request) -> web.Response:
-    """Куда ЮKassa возвращает покупателя после оплаты."""
+    """Куда ЮKassa возвращает человека после оплаты: /pay/success и /pay/fail.
+
+    Обязательно даём ссылку назад в бота: оплата идёт в браузере, и без кнопки человек
+    остаётся на странице-заглушке, не понимая, что делать дальше.
+    """
     ok = request.match_info.get("result") == "success"
-    text = (
-        "Оплата получена. Вернитесь в MAX — продвижение включится автоматически."
-        if ok
-        else "Оплата не завершена. Вернитесь в MAX и попробуйте ещё раз."
+    bot_link = ""
+    try:
+        api = request.app.get("max_api")
+        username = await api.get_username() if api else ""
+        if username:
+            bot_link = f"https://max.ru/{username}"
+    except Exception:
+        logger.exception("Не удалось получить username бота для страницы оплаты")
+
+    if ok:
+        title = "Оплата получена"
+        text = (
+            "Платёж прошёл. Услуга включится автоматически — обычно это занимает "
+            "несколько секунд."
+        )
+    else:
+        title = "Оплата не завершена"
+        text = (
+            "Платёж не прошёл, деньги не списаны. Вернитесь в бота и попробуйте ещё раз "
+            "или выберите другой способ оплаты."
+        )
+    button = (
+        f'<a class="btn" href="{bot_link}">Вернуться в бота MAX</a>'
+        if bot_link
+        else "<p>Вернитесь в приложение MAX вручную.</p>"
     )
-    return web.Response(
-        text=f"<html><head><meta charset='utf-8'></head><body><h3>{text}</h3></body></html>",
-        content_type="text/html",
+    html = (
+        "<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{title}</title><style>"
+        "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;"
+        "padding:32px 20px;background:#e7f1fa;color:#12161a}"
+        ".card{max-width:420px;margin:0 auto;background:#fff;border-radius:18px;"
+        "padding:24px 20px;box-shadow:0 1px 3px rgba(16,40,60,.12)}"
+        "h1{font-size:20px;margin:0 0 12px}p{font-size:15px;line-height:1.5;margin:0 0 18px}"
+        ".btn{display:block;text-align:center;text-decoration:none;background:#2f9fd6;"
+        "color:#fff;font-size:16px;padding:14px;border-radius:12px}"
+        ".hint{font-size:13px;color:#6d7a86;margin:14px 0 0}"
+        f"</style></head><body><div class='card'><h1>{title}</h1><p>{text}</p>"
+        f"{button}<p class='hint'>Эту страницу можно закрыть.</p></div></body></html>"
     )
+    return web.Response(text=html, content_type="text/html")
 
 
 async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -> None:
@@ -123,8 +160,12 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
 
     if payments.is_modern_yookassa_notification(data):
         parsed = payments.parse_yookassa_notification(data)
-        if parsed.get("event") != "payment.succeeded":
-            logger.info("Уведомление ЮKassa %s не подтверждает оплату", parsed.get("event"))
+        event = parsed.get("event")
+        if event == "payment.canceled":
+            await _process_cancelled_payment(api, parsed, get_payment, get_payment_by_external_id)
+            return
+        if event != "payment.succeeded":
+            logger.info("Уведомление ЮKassa %s не подтверждает оплату", event)
             return
         # перепроверяем платёж в API, а не доверяем телу уведомления
         confirmed = await payments.fetch_yookassa_payment(parsed.get("external_id"))
@@ -173,6 +214,37 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
             await notify.send_service(api, payment["user_id"], text)
         except Exception:
             logger.exception("Не удалось уведомить продавца об оплате")
+
+
+async def _process_cancelled_payment(api: MaxAPI, parsed: dict, get_payment, get_by_external) -> None:
+    """`payment.canceled`: деньги не пришли — закрываем заявку и говорим продавцу.
+
+    Без этой ветки заявка оставалась «pending» навсегда: продавец видел «ждёт оплаты»,
+    а объявление из платного раздела так и не публиковалось и не возвращалось в очередь.
+    """
+    from utils.billing import apply_failed_payment
+
+    payment = None
+    if parsed.get("payment_id"):
+        try:
+            payment = get_payment(int(parsed["payment_id"]))
+        except (TypeError, ValueError):
+            payment = None
+    if payment is None and parsed.get("external_id"):
+        payment = get_by_external(parsed["external_id"])
+    if not payment:
+        logger.warning(
+            "Отмена оплаты ЮKassa: заявка не найдена (payment_id=%s, id=%s)",
+            parsed.get("payment_id"), parsed.get("external_id"),
+        )
+        return
+
+    text = await apply_failed_payment(api, payment)
+    logger.info("Оплата отменена (ЮKassa), заявка #%s", payment["payment_id"])
+    try:
+        await notify.send_warning(api, payment["user_id"], text)
+    except Exception:
+        logger.exception("Не удалось уведомить продавца об отмене оплаты")
 
 
 def _extract_user_id(update: dict):

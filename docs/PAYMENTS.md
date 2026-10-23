@@ -109,7 +109,13 @@ POST /payments/<provider>   ← уведомление провайдера
    https://citymarketplacebot-vkmoto.msk1.amvera.tech/payments/yookassa
    ```
 
-   События: как минимум `payment.succeeded` (полезно добавить `payment.canceled`).
+   События: `payment.succeeded` **и** `payment.canceled`.
+
+   - `payment.succeeded` → перепроверяем платёж через `GET /v3/payments/{id}`, сверяем
+     сумму, включаем услугу;
+   - `payment.canceled` → заявка закрывается, продавец получает плашку «оплата не
+     прошла», а объявление из платного раздела **возвращается в очередь модерации**
+     (иначе оно навсегда осталось бы в статусе «ждёт оплаты»).
 
    ⚠️ **Корень домена указывать нельзя.** `https://citymarketplacebot-vkmoto.msk1.amvera.tech/`
    отвечает `bot is alive` с кодом 200 — ЮKassa посчитает уведомление доставленным, а бот
@@ -138,6 +144,11 @@ POST /payments/<provider>   ← уведомление провайдера
    нажать «💳 Оплатить» в боте, оплатить. Дальше автоматически: webhook → `GET /v3/payments/{id}`
    → сверка суммы → `utils.billing.apply_successful_payment` → пост/подсветка или публикация
    размещения → уведомление продавцу, владельцу канала и начисление.
+
+**Страницы возврата.** После оплаты ЮKassa возвращает человека на
+`<WEBHOOK_URL>/pay/success` (или `/pay/fail`). Обе страницы содержат кнопку
+«Вернуться в бота MAX» со ссылкой `https://max.ru/<бот>`: оплата идёт в браузере, и
+без этой кнопки человек остаётся на заглушке.
 
 **Что важно не перепутать:** «Секретный ключ» на странице
 [выплат](https://yookassa.ru/docs/support/merchant/payouts/secret-key) — это ключ
