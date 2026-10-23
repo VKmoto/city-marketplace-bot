@@ -28,6 +28,7 @@ from models import (
     can_create_listing,
     create_listing,
     is_user_blocked,
+    is_muted,
     attach_listing_to_channel,
     add_listing_photo,
     mark_listing_sold,
@@ -736,16 +737,27 @@ async def _sync_channel_posts(api: MaxAPI, listing_id: int) -> int:
 
 
 async def _notify_moderators_about_edit(api: MaxAPI, listing_id: int, title: str) -> None:
-    """Сообщает модераторам каналов, что продавец изменил опубликованное объявление."""
+    """Сообщает модераторам каналов и админу, что продавец изменил объявление."""
     for ch_id in get_listing_channel_ids(listing_id):
+        text = (
+            f"✏️ Продавец изменил объявление «{title}» в канале "
+            f"«{notify.channel_label(ch_id)}».\n"
+            "Проверь, что оно по-прежнему соответствует правилам."
+        )
         try:
-            await notify.notify_channel_staff(
-                api, ch_id,
-                f"✏️ Продавец изменил объявление «{title}» в канале «{notify.channel_label(ch_id)}».\n"
-                "Проверь, что оно по-прежнему соответствует правилам.",
-            )
+            await notify.notify_channel_staff(api, ch_id, text)
         except Exception:
             logger.exception("Не удалось уведомить модераторов канала %s", ch_id)
+        if ADMIN_USER_ID:
+            try:
+                if not is_muted(ADMIN_USER_ID, ch_id):
+                    await notify.send_service(
+                        api, ADMIN_USER_ID, text,
+                        keyboard=inline_kb([[("📋 Открыть очередь", "admin_mod"),
+                                             ("✅  ОК", "dismiss")]]),
+                    )
+            except Exception:
+                logger.exception("Не удалось уведомить админа об изменении объявления")
 
 
 async def on_edit_message(message: dict, api: MaxAPI) -> None:
@@ -976,24 +988,39 @@ async def _render_preview(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> N
 
 
 async def _notify_moderators(api: MaxAPI, seller_id: int, data: dict) -> None:
-    """Сообщает владельцу и модераторам городов о новом объявлении в очереди.
+    """Сообщает владельцу, модераторам городов и админу о новом объявлении в очереди.
 
     Продавца пропускаем: он и так знает, что только что подал объявление.
-    У кого включён тихий режим — уведомление не получит (utils/notify.py).
+    Админ получает уведомление всегда — даже если у канала нет владельца и
+    модераторов (иначе очередь никто не увидит). У кого включён тихий режим —
+    уведомление не получит (utils/notify.py).
     """
     title = data.get("title") or "объявление"
     price = fmt_price(data.get("price"))
     for ch_id in data.get("selected_cities") or []:
+        text = (
+            f"📥 Новое объявление в очереди «{notify.channel_label(ch_id)}»\n\n"
+            f"📦 {title}\n💰 {price}"
+        )
         try:
             await notify.notify_channel_staff(
-                api, ch_id,
-                f"📥 Новое объявление в очереди «{notify.channel_label(ch_id)}»\n\n"
-                f"📦 {title}\n💰 {price}",
+                api, ch_id, text,
                 attachments=[inline_kb([[("📋 Открыть очередь", "modq_open"), ("✅  ОК", "dismiss")]])],
                 skip_user_id=seller_id,
             )
         except Exception:
             logger.exception("Не удалось уведомить модераторов канала %s", ch_id)
+        # Админу — своя кнопка: очередь открывается в админ-панели
+        if ADMIN_USER_ID and ADMIN_USER_ID != seller_id:
+            try:
+                if not is_muted(ADMIN_USER_ID, ch_id):
+                    await notify.send_service(
+                        api, ADMIN_USER_ID, text,
+                        keyboard=inline_kb([[("📋 Открыть очередь", "admin_mod"),
+                                             ("✅  ОК", "dismiss")]]),
+                    )
+            except Exception:
+                logger.exception("Не удалось уведомить админа о новом объявлении")
 
 
 async def _publish_listing(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
