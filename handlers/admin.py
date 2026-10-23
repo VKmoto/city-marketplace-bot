@@ -99,10 +99,10 @@ from utils import timefmt
 from utils.fsm import S
 from utils.common import (
     bot_deep_link,
-    extract_message_id,
-    extract_phone,
+    extract_message_id,    extract_phone,
     extract_profile_link,
     fmt_price,
+    fmt_money,
     listing_card_text,
     listing_post,
     photos_to_attachments,
@@ -1058,14 +1058,8 @@ async def _render_payouts(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> N
 
 
 def _money(value) -> str:
-    """Деньги без лишних нулей: 1200 → «1 200», 960.5 → «960,50»."""
-    try:
-        amount = Decimal(str(value))
-    except Exception:
-        return str(value)
-    if amount == amount.to_integral_value():
-        return f"{int(amount):,}".replace(",", "\u00a0")
-    return f"{amount:.2f}".replace(".", ",")
+    """Деньги без лишних нулей (реализация — в `utils.common.fmt_money`)."""
+    return fmt_money(value, currency=False)
 
 
 def _payout_split(accrued, percent: int) -> tuple[Decimal, Decimal]:

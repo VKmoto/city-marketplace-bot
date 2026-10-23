@@ -89,10 +89,44 @@ async def _publish_paid_placement(api: MaxAPI, payment: dict, title: str) -> str
             "⚠️ Оплата получена, но опубликовать не удалось — администратор уже знает "
             "и разберётся."
         )
+    await _notify_owner_about_placement(
+        api, channel, channel_id, title, payment.get("amount")
+    )
     return (
         f"✅ Оплата получена: объявление «{title}» опубликовано в канале "
         f"«{channel_title}»."
     )
+
+
+async def _notify_owner_about_placement(
+    api: MaxAPI, channel: dict, channel_id: int, title: str, amount
+) -> None:
+    """Владельцу канала — плашка о новом платном размещении и его заработке.
+
+    Информация, а не действие: кнопок нет, живёт до следующего действия владельца.
+    Владелец видит, что деньги капают, и не звонит с вопросом «сколько набежало».
+    """
+    owner_id = (channel or {}).get("owner_user_id")
+    if not owner_id:
+        return
+    try:
+        from utils import notify
+        from utils.common import fmt_money
+
+        accrual = models.get_channel_accrual(channel_id)
+        percent = int(accrual.get("owner_share_percent") or 100)
+        total = float(accrual.get("accrued") or 0)
+        to_pay = total * percent / 100
+        text = (
+            f"💳 Новое платное размещение в канале "
+            f"«{channel.get('title') or channel_id}»:\n"
+            f"📦 {title} — {fmt_money(amount)}\n\n"
+            f"💰 Начислено за всё время: {fmt_money(total)}\n"
+            f"➡️ К выплате тебе: {fmt_money(to_pay)} ({percent}%)"
+        )
+        await notify.send_warning(api, owner_id, text)
+    except Exception:
+        logger.exception("Не удалось уведомить владельца канала %s об оплате", channel_id)
 
 
 async def _notify_admin(api: MaxAPI, text: str) -> None:

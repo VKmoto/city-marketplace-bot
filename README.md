@@ -19,15 +19,18 @@ bot.py            # aiohttp-сервер: /webhook, /payments/<provider>, фон
 max_api.py        # тонкий асинхронный клиент MAX Bot API (ретраи, нормализация ошибок)
 config.py         # конфиг из переменных окружения + валидация
 database.py       # пул psycopg2 + схема БД + миграции при старте (TEXT для фото,
-                  # profile_link, last_msg_id живого экрана, contact_shared)
+                  # profile_link, last_msg_id, contact_shared, search_text,
+                  # цены платных разделов, выплаты каналам)
 models.py         # все SQL-запросы (параметризованные)
 keyboards.py      # inline-клавиатуры (лимиты MAX: 30 рядов, 7 кнопок в ряду)
-handlers/         # router, menu, seller, buyer, moderator, admin, relay
+handlers/         # router, menu, seller, buyer, moderator, admin, publishing, relay
+                  # publishing — единственное место, где пост публикуется в канал
 middlewares/      # проверка секрета вебхука, rate limiter (Redis или память)
 utils/            # fsm (Redis, с резервом в памяти), redis_guard (работа без Redis),
                   # worker (потоки апдейтов), common (хелперы MAX API),
                   # notify (уведомления и тихий режим), audit (журнал действий),
-                  # payments (подписи ЮMoney/ЮKassa), tls, search_parser
+                  # billing (что включается после оплаты), payments (подписи
+                  # ЮMoney/ЮKassa), timefmt, tls, root_ca, search_parser
 tools/            # check_connections.py — диагностика БД, Redis и TLS до MAX API
 certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
 ```
@@ -57,9 +60,10 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | [`docs/UI.md`](docs/UI.md) | правила интерфейса: один живой экран, эфемерные плашки, кнопки постов, «Назад» |
 | [`docs/ROLES.md`](docs/ROLES.md) | роли (админ, модератор канала, продавец, покупатель), права, схема, улучшения |
 | [`docs/AMVERA-DEPLOY.md`](docs/AMVERA-DEPLOY.md) | деплой и разбор причин «не подключается к базе» |
-| [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | оплата и продвижение: как работает, как подключить провайдера |
+| [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | оплата, продвижение и платное размещение в разделах канала: как работает, как подключить провайдера |
 | [`docs/YOOKASSA-VERIFICATION.md`](docs/YOOKASSA-VERIFICATION.md) | подготовка к проверке ЮKassa: путь по кнопкам, чек-лист, что включить после одобрения |
 | [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
+| [`docs/OUTREACH.md`](docs/OUTREACH.md) | письмо и коммерческое предложение владельцу канала: как приглашать партнёров |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | журнал договорённостей и очередь работ |
 | [`docs/AUDIT.md`](docs/AUDIT.md) | технический аудит: что исправлено, что осталось |
 
@@ -70,12 +74,24 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 |---|---|---|
 | `MAX_BOT_TOKEN` | да | Токен бота из кабинета MAX |
 | `DATABASE_URL` | да | DSN PostgreSQL (`postgresql://user:pass@host:5432/db`) |
-| `REDIS_URL` | да | DSN Redis (`redis://host:6379/0`) |
 | `WEBHOOK_SECRET` | да | Секрет вебхука (5–256 символов, `A-Za-z0-9_-`) |
 | `WEBHOOK_URL` | да | Публичный HTTPS-домен (на Amvera вида `https://<project>-<user>.amvera.io`) |
+| `REDIS_URL` | нет | DSN Redis. Без него бот работает, но FSM и rate-limit живут в памяти процесса и не переживают перезапуск |
 | `PORT` | нет | Порт aiohttp (по умолчанию 80; Amvera проксирует 443 → containerPort) |
 | `LOG_LEVEL` | нет | Уровень логирования (INFO) |
 | `ADMIN_USER_ID` | нет | user_id админа в MAX (даёт доступ к админ-панели) |
+| `TIMEZONE` | нет | Часовой пояс для показа времени (`Europe/Moscow`) |
+| `MAX_CATEGORY_LEVELS` | нет | Максимальная вложенность категорий (3) |
+| `PROMOTION_ENABLED` | нет | Показывать ли платное продвижение объявлений (`true`) |
+| `PROMOTION_BASE_PRICE` | нет | Базовая цена продвижения: 3 дня = она, 7 = ×2, 30 = ×8 (99) |
+| `PAYMENT_PROVIDER` | нет | `yookassa` или `yoomoney`. Пока не задан, заявки подтверждает админ вручную |
+| `YOOKASSA_SHOP_ID` / `YOOKASSA_SECRET_KEY` | нет | Реквизиты ЮKassa (API v3): с ними продавец получает ссылку на оплату |
+| `YOOKASSA_PAYMENT_PASSWORD` | нет | Пароль старого протокола ЮKassa (md5-подпись) |
+| `YOOMONEY_NOTIFICATION_SECRET` | нет | Секрет уведомлений ЮMoney (sha1-подпись) |
+| `PAYMENT_RETURN_URL` | нет | Куда вернуть человека после оплаты (`<WEBHOOK_URL>/pay/success`) |
+
+Цены платного размещения в разделах канала задаёт **владелец канала** в боте, а не
+переменными окружения — см. [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
 ## Деплой на Amvera
 
@@ -152,16 +168,18 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 239 тестов
+python -m pytest        # 485 тестов
 ```
 
-Тесты покрывают: парсер поиска, клиент MAX API (заголовок `Authorization` без Bearer,
-извлечение `message_id` из `body.mid`, ретраи), FSM на fakeredis, rate limiter,
-роутинг callback-ов, лимиты клавиатур MAX, вход в каталог из поста канала,
-несколько каналов у модератора и проверки прав, владельца канала и его команду,
-журнал действий, уведомления с тихим режимом, жалобы и авто-паузу, блокировку
+Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок
+`Authorization` без Bearer, извлечение `message_id` из `body.mid`, ретраи), FSM на
+fakeredis, rate limiter, роутинг callback-ов, лимиты клавиатур MAX, вход в каталог из
+поста канала, несколько каналов у модератора и проверки прав, владельца канала и его
+команду, журнал действий, уведомления с тихим режимом, жалобы и авто-паузу, блокировку
 продавца, правку объявления с обновлением поста, предупреждение об истечении срока,
-продвижение и подписи платёжных уведомлений, пул воркеров апдейтов.
+продвижение и платное размещение в разделах канала (гейт оплаты, выплаты владельцам),
+подписи платёжных уведомлений, отметки продвинутых объявлений в списках, пул воркеров
+апдейтов.
 
 Что не покрыто: SQL из `models.py` и пул `database.py` — для них нужен реальный
 PostgreSQL (см. `docs/AUDIT.md`).

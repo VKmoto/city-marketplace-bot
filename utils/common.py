@@ -5,6 +5,7 @@
 """
 import logging
 import re
+from decimal import Decimal
 from html import escape
 from typing import Optional
 
@@ -200,6 +201,19 @@ def listing_card_text(
     if photos_count:
         text += f"📷 Фото: {photos_count}"
     return text.rstrip("\n")
+
+
+def fmt_money(value, currency: bool = True) -> str:
+    """Деньги для показа: «1 200 ₽», «960,50 ₽». Копейки — только когда они есть."""
+    try:
+        amount = Decimal(str(value or 0))
+    except Exception:
+        return str(value)
+    if amount == amount.to_integral_value():
+        text = f"{int(amount):,}".replace(",", "\u00a0")
+    else:
+        text = f"{amount:.2f}".replace(".", ",")
+    return f"{text} ₽" if currency else text
 
 
 def truncate(s: str, n: int = 35) -> str:

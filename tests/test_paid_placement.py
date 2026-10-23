@@ -160,6 +160,34 @@ def test_failed_publication_is_reported_to_admin(monkeypatch):
     assert "не удалось" in text
 
 
+def test_owner_is_notified_about_new_paid_placement(monkeypatch):
+    """Владельцу приятно видеть, что канал зарабатывает: плашка без кнопок."""
+    monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
+    monkeypatch.setattr(models, "get_channel", lambda cid: {
+        "title": "Барахолка", "owner_user_id": 321, "owner_share_percent": 80,
+    })
+    monkeypatch.setattr(models, "get_channel_accrual", lambda cid: {
+        "accrued": Decimal("600"), "owner_share_percent": 80, "payments_count": 3,
+    })
+
+    async def fake_publish(api, listing_id, channel_id, moderator_id=None):
+        return {"ok": True, "mid": "m-1", "error": ""}
+
+    monkeypatch.setattr("handlers.publishing.publish_listing_to_channel", fake_publish)
+    api = AsyncMock()
+
+    _run(billing.apply_successful_payment(api, _payment()))
+
+    to_owner = [c for c in api.send_message.await_args_list
+                if c.kwargs.get("user_id") == 321]
+    assert to_owner, "владелец канала должен получить плашку"
+    text = to_owner[0].kwargs["text"]
+    assert "Новое платное размещение" in text
+    assert "200 ₽" in text and "480 ₽" in text, "600 ₽ при доле 80% = 480 ₽"
+    # без кнопок: это информация, а не действие
+    assert not to_owner[0].kwargs.get("attachments")
+
+
 def test_promotion_payment_still_activates(monkeypatch):
     monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
     activated = []

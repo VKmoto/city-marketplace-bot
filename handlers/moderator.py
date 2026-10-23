@@ -66,6 +66,7 @@ from utils.fsm import S
 from utils.common import (
     extract_message_id,
     fmt_price,
+    fmt_money,
     listing_card_text,
     listing_post_text,
     photos_to_attachments,
@@ -382,12 +383,10 @@ async def _render_placement_prices(
         if accrual.get("accrued"):
             percent = int(accrual.get("owner_share_percent") or 100)
             total = float(accrual["accrued"])
-            to_pay = total * percent / 100
             text += (
-                f"\n\n💰 Начислено за размещения: {total:,.0f} ₽"
-                .replace(",", "\u00a0")
+                f"\n\n💰 Начислено за размещения: {fmt_money(total)}"
+                f"\n➡️ К выплате тебе: {fmt_money(total * percent / 100)} ({percent}%)"
             )
-            text += f"\n➡️ К выплате тебе: {to_pay:,.0f} ₽ ({percent}%)".replace(",", "\u00a0")
     except Exception:
         logger.exception("Не удалось показать начисления каналу %s", channel_id)
     await render(user_id, api, msg_id, text, kb_placement_prices(prices))

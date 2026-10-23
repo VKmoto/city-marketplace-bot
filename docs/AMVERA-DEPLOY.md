@@ -153,6 +153,11 @@ python tools/check_connections.py
 - [ ] `WEBHOOK_URL` — ваш HTTPS-домен без порта; бот сам зарегистрирует вебхук
       `POST /subscriptions` при старте (в логе будет `Вебхук ...: OK`).
 - [ ] `ADMIN_USER_ID` — ваш user_id в MAX (необязательно, но без него нет админ-панели).
+- [ ] `TIMEZONE` — часовой пояс для показа времени (`Europe/Moscow`).
+- [ ] Платёжные переменные — по необходимости: `PAYMENT_PROVIDER` (`yookassa`/`yoomoney`),
+      `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY`, `YOOMONEY_NOTIFICATION_SECRET`,
+      `PAYMENT_RETURN_URL`. Без них заявки на оплату подтверждает админ вручную;
+      цены платного размещения задаёт владелец канала в боте, а не переменные.
 - [ ] Бот добавлен **администратором** в городские каналы, иначе публикация и закреп
       шапки не сработают.
 - [ ] В логе после старта есть `Вебхук https://<домен>/webhook: OK`, а не `FAIL`.
