@@ -296,10 +296,14 @@ def kb_moderator_menu(has_multiple_channels: bool = False, is_owner: bool = Fals
         rows.append([("👥 Модераторы канала", "mod_team")])
     if has_multiple_channels:
         rows.append([("🔀 Сменить канал", "mod_switch")])
-    if is_owner and WEBHOOK_URL:
-        # Постоянный доступ к инструкции: владелец не должен искать ссылку в переписке
-        rows.append([{"type": "link", "text": "📘 Гайд для владельца",
-                      "url": f"{WEBHOOK_URL.rstrip('/')}/guide"}])
+    if WEBHOOK_URL:
+        base = WEBHOOK_URL.rstrip("/")
+        # Постоянный доступ к инструкциям: их не надо искать в переписке
+        rows.append([{"type": "link", "text": "📘 Памятка модератора",
+                      "url": f"{base}/moderator-guide"}])
+        if is_owner:
+            rows.append([{"type": "link", "text": "📘 Гайд для владельца",
+                          "url": f"{base}/guide"}])
     rows.append([("⬅️  В главное меню", "start_menu")])
     return inline_kb(rows)
 

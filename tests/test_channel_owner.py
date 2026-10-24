@@ -72,12 +72,14 @@ def test_owner_panel_has_permanent_guide_link(monkeypatch):
         btn.get("url") for row in owner_kb["payload"]["buttons"] for btn in row
     }
     assert "https://example.amvera.tech/guide" in urls
+    assert "https://example.amvera.tech/moderator-guide" in urls, "владелец тоже модерирует"
 
     mod_kb = kb_moderator_menu(is_owner=False)
     mod_urls = {
         btn.get("url") for row in mod_kb["payload"]["buttons"] for btn in row
     }
-    assert "https://example.amvera.tech/guide" not in mod_urls, "обычному модератору гайд не нужен"
+    assert "https://example.amvera.tech/moderator-guide" in mod_urls, "памятка — всем"
+    assert "https://example.amvera.tech/guide" not in mod_urls, "гайд владельца — только владельцу"
 
 
 def test_team_keyboard_lists_moderators():

@@ -14,7 +14,8 @@ def _run(coro):
 
 
 def _payloads(kb):
-    return [b["payload"] for row in kb["payload"]["buttons"] for b in row]
+    """Payload кнопок; кнопки-ссылки хранят url вместо payload."""
+    return [b.get("payload") or b.get("url") for row in kb["payload"]["buttons"] for b in row]
 
 
 def _labels(kb):

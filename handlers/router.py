@@ -12,6 +12,9 @@ CALLBACK_ROUTES = [
     # Общие
     ("start_menu", "menu"),
     ("dismiss", "menu"),
+    # Первый экран: согласие на ПДн и оферта. Без этой строки нажатия на «⬜ Согласен…»
+    # уходили в «неизвестный payload», и бот не пускал дальше — блокирующий баг входа
+    ("consent:", "menu"),
     ("seller_start", "seller"),
     ("my_listings", "seller"),
     # Покупатель (до seller: иначе back_to_list попадает в seller)

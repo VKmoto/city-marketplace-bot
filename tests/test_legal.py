@@ -112,6 +112,63 @@ def test_new_owner_notification_has_guide_button(monkeypatch, fake_redis):
     assert "https://example.amvera.tech/guide" in urls
 
 
+def test_consent_callbacks_are_routed_to_menu(monkeypatch, fake_redis):
+    """Регрессия: без маршрута consent: бот не пускал в себя — кнопки были «мёртвыми»."""
+    monkeypatch.setattr(router, "_safe_upsert_user", lambda *a, **k: None)
+    handled = []
+
+    async def fake_consent(uid, api, msg_id, payload):
+        handled.append(payload)
+
+    monkeypatch.setattr(menu, "on_consent_callback", fake_consent)
+    api = AsyncMock()
+    fsm.clear(UID)
+
+    for payload in ("consent:pd", "consent:offer", "consent:done"):
+        _run(router.handle_callback(
+            {"payload": payload, "user": {"user_id": UID}}, api
+        ))
+
+    assert handled == ["consent:pd", "consent:offer", "consent:done"]
+
+
+def test_checkbox_toggles_change_labels(monkeypatch, fake_redis):
+    """После нажатия галочка становится «☑️» — видно, что клик сработал."""
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=True, offer=False))
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-9")
+
+    _run(menu.on_consent_callback(UID, api, "m-9", "consent:pd"))
+
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
+    assert any(t.startswith("☑️ Согласие") for t in labels)
+    assert any(t.startswith("⬜ Принимаю") for t in labels), "второй пункт ещё не принят"
+
+
+def test_moderator_memo_is_served():
+    """Короткая памятка для модераторов — отдельная страница."""
+    import types as _types
+
+    resp = _run(bot.handle_guide(_types.SimpleNamespace(path="/moderator-guide")))
+    html = resp.text
+    assert "Памятка модератора" in html
+    assert "✅ Одобрить" in html and "❌ Отклонить" in html
+    assert "Всегда пишите причину" in html
+    assert "Чего не делать" in html
+
+
+def test_guide_and_memo_are_different_pages():
+    import types as _types
+
+    owner = _run(bot.handle_guide(_types.SimpleNamespace(path="/guide"))).text
+    memo = _run(bot.handle_guide(_types.SimpleNamespace(path="/moderator-guide"))).text
+    assert "Гайд для владельца канала" in owner
+    assert "Памятка модератора" in memo
+    assert owner != memo
+
+
 def test_unknown_document_is_404():
     import aiohttp.web as web
     from aiohttp import web as web_mod  # noqa: F401

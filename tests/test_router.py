@@ -157,7 +157,9 @@ def _check_limits(kb):
     assert total <= 210
     for row in buttons:
         for btn in row:
-            assert set(btn.keys()) >= {"type", "text", "payload"}
+            # Кнопка бывает действием (payload) или ссылкой (url) — оба варианта легальны
+            assert set(btn.keys()) >= {"type", "text"}
+            assert "payload" in btn or "url" in btn
 
 
 def test_main_menu_limits():

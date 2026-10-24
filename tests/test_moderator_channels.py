@@ -40,7 +40,11 @@ def _as_int(value):
 
 
 def _payloads(kb) -> set:
-    return {btn["payload"] for row in kb["payload"]["buttons"] for btn in row}
+    """Payload кнопок; у кнопок-ссылок payload нет — берём url."""
+    return {
+        btn.get("payload") or btn.get("url")
+        for row in kb["payload"]["buttons"] for btn in row
+    }
 
 
 # ==================== Проверка владения каналом ====================

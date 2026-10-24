@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Памятка модератора — «Городская барахолка»</title>
+<style>
+  :root {
+    --ink:#12161a; --muted:#5b6672; --line:#e2e9ef; --bg:#f4f8fb;
+    --accent:#1379b0; --ok:#1f8a4c; --warn:#b8641a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; padding:20px 14px 56px; background:var(--bg); color:var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size:17px; line-height:1.6;
+  }
+  .wrap { max-width:680px; margin:0 auto; }
+  header {
+    background:#fff; border-radius:18px; padding:24px 20px 18px;
+    box-shadow:0 1px 3px rgba(16,40,60,.08); margin-bottom:14px;
+  }
+  h1 { font-size:24px; line-height:1.25; margin:0 0 6px; }
+  .lead { color:var(--muted); margin:0; }
+  section {
+    background:#fff; border-radius:16px; padding:18px 20px; margin:0 0 12px;
+    box-shadow:0 1px 3px rgba(16,40,60,.07);
+  }
+  h2 { font-size:19px; line-height:1.3; margin:0 0 10px; }
+  p { margin:0 0 10px; }
+  ul, ol { margin:0 0 10px; padding-left:20px; }
+  li { margin:0 0 6px; }
+  ol.steps { counter-reset:s; list-style:none; padding-left:0; }
+  ol.steps > li { counter-increment:s; position:relative; padding-left:40px; margin-bottom:10px; }
+  ol.steps > li::before {
+    content:counter(s); position:absolute; left:0; top:0;
+    width:28px; height:28px; border-radius:50%; background:#e4f1fa; color:var(--accent);
+    font-weight:700; display:flex; align-items:center; justify-content:center; font-size:15px;
+  }
+  .box { border-left:4px solid var(--accent); background:#eef7ff; padding:10px 12px;
+         border-radius:10px; margin:0 0 12px; }
+  .box.good { border-color:var(--ok); background:#eefaf1; }
+  .box.warn { border-color:var(--warn); background:#fff5ea; }
+  .box b { display:block; margin-bottom:3px; }
+  table { width:100%; border-collapse:collapse; margin:6px 0 12px; font-size:16px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line);
+           vertical-align:top; }
+  th { background:#f3f7fa; }
+  details { border-top:1px solid var(--line); padding:9px 0; }
+  details summary { cursor:pointer; font-weight:600; }
+  details p { margin:6px 0 0; }
+  footer { color:var(--muted); font-size:14px; text-align:center; padding-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>🛡 Памятка модератора</h1>
+  <p class="lead">Самое короткое: что нажимать, что проверять, чего не делать.
+  Читается за 3 минуты.</p>
+</header>
+
+<section>
+  <h2>Ваша задача — одна фраза</h2>
+  <p>Смотреть объявление и говорить «да» или «нет». Всё остальное — публикацию,
+  обновления, уведомления и каталог — бот делает сам.</p>
+  <div class="box good">
+    <b>Ориентир по времени.</b> 10–20 объявлений в день — это пара минут.
+    Если очередь копится, проверяйте два раза в день.
+  </div>
+</section>
+
+<section>
+  <h2>Как открыть очередь</h2>
+  <ol class="steps">
+    <li>В чате с ботом: <b>«🛡 Панель модератора»</b>.</li>
+    <li><b>«📋 Модерация»</b> — появится объявление: фото, название, цена,
+    описание, контакт продавца.</li>
+    <li>Нажмите <b>«✅ Одобрить»</b> или <b>«❌ Отклонить»</b>. После решения бот
+    сразу покажет следующее.</li>
+  </ol>
+  <p>Хотите проверить, сколько всего ждёт, — <b>«📊 Статистика»</b>.</p>
+</section>
+
+<section>
+  <h2>Что проверять в объявлении</h2>
+  <table>
+    <tr><th>Проверка</th><th>Как понять, что всё плохо</th></tr>
+    <tr>
+      <td>Название и описание понятны</td>
+      <td>«Продам», «всё в профиле», набор символов — непонятно, что продаётся</td>
+    </tr>
+    <tr>
+      <td>Есть контакт для связи</td>
+      <td>контакт пустой или вместо него «пишите в личку на другом сайте»</td>
+    </tr>
+    <tr>
+      <td>Цена похожа на правду</td>
+      <td>«1 ₽» на автомобиль, «уточняйте» при жёстких правилах раздела</td>
+    </tr>
+    <tr>
+      <td>Товар законный</td>
+      <td>оружие, наркотики, лекарства по рецепту, документы, «серые» схемы</td>
+    </tr>
+    <tr>
+      <td>Нет чужих данных</td>
+      <td>в тексте или на фото паспорт, номер чужого телефона, адрес квартиры</td>
+    </tr>
+    <tr>
+      <td>Фото относятся к товару</td>
+      <td>картинка из интернета, реклама другого сервиса, скриншот с водяными знаками</td>
+    </tr>
+  </table>
+</section>
+
+<section>
+  <h2>Одобряем / отклоняем</h2>
+  <p><b>Одобряем:</b> вещи, мебель, техника, услуги, работа, аренда, детские товары,
+  животные — если понятно и законно.</p>
+  <p><b>Отклоняем:</b> спам, оскорбления, запрещённые товары, чужие персональные
+  данные, мошенничество («предоплата на карту без встречи»), повторные копии одного
+  и того же объявления.</p>
+  <div class="box warn">
+    <b>Всегда пишите причину.</b> Бот передаст её продавцу, и он сможет исправить.
+    «Не подходит» никому не помогает; «уберите номер паспорта с фото» — помогает.
+  </div>
+</section>
+
+<section>
+  <h2>Частые вопросы</h2>
+  <details open>
+    <summary>Продавец просит опубликовать без проверки</summary>
+    <p>Нельзя. Публикует только модератор по кнопке — это правило канала и сервиса.</p>
+  </details>
+  <details>
+    <summary>Объявление уже опубликовано, а в нём ошибка</summary>
+    <p>Попросите продавца исправить через «📋 Мои объявления» → «✏️ Редактировать».
+    Бот отправит объявление на повторную проверку и обновит пост в канале.</p>
+  </details>
+  <details>
+    <summary>На объявление жалуются</summary>
+    <p>Жалобы видит владелец канала. Если жалуются на одно и то же объявление
+    несколько раз, бот может скрыть его сам — проверьте панель и при необходимости
+    свяжитесь с владельцем канала.</p>
+  </details>
+  <details>
+    <summary>Не хочу получать уведомления ночью</summary>
+    <p>«⚙️ Настройки» → «🔕 Уведомления» → 1, 3 или 24 часа. Проверять объявления
+    можно и в тихом режиме — просто бот не будет присылать сообщения.</p>
+  </details>
+  <details>
+    <summary>Нажал «Одобрить», а поста в канале нет</summary>
+    <p>Скорее всего бот не администратор канала. Это задача владельца канала —
+    сообщите ему. Сам бот исправить это не может.</p>
+  </details>
+</section>
+
+<section>
+  <h2>Чего не делать</h2>
+  <ul>
+    <li>не публиковать объявления в канал вручную — они не попадут в каталог;</li>
+    <li>не пересылать контакты продавцов третьим лицам;</li>
+    <li>не менять настройки канала — это может только владелец;</li>
+    <li>не одобрять «на всякий случай»: снятие уже опубликованного объявления
+    создаёт проблемы покупателям.</li>
+  </ul>
+</section>
+
+<footer>
+  Памятка модератора · «Городская барахолка» в MAX ·
+  <a href="/guide">гайд для владельца канала</a> · <a href="/legal/">документы</a>
+</footer>
+
+</div>
+</body>
+</html>

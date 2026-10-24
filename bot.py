@@ -115,16 +115,21 @@ async def handle_legal_doc(request: web.Request) -> web.Response:
 
 
 async def handle_guide(request: web.Request) -> web.Response:
-    """Гайд для владельцев каналов: /guide.
+    """Гайд для владельцев каналов (/guide) и памятка для модераторов
+    (/moderator-guide).
 
-    Живёт на сервере, потому что его нужно просто отправить ссылкой будущему
-    владельцу канала — без docx и вложений.
+    Живут на сервере, потому что их нужно просто отправить ссылкой — без docx
+    и вложений.
     """
-    path = Path(__file__).parent / "static" / "guide.html"
+    path_info = str(getattr(request, "path", "") or "").rstrip("/")
+    name = "moderator-guide" if path_info.endswith("moderator-guide") else "guide"
+    files = {"guide": "guide.html", "moderator-guide": "moderator-guide.html"}
+    filename = files[name]
+    path = Path(__file__).parent / "static" / filename
     try:
         html = await asyncio.to_thread(path.read_text, encoding="utf-8")
     except FileNotFoundError:
-        logger.error("Гайд не найден: %s", path)
+        logger.error("Инструкция не найдена: %s", path)
         raise web.HTTPNotFound()
     return web.Response(text=html, content_type="text/html", charset="utf-8")
 
@@ -890,6 +895,7 @@ def create_app() -> web.Application:
     app.router.add_get("/legal/", handle_legal_doc)
     app.router.add_get("/legal/{doc}", handle_legal_doc)
     app.router.add_get("/guide", handle_guide)
+    app.router.add_get("/moderator-guide", handle_guide)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
