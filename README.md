@@ -1,5 +1,7 @@
 # City Marketplace Bot (MAX)
 
+[![tests](https://github.com/VKmoto/city-marketplace-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/VKmoto/city-marketplace-bot/actions/workflows/tests.yml)
+
 Бот «городская барахолка» для MAX: пользователи подают объявления, модераторы каналов
 (и админ) проверяют их, одобренные посты публикуются в городских каналах. Покупатели
 смотрят каталог по городам и категориям, ищут по словам (с исключениями вида
@@ -162,6 +164,20 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
   (профиль бота → Настройки) и обновите значение в переменных Amvera.
 - Никогда не коммитьте `.env`; `.env.example` содержит только placeholders.
 
+## CI (GitHub Actions)
+
+`.github/workflows/tests.yml` — на каждый пуш в любую ветку и на pull request:
+
+1. `python tools/check_names.py` — имена без импорта и опечатки (ловля `NameError`);
+2. `python -m pytest -q` — весь набор тестов.
+
+Секреты и база не нужны: `tests/conftest.py` подставляет безопасные значения
+окружения до импорта `config.py`, PostgreSQL и Redis подменяются в тестах.
+Один прогон — около минуты на ubuntu-latest, Python 3.12 (как в проде).
+
+Новый пуш в ту же ветку отменяет предыдущий прогон (`cancel-in-progress`).
+Запустить вручную: вкладка **Actions** → **tests** → **Run workflow**.
+
 ## Чек-лист после деплоя
 
 1. Напишите боту в MAX — должно прийти главное меню (событие `bot_started`).
@@ -174,7 +190,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 599 тестов
+python -m pytest        # 608 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 ```
 

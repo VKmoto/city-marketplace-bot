@@ -1,0 +1,45 @@
+name: tests
+
+# Гоняем на каждый пуш в любую ветку и на pull request: тесты дешёвые (около минуты),
+# а падение на main стоит дороже — бот работает на живой базе.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Новый пуш в ту же ветку отменяет предыдущий прогон: незачем ждать устаревший
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Имена без импорта и опечатки
+        run: python tools/check_names.py
+
+      - name: Тесты
+        # Переменные окружения тестам не нужны: tests/conftest.py подставляет
+        # безопасные значения до импорта config.py, а база и Redis подменяются.
+        run: python -m pytest -q --no-header
