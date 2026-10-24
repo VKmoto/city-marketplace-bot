@@ -161,6 +161,19 @@ def _redis_set_state(key: str, state: str, msg_id: Optional[str], kwargs: dict) 
 _restored_from_db: set[int] = set()
 
 
+def last_known_msg_id(user_id: int) -> Optional[str]:
+    """Последний известный mid экрана: из состояния, иначе из базы.
+
+    Нужен, когда состояние сценария не восстановилось (перезапуск, чистка Redis):
+    без него `render` нечего удалить, и в чате остаются два экрана.
+    """
+    try:
+        _, _, mid = get_state(user_id)
+        return str(mid) if mid else _db_msg_id(user_id)
+    except Exception:
+        return _db_msg_id(user_id)
+
+
 def _db_msg_id(user_id: int) -> Optional[str]:
     """Последний известный mid экрана из базы (переживает перезапуск).
 
@@ -276,28 +289,51 @@ def clear_msg_id(user_id: int) -> None:
             item["data"].pop("msg_id", None)
 
 
-def add_service_msg(user_id: int, msg_id) -> None:
-    """Запоминает id сервисного сообщения — его удалим при следующем действии.
+# Сервисные (эфемерные) сообщения храним ОТДЕЛЬНО от состояния сценария: ключ
+# `svc:{user_id}` не трогает `clear()`. Раньше id лежали в данных FSM, и любой
+# сброс состояния («Начать», возврат в меню, отмена) их терял — плашки оставались
+# в чате навсегда, хотя должны исчезать при следующем действии.
+_SERVICE_LIMIT = 50
 
-    Так сводки и уведомления становятся «эфемерными»: живут до следующего нажатия.
-    Плашки больше не вытесняют друг друга, поэтому между двумя действиями их может
-    быть несколько; запас списка большой, чтобы ничего не потерялось в чате навсегда.
-    """
+
+def _service_key(user_id: int) -> str:
+    return f"svc:{user_id}"
+
+
+def add_service_msg(user_id: int, msg_id) -> None:
+    """Запоминает id сервисного сообщения — его удалим при следующем действии."""
     if not msg_id:
         return
-    _, data, _ = get_state(user_id)
-    ids = [str(x) for x in (data.get("service_ids") or [])]
-    ids.append(str(msg_id))
-    update_data(user_id, service_ids=ids[-50:])
+    key = _service_key(user_id)
+    value = str(msg_id)
+    if redis_guard.ready():
+        try:
+            client = get_client()
+            client.rpush(key, value)
+            client.ltrim(key, -_SERVICE_LIMIT, -1)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    with _memory_lock:
+        ids = _memory.setdefault(key, {}).setdefault("service_ids", [])
+        ids.append(value)
+        del ids[:-_SERVICE_LIMIT]
 
 
 def pop_service_msgs(user_id: int) -> list[str]:
     """Возвращает и очищает список сервисных сообщений пользователя."""
-    _, data, _ = get_state(user_id)
-    ids = [str(x) for x in (data.get("service_ids") or [])]
-    if ids:
-        update_data(user_id, service_ids=[])
-    return ids
+    key = _service_key(user_id)
+    if redis_guard.ready():
+        try:
+            client = get_client()
+            ids = [str(x) for x in client.lrange(key, 0, -1) or []]
+            client.delete(key)
+            return ids
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    with _memory_lock:
+        data = _memory.pop(key, {}) or {}
+    return [str(x) for x in (data.get("service_ids") or [])]
 
 
 # Данные, которые переживают сброс состояния: канал, из которого пришёл человек,

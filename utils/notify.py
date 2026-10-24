@@ -78,6 +78,8 @@ async def send_service(
             fsm.add_service_msg(user_id, mid)
         except Exception:
             logger.exception("Не удалось запомнить сервисное сообщение %s", mid)
+    else:
+        logger.warning("MAX не вернул mid сервисного сообщения для %s: %r", user_id, resp)
     return True
 
 
@@ -102,6 +104,10 @@ async def send_warning(api: MaxAPI, user_id: int, text: str) -> bool:
             fsm.add_service_msg(user_id, mid)
         except Exception:
             logger.exception("Не удалось запомнить предупреждение %s", mid)
+    else:
+        # Без mid плашку не удалить при следующем действии — она останется в чате,
+        # поэтому случай стоит видеть в логе
+        logger.warning("MAX не вернул mid предупреждения для %s: %r", user_id, resp)
     return True
 
 

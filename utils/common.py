@@ -419,8 +419,15 @@ async def render(
     Нужно для входа из поста канала: в личке пользователя ещё нет сообщения бота,
     редактировать нечего. Заодно чинит случай устаревшего mid (сообщение удалено) —
     тогда MAX вернёт ошибку и мы отправим новое.
+
+    Если правка не прошла, старый экран **удаляем**: правило «один живой экран» важнее
+    сохранения старого сообщения, иначе в чате остаются меню и панель одновременно.
     """
     att = _attachments(keyboard, attachments)
+    if not msg_id:
+        # Состояние могло не восстановиться после перезапуска: берём последний mid
+        # из базы, иначе старый экран не удалить и в чате останутся два
+        msg_id = fsm.last_known_msg_id(user_id)
     if msg_id and await api.update_message(msg_id, text, attachments=att):
         # Экран остался тем же сообщением — держим mid в FSM, даже если состояние
         # сценария к этому моменту успели сбросить (например, возврат в меню)
@@ -433,4 +440,10 @@ async def render(
     new_id = await send_new(user_id, api, text, attachments=att)
     if new_id:
         fsm.set_msg_id(user_id, new_id)
+        if msg_id and str(new_id) != str(msg_id):
+            # Старый экран мог остаться видимым: удаляем, чтобы не было двух экранов
+            try:
+                await api.delete_message(msg_id)
+            except Exception:
+                logger.debug("Старый экран %s удалить не удалось", msg_id)
     return new_id
