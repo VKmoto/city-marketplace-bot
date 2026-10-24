@@ -147,6 +147,17 @@ def test_checkbox_toggles_change_labels(monkeypatch, fake_redis):
     assert any(t.startswith("⬜ Принимаю") for t in labels), "второй пункт ещё не принят"
 
 
+def test_moderator_memo_allows_posting_for_someone_else():
+    """Объявление за другого человека и чужой телефон — норма, а не нарушение."""
+    import types as _types
+
+    html = _run(bot.handle_guide(_types.SimpleNamespace(path="/moderator-guide"))).text
+    assert "номер чужого телефона" not in html
+    assert "за другого человека" in html
+    assert "не причина для отказа" in html
+    assert "паспорт" in html, "документы по-прежнему проверяем"
+
+
 def test_moderator_memo_is_served():
     """Короткая памятка для модераторов — отдельная страница."""
     import types as _types
