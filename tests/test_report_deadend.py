@@ -51,3 +51,22 @@ def test_reported_screen_offers_menu(monkeypatch, fake_redis):
     assert _labels(keyboard) == ["🏠 В меню"]
     text = api.update_message.await_args.args[1]
     assert "Жалоба отправлена" in text
+
+
+def test_duplicate_report_screen_offers_menu(monkeypatch, fake_redis):
+    """Повторная жалоба тоже упиралась в нерабочую «Назад»."""
+    _env(monkeypatch)
+    monkeypatch.setattr(buyer, "create_report", lambda *a, **k: None)
+    api = AsyncMock()
+    api.update_message.return_value = True
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-2")
+
+    _run(buyer.on_callback(
+        {"payload": f"reportr:{LISTING}:spam", "user": {"user_id": UID}}, api
+    ))
+
+    keyboard = api.update_message.await_args.kwargs["attachments"][0]
+    assert _payloads(keyboard) == ["start_menu"]
+    assert _labels(keyboard) == ["🏠 В меню"]
+    assert "уже жаловался" in api.update_message.await_args.args[1]

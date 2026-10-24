@@ -613,7 +613,8 @@ async def _register_report(
         await render(
             user_id, api, msg_id,
             "Ты уже жаловался на это объявление — спасибо, жалоба в работе.",
-            kb_back(),
+            # Повторная жалоба ничего не меняет: возвращаться некуда, выходим в меню
+            inline_kb([[("🏠 В меню", "start_menu")]]),
         )
         return
 
