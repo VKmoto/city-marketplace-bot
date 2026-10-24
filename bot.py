@@ -993,40 +993,26 @@ def _summary_thread() -> None:
 
 
 def _build_summary() -> tuple[str, bool]:
-    """Текст сводки и признак «есть о чём сообщать».
+    """Текст сводки и признак «есть о чём сообщать» (реализация — utils.summary)."""
+    from utils.summary import build_summary
 
-    Сводка «по делу»: если очередь пуста и новых жалоб нет, беспокоить админа
-    каждый час незачем — такую сводку присылаем не чаще раза в сутки.
-    """
-    from models import (
-        count_unreviewed_reports,
-        get_active_channels,
-        get_pending_count_all,
-        get_pending_listings_count,
-    )
-
-    total = get_pending_count_all()
-    reports = count_unreviewed_reports()
-    lines = ["📊 Сводка за час:", f"⏳ На модерации всего: {total}"]
-    for ch in get_active_channels():
-        cnt = get_pending_listings_count(ch["channel_id"])
-        if cnt:
-            lines.append(f"• {ch['title']}: {cnt}")
-    if reports:
-        lines.append(f"🚩 Новых жалоб: {reports}")
-    if total == 0 and reports == 0:
-        lines.append("Очередь пуста, новых жалоб нет ✅")
-    return "\n".join(lines), (total > 0 or reports > 0)
+    return build_summary()
 
 
 def _summary_is_due(has_news: bool, last_quiet_at: float, now: float) -> bool:
     """Сводка без новостей отправляется не чаще раза в сутки."""
-    return has_news or (now - last_quiet_at) >= QUIET_SUMMARY_INTERVAL
+    from utils.summary import summary_is_due
+
+    return summary_is_due(has_news, last_quiet_at, now)
 
 
 async def _hourly_summary_loop() -> None:
-    """Раз в час присылает админу сводку, но только если есть о чём сообщить."""
-    from models import is_muted
+    """Раз в час присылает админу сводку, но только если есть о чём сообщить.
+
+    Сводку можно выключить в админке («⚙️ Настройки» → «📊 Сводка раз в час»):
+    флаг хранится в БД, поэтому переживает перезапуск.
+    """
+    from models import get_hourly_summary, is_muted
 
     last_quiet_at = time.time()  # первую «тихую» сводку — не раньше чем через сутки
     api = MaxAPI(BOT_TOKEN)
@@ -1034,17 +1020,20 @@ async def _hourly_summary_loop() -> None:
         await asyncio.sleep(60)  # дать приложению подняться
         while True:
             try:
-                text, has_news = _build_summary()
-                now = time.time()
-                if not _summary_is_due(has_news, last_quiet_at, now):
-                    logger.info("Сводка пропущена: очередь пуста, новых жалоб нет")
-                elif is_muted(ADMIN_USER_ID):
-                    logger.info("У админа включён тихий режим — сводка пропущена")
+                if not get_hourly_summary(ADMIN_USER_ID):
+                    logger.info("Часовая сводка выключена в настройках — пропущена")
                 else:
-                    # Сводка — сервисное сообщение: «ОК» и автоудаление при действии
-                    await notify.send_service(api, ADMIN_USER_ID, text)
-                    if not has_news:
-                        last_quiet_at = now
+                    text, has_news = _build_summary()
+                    now = time.time()
+                    if not _summary_is_due(has_news, last_quiet_at, now):
+                        logger.info("Сводка пропущена: очередь пуста, новых жалоб нет")
+                    elif is_muted(ADMIN_USER_ID):
+                        logger.info("У админа включён тихий режим — сводка пропущена")
+                    else:
+                        # Сводка — сервисное сообщение: «ОК» и автоудаление при действии
+                        await notify.send_service(api, ADMIN_USER_ID, text)
+                        if not has_news:
+                            last_quiet_at = now
             except Exception:
                 logger.exception("Ошибка сводки")
             await asyncio.sleep(HOUR_SECONDS)

@@ -419,6 +419,10 @@ def init_db() -> None:
                   AND (consent_pd_version IS NULL OR consent_offer_version IS NULL)
                 """
             )
+            # Часовая сводка админу: можно выключить в настройках (по умолчанию включена)
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS hourly_summary BOOLEAN DEFAULT TRUE"
+            )
             # Отметка об удалении персональных данных по требованию субъекта
             cur.execute(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP"

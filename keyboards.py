@@ -613,9 +613,14 @@ def kb_moderator_card(user_id: int, channel_id: int) -> dict:
     ])
 
 
-def kb_settings() -> dict:
+def kb_settings(summary_on: bool = True) -> dict:
+    """Настройки админа. Сводка — переключатель, а не «фиксированная» надпись."""
+    summary_label = (
+        "📊 Сводка раз в час: вкл" if summary_on else "📊 Сводка раз в час: выкл"
+    )
     return inline_kb([
-        [("📊  Отчёт раз в час", "admin_set_summary")],
+        [(summary_label, "admin_set_summary")],
+        [("👁 Показать сводку сейчас", "admin_summary_now")],
         [("🔔 Тихий режим (сводка)", "admin_notify")],
         [("💾 Резервная копия сейчас", "admin_backup")],
         [("⬅️  В меню", "admin_menu")],

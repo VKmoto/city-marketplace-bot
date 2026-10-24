@@ -45,6 +45,8 @@ from models import (
     set_user_blocked,
     get_user,
     get_user_profile_link,
+    get_hourly_summary,
+    set_hourly_summary,
     delete_user_data,
     clear_user_consent,
     list_recent_users,
@@ -990,18 +992,30 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === НАСТРОЙКИ ===
     if payload == "admin_settings":
-        await edit(msg_id, api, breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"), kb_settings())
+        await _render_settings(user_id, api, msg_id)
         return
 
     if payload == "admin_set_summary":
         from handlers import menu as menu_handler
 
+        enabled = not get_hourly_summary(user_id)
+        set_hourly_summary(user_id, enabled)
         await menu_handler.notify_and_render(
             user_id, api, msg_id,
-            "⚙️ Сводка приходит раз в час — настройка фиксирована.",
+            (
+                "📊 Сводка раз в час включена: придёт, если в очереди есть объявления "
+                "или новые жалобы (тихая сводка — раз в сутки)."
+                if enabled
+                else "📊 Сводка раз в час выключена: больше не приходит. "
+                "Включить обратно — этой же кнопкой."
+            ),
             breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
-            kb_settings(),
+            kb_settings(enabled),
         )
+        return
+
+    if payload == "admin_summary_now":
+        await _send_summary_now(user_id, api, msg_id)
         return
 
     if payload == "admin_backup":
@@ -1011,7 +1025,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             user_id, api, msg_id,
             "💾 Собираю резервную копию — пришлю файлом через несколько секунд.",
             breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
-            kb_settings(),
+            kb_settings(get_hourly_summary(user_id)),
         )
         await _send_backup_now(api, user_id)
         return
@@ -1551,6 +1565,36 @@ async def _set_payout_percent(
     fsm.set_state(user_id, S.IDLE)
     fsm.update_data(user_id, payout_channel_id=None)
     await _render_payout_card(user_id, api, msg_id, channel_id)
+
+
+async def _render_settings(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Экран настроек: состояние сводки видно по подписи кнопки."""
+    await edit(
+        msg_id, api,
+        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+        kb_settings(get_hourly_summary(user_id)),
+    )
+
+
+async def _send_summary_now(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Показывает сводку сразу — не дожидаясь часа и не завися от расписания."""
+    import asyncio
+
+    from handlers import menu as menu_handler
+    from utils import notify
+    from utils.summary import build_summary
+
+    try:
+        text, _has_news = await asyncio.to_thread(build_summary)
+    except Exception:
+        logger.exception("Не удалось собрать сводку по кнопке")
+        await notify.send_warning(api, user_id, "⚠️ Не удалось собрать сводку — смотри лог.")
+        return
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id, text,
+        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+        kb_settings(get_hourly_summary(user_id)),
+    )
 
 
 async def _send_backup_now(api: MaxAPI, user_id: int) -> None:

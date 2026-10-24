@@ -88,6 +88,27 @@ def get_user_consents(user_id: int) -> dict:
         return cur.fetchone() or {}
 
 
+def get_hourly_summary(user_id: int) -> bool:
+    """Включена ли у человека часовая сводка (по умолчанию включена)."""
+    with db_cursor() as cur:
+        cur.execute("SELECT hourly_summary FROM users WHERE user_id = %s", (user_id,))
+        row = cur.fetchone() or {}
+    value = row.get("hourly_summary")
+    return True if value is None else bool(value)
+
+
+def set_hourly_summary(user_id: int, enabled: bool) -> None:
+    """Включает или выключает часовую сводку (настройка переживает перезапуск)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, hourly_summary) VALUES (%s, %s)
+            ON CONFLICT (user_id) DO UPDATE SET hourly_summary = EXCLUDED.hourly_summary
+            """,
+            (user_id, bool(enabled)),
+        )
+
+
 def has_full_consent(user_id: int, version: str) -> bool:
     """Можно ли пускать человека в бот: нужны оба действия и актуальная редакция.
 
