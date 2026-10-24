@@ -159,7 +159,11 @@ def test_exact_time_goes_to_next_day():
 # ==================== Отправка файла ====================
 
 def test_send_file_uploads_and_attaches(monkeypatch):
-    """Файл уходит в MAX через upload-flow: /uploads → загрузка → /messages."""
+    """Файл уходит в MAX через upload-flow: /uploads → загрузка → /messages.
+
+    В payload — только токен: лишние ключи MAX отвергает
+    (`errors.process.attachment.file.not.processed`).
+    """
     api = max_api.MaxAPI("token")
     sent = {}
 
@@ -175,7 +179,7 @@ def test_send_file_uploads_and_attaches(monkeypatch):
     async def fake_upload(meta, filename, content):
         sent["filename"] = filename
         sent["size"] = len(content)
-        return {"token": "file-token", "size": len(content)}
+        return "file-token"
 
     monkeypatch.setattr(api, "_request", fake_request)
     monkeypatch.setattr(api, "_upload_file", fake_upload)
@@ -186,8 +190,48 @@ def test_send_file_uploads_and_attaches(monkeypatch):
     assert sent["filename"] == "backup.json" and sent["size"] == 7
     attachment = sent["body"]["attachments"][0]
     assert attachment["type"] == "file"
-    assert attachment["payload"]["token"] == "file-token"
+    assert attachment["payload"] == {"token": "file-token"}
     assert sent["body"]["text"] == "подпись"
+
+
+def test_upload_token_is_extracted_from_nested_response():
+    """Токен бывает и вложенным (photos/files), и в ответе /uploads."""
+    assert max_api._extract_upload_token({"token": "t1"}) == "t1"
+    assert max_api._extract_upload_token({"photos": {"u": {"token": "t2"}}}) == "t2"
+    assert max_api._extract_upload_token({"files": [{"token": "t3"}]}) == "t3"
+    assert max_api._extract_upload_token({"ok": True}) is None
+    assert max_api._extract_upload_token("текст") is None
+
+
+def test_attachment_not_ready_is_retried(monkeypatch):
+    """Файл ещё готовится в MAX: повторяем с тем же токеном, а не сдаёмся."""
+    import max_api as module
+
+    api = max_api.MaxAPI("token")
+    message_attempts = []
+
+    async def fake_request(method, path, **kwargs):
+        if path == "/uploads":
+            return {"url": "https://fu.oneme.ru/api/upload.do?x=1"}
+        message_attempts.append(path)
+        if len(message_attempts) < 3:
+            return {"error": "attachment.not.ready", "code": "attachment.not.ready"}
+        return {"message": {"body": {"mid": "m-2"}}}
+
+    async def fake_upload(meta, filename, content):
+        return "file-token"
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(api, "_request", fake_request)
+    monkeypatch.setattr(api, "_upload_file", fake_upload)
+    monkeypatch.setattr(module.asyncio, "sleep", no_sleep)
+
+    ok = _run(api.send_file(UID, "backup.json", b"{}"))
+
+    assert ok is True
+    assert len(message_attempts) == 3
 
 
 def test_send_file_reports_failure(monkeypatch):

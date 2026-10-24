@@ -33,6 +33,31 @@ def _answer_guard(_callback_id: str) -> bool:
     _last_answer_at = now
     return True
 
+
+def _extract_upload_token(data) -> Optional[str]:
+    """Достаёт токен файла из ответа upload-хоста.
+
+    Формат ответа у MAX разный по типам вложений: для файлов `{"token": ...}`,
+    для изображений `{"photos": {"<url>": {"token": ...}}}`, иногда обёртка
+    `{"files": [...]}`. Перебираем известные варианты, чтобы не зависеть от одного.
+    """
+    if not isinstance(data, dict):
+        return None
+    token = data.get("token")
+    if isinstance(token, str) and token:
+        return token
+    for key in ("photos", "files", "file", "attachments"):
+        nested = data.get(key)
+        if isinstance(nested, dict):
+            for value in nested.values():
+                if isinstance(value, dict) and value.get("token"):
+                    return str(value["token"])
+        elif isinstance(nested, list):
+            for value in nested:
+                if isinstance(value, dict) and value.get("token"):
+                    return str(value["token"])
+    return None
+
 # События, на которые подписываемся.
 # bot_added/dialog_cleared/chat_title_changed нужны, чтобы не просить у людей id:
 # chat_id канала приходит в событии, а очистка диалога сбрасывает состояние экрана.
@@ -80,8 +105,13 @@ class MaxAPI:
                     return {"error": f"http_{resp.status}", "_retryable": True}
                 if resp.status >= 400:
                     message = data.get("message") if isinstance(data, dict) else None
+                    code = data.get("code") if isinstance(data, dict) else None
                     logger.error("MAX API %s %s -> %s: %s", method, path, resp.status, data)
-                    return {"error": message or f"http_{resp.status}"}
+                    # Код нужен отдельно: по нему различают attachment.not.ready и прочее
+                    return {
+                        "error": message or code or f"http_{resp.status}",
+                        "code": code,
+                    }
                 if isinstance(data, dict):
                     return data
                 return {"data": data}
@@ -128,33 +158,70 @@ class MaxAPI:
 
         MAX не принимает файл напрямую в сообщении: сначала получаем ссылку
         (`/uploads?type=file`), затем заливаем содержимое multipart-полем `data`,
-        а ответ загрузки кладём в `attachments[].payload`.
+        а в `attachments[].payload` уходит **только токен** из ответа загрузки.
+
+        Отправлять в payload весь ответ загрузки нельзя: лишние ключи MAX отвергает
+        с `errors.process.attachment.file.not.processed` — на этом и упал первый
+        живой бэкап.
         """
         meta = await self._request("POST", "/uploads", params={"type": "file"})
         if meta.get("error"):
             logger.error("Не удалось получить ссылку для файла %s: %s", filename, meta)
             return False
 
-        payload = await self._upload_file(meta, filename, content)
-        if not payload:
+        token = await self._upload_file(meta, filename, content)
+        if not token:
             return False
+        logger.info(
+            "Файл %s: загружен (токен %s символов), отправляю вложение",
+            filename, len(token),
+        )
 
         body: dict = {
             "text": caption or filename,
-            "attachments": [{"type": "file", "payload": payload}],
+            "attachments": [{"type": "file", "payload": {"token": token}}],
         }
-        resp = await self._request(
-            "POST", "/messages", params={"user_id": user_id}, json=body
-        )
+        resp = await self._post_message_with_attachment_retry(user_id, body, filename)
         if resp.get("error"):
             logger.error("MAX не принял файл %s: %s", filename, resp.get("error"))
             return False
         logger.info("Файл %s отправлен пользователю %s", filename, user_id)
         return True
 
-    async def _upload_file(self, meta: dict, filename: str, content: bytes) -> Optional[dict]:
-        """Заливает содержимое по ссылке из `/uploads` и возвращает payload вложения."""
-        url = meta.get("url")
+    async def _post_message_with_attachment_retry(
+        self, user_id: int, body: dict, filename: str
+    ) -> dict:
+        """Повторяет отправку, пока MAX обрабатывает вложение.
+
+        После успешной загрузки MAX ещё несколько секунд готовит файл и отвечает
+        на `/messages` ошибкой `attachment.not.ready`. Это не ошибка запроса:
+        токен уже валиден, нужно подождать и повторить с ним же.
+        """
+        delays = (0.0, 0.5, 1.0, 2.0)
+        resp: dict = {}
+        for attempt, delay in enumerate(delays):
+            if delay:
+                await asyncio.sleep(delay)
+            resp = await self._request(
+                "POST", "/messages", params={"user_id": user_id}, json=body
+            )
+            error = str(resp.get("error") or "") + str(resp.get("code") or "")
+            if "attachment.not.ready" not in error:
+                return resp
+            logger.info(
+                "Файл %s ещё обрабатывается MAX (попытка %s из %s)",
+                filename, attempt + 1, len(delays),
+            )
+        return resp
+
+    async def _upload_file(self, meta: dict, filename: str, content: bytes) -> Optional[str]:
+        """Заливает файл и возвращает его токен.
+
+        Для типа `file` токен приходит в JSON-ответе загрузки (поле `token`).
+        Если его там нет — пробуем взять токен из ответа `POST /uploads`.
+        """
+        token = meta.get("token") if isinstance(meta, dict) else None
+        url = meta.get("url") if isinstance(meta, dict) else None
         if url:
             # Загрузка идёт на отдельный хост (fu.oneme.ru) — без нашего Authorization
             session = await self._get_session()
@@ -169,14 +236,32 @@ class MaxAPI:
                             "Загрузка файла %s отклонена: HTTP %s", filename, resp.status
                         )
                         return None
-                    data = await resp.json(content_type=None)
-                    if isinstance(data, dict) and data:
-                        return data
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception:
+                        # Для части типов MAX отвечает не JSON (пусто или XML):
+                        # тогда токен берём из ответа POST /uploads
+                        raw = ""
+                        try:
+                            raw = await resp.text()
+                        except Exception:
+                            pass
+                        logger.warning(
+                            "Загрузка %s: ответ не JSON (%r), беру токен из /uploads",
+                            filename, raw[:120],
+                        )
+                        data = {}
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 logger.error("Ошибка загрузки файла %s: %s", filename, exc)
                 return None
-        token = meta.get("token")
-        return {"token": token} if token else None
+            token = _extract_upload_token(data) or token
+            if not token:
+                logger.error(
+                    "Загрузка файла %s не вернула токен; ключи ответа: %s",
+                    filename,
+                    list(data.keys()) if isinstance(data, dict) else type(data).__name__,
+                )
+        return str(token) if token else None
 
     # === Сообщения ===
     async def send_message(
