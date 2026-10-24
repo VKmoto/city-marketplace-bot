@@ -237,6 +237,9 @@ def check_yookassa() -> bool | None:
     None — реквизиты не заданы (ручной режим подтверждения оплаты).
     """
     import base64
+    import json as _json
+    import urllib.error
+    import urllib.request
 
     shop_id = (os.getenv("YOOKASSA_SHOP_ID") or "").strip()
     secret = (os.getenv("YOOKASSA_SECRET_KEY") or "").strip()

@@ -1,6 +1,7 @@
 """Пул соединений PostgreSQL + инициализация схемы."""
 import logging
 import time
+from decimal import Decimal
 
 import psycopg2
 from psycopg2 import pool, extras
