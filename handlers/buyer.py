@@ -622,7 +622,8 @@ async def _register_report(
     await render(
         user_id, api, msg_id,
         "🚩 Жалоба отправлена. Спасибо, что помогаешь следить за порядком.",
-        kb_back(),
+        # Жалоба уже ушла: «Назад» тут некуда возвращать, поэтому — выход в меню
+        inline_kb([[("🏠 В меню", "start_menu")]]),
     )
     await _autopause_if_needed(api, listing, listing_id)
 
