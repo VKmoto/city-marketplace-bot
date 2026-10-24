@@ -426,13 +426,34 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     ])
 
 
-def kb_owner_picker(users: list[dict], channel_id: int, has_owner: bool) -> dict:
-    """Выбор владельца канала из последних подключившихся (user_id вводить не нужно)."""
+def _user_rows(users: list[dict], pick_prefix: str) -> list[list[tuple[str, str]]]:
+    """Строки кнопок «выбери человека»: имя, а без ника — имя-заглушка с id.
+
+    id показываем, когда ника нет: иначе двух «Без ника» невозможно различить.
+    """
     rows: list[list[tuple[str, str]]] = []
     for u in _cap(users):
         name = str(u.get("username") or "").strip()
         label = f"👤 {name}" if name else f"👤 Без ника · {u['user_id']}"
-        rows.append([(label[:60], f"admin_owner_pick:{channel_id}:{u['user_id']}")])
+        rows.append([(label[:60], f"{pick_prefix}:{u['user_id']}")])
+    return rows
+
+
+def kb_user_picker(
+    users: list[dict], pick_prefix: str, manual_payload: str, back_payload: str
+) -> dict:
+    """Выбор человека из последних подключившихся — вводить user_id не нужно."""
+    rows = _user_rows(users, pick_prefix)
+    rows.append([("⌨️ Ввести вручную", manual_payload)])
+    rows.append([("⬅️  Назад", back_payload)])
+    return inline_kb(rows)
+
+
+def kb_owner_picker(users: list[dict], channel_id: int, has_owner: bool) -> dict:
+    """Выбор владельца канала из последних подключившихся (user_id вводить не нужно)."""
+    rows: list[list[tuple[str, str]]] = _user_rows(
+        users, f"admin_owner_pick:{channel_id}"
+    )
     rows.append([("⌨️ Ввести вручную", f"admin_ch_owner_manual:{channel_id}")])
     if has_owner:
         rows.append([("🚫 Снять владельца", f"admin_owner_clear:{channel_id}")])

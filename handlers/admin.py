@@ -77,6 +77,7 @@ from keyboards import (
     kb_channels_admin,
     kb_channel_card,
     kb_owner_picker,
+    kb_user_picker,
     kb_moderators_admin,
     kb_moderator_card,
     kb_settings,
@@ -325,6 +326,50 @@ async def _render_category_card(user_id: int, api: MaxAPI, msg_id: Optional[str]
 
     parent_id = path[-2]["category_id"] if level > 1 else None
     await edit(msg_id, api, text, kb_category_card(category_id, subs, level, parent_id))
+
+
+async def _render_moderator_picker(
+    user_id: int, api: MaxAPI, msg_id: Optional[str]
+) -> None:
+    """Выбор нового модератора из последних подключившихся (по той же причине, что и владельца).
+
+    `user_id` в MAX не посмотреть в личном чате, поэтому просить его текстом —
+    тупик. Список даёт выбор в одно нажатие; ручной ввод остаётся отдельной кнопкой.
+    """
+    limit = 10
+    users = list_recent_users(limit)
+    total = count_users()
+    text = (
+        f"{breadcrumb(ADMIN_CRUMB, '👤 Модераторы')}\n\n"
+        "Кто новый модератор? Выбери из последних подключившихся.\n"
+    )
+    if users:
+        text += f"Показаны {len(users)} из {total}.\n"
+    else:
+        text += "Пока никто не писал боту — попроси человека нажать «Начать».\n"
+    text += (
+        "\nПосле выбора нужно указать канал. Модератор увидит объявления только "
+        "этого канала."
+    )
+    await edit(
+        msg_id, api, text,
+        kb_user_picker(users, "admin_mod_pick", "admin_mod_add_manual", "admin_mods"),
+    )
+
+
+async def _render_moderator_channel_choice(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], mod_id: int
+) -> None:
+    """Второй шаг назначения: к какому каналу привязать модератора."""
+    fsm.update_data(user_id, new_moderator_id=mod_id)
+    channels = get_all_channels_for_admin()
+    rows = [[(c["title"], f"admin_mod_assign:{mod_id}:{c['channel_id']}")] for c in channels]
+    rows.append([("⬅️  Отмена", "admin_mods")])
+    person = get_user(mod_id) or {}
+    who = person.get("username") or mod_id
+    await edit(msg_id, api, f"Выбери канал для модератора «{who}»:", inline_kb(rows))
+    # Кнопки сработают и без FSM, поэтому выходим в IDLE сразу
+    fsm.set_state(user_id, S.IDLE)
 
 
 async def _render_moderators(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
@@ -637,8 +682,22 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "admin_mod_add":
+        await _render_moderator_picker(user_id, api, msg_id)
+        return
+
+    if payload == "admin_mod_add_manual":
         fsm.set_state(user_id, S.ADMIN_MOD_ADD_ID)
-        await edit(msg_id, api, "Пришли user_id нового модератора:", kb_back())
+        await edit(
+            msg_id, api,
+            "Пришли user_id или @username нового модератора:", kb_back(),
+        )
+        return
+
+    if payload.startswith("admin_mod_pick:"):
+        new_mod = _int_tail(payload)
+        if new_mod is None:
+            return
+        await _render_moderator_channel_choice(user_id, api, msg_id, new_mod)
         return
 
     if payload.startswith("admin_mod_assign:"):
@@ -1485,14 +1544,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         if not new_mod:
             await edit(msg_id, api, USER_NOT_FOUND, kb_back())
             return
-        fsm.update_data(user_id, new_moderator_id=new_mod)
-        channels = get_all_channels_for_admin()
-        rows = [[(c["title"], f"admin_mod_assign:{new_mod}:{c['channel_id']}")] for c in channels]
-        rows.append([("⬅️  Отмена", "admin_mods")])
-        await edit(msg_id, api, "Выбери канал для модератора:", inline_kb(rows))
-        # Состояние остаётся до нажатия admin_mod_assign (сбрасывается там) —
-        # но кнопки сработают и без FSM, поэтому выходим в IDLE сразу.
-        fsm.set_state(user_id, S.IDLE)
+        await _render_moderator_channel_choice(user_id, api, msg_id, new_mod)
         return
 
     if state == S.ADMIN_PAYOUT_PERCENT:

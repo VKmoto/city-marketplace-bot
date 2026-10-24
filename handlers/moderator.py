@@ -29,6 +29,8 @@ from models import (
     set_placement_price,
     clear_placement_price,
     get_channel_accrual,
+    list_recent_users,
+    count_users,
     get_root_categories,
     get_subcategories,
     get_category,
@@ -56,6 +58,7 @@ from keyboards import (
     kb_mute_settings,
     kb_placement_prices,
     kb_price_categories,
+    kb_user_picker,
     inline_kb,
 )
 from utils import fsm
@@ -105,6 +108,14 @@ def _owns(user_id: int, channel_id) -> bool:
         return bool(is_moderator_of(user_id, int(channel_id)))
     except (TypeError, ValueError):
         return False
+
+
+def _int_tail(payload: str) -> Optional[int]:
+    """Число после последнего двоеточия в payload (None, если это не число)."""
+    try:
+        return int(str(payload).rsplit(":", 1)[-1])
+    except (TypeError, ValueError):
+        return None
 
 
 def _resolve_channel(user_id: int, data: dict) -> Optional[int]:
@@ -197,6 +208,61 @@ async def _render_panel(
             is_owner=is_channel_owner(user_id, active_id),
         ),
     )
+
+
+async def _render_moderator_picker_for_owner(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Владелец канала выбирает модератора из последних подключившихся.
+
+    Тот же мотив, что и в админке: `user_id` в MAX в личке не посмотреть, а ника
+    у людей нет. Ручной ввод остаётся отдельной кнопкой.
+    """
+    limit = 10
+    users = list_recent_users(limit)
+    total = count_users()
+    text = (
+        f"{breadcrumb(MOD_CRUMB, '👥 Модераторы канала')}\n\n"
+        "Кого назначить модератором? Выбери из последних подключившихся.\n"
+    )
+    if users:
+        text += f"Показаны {len(users)} из {total}.\n"
+    else:
+        text += "Пока никто не писал боту — попроси человека нажать «Начать».\n"
+    text += (
+        "\nМодератор проверяет объявления этого канала и получает уведомления о новых."
+        "\nЕсли нужного человека нет в списке — попроси его нажать «Начать»: он появится"
+        " здесь первым."
+    )
+    await edit(
+        msg_id, api, text,
+        kb_user_picker(users, "mod_team_pick", "mod_team_add_manual", "mod_team"),
+    )
+
+
+async def _assign_moderator_by_owner(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, target: int
+) -> None:
+    """Назначает модератора канала, выбранного кнопкой (с теми же проверками)."""
+    if target == user_id:
+        await render(
+            user_id, api, msg_id,
+            "Ты владелец канала — доступ уже есть по умолчанию.",
+            kb_back(),
+        )
+        return
+    if not get_user(target):
+        await render(
+            user_id, api, msg_id,
+            "❌ Этот пользователь ещё не открывал бота. Попроси его нажать «Начать» "
+            "в профиле бота — после этого он появится в списке.",
+            kb_back(),
+        )
+        return
+    assign_moderator(target, channel_id)
+    log_action(user_id, audit.ACTION_MOD_ASSIGN, "user", target, channel_id)
+    await _notify_new_moderator(api, target, channel_id)
+    await _render_channel_moderators(user_id, api, msg_id, channel_id)
 
 
 async def _render_channel_moderators(
@@ -720,7 +786,11 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     # === МОДЕРАТОРЫ КАНАЛА (только владелец канала) ===
-    if payload in ("mod_team", "mod_team_add") or payload.startswith("mod_team_del:"):
+    if (
+        payload in ("mod_team", "mod_team_add", "mod_team_add_manual")
+        or payload.startswith("mod_team_del:")
+        or payload.startswith("mod_team_pick:")
+    ):
         if not is_channel_owner(user_id, channel_id):
             await _deny_owner(user_id, api, msg_id)
             return
@@ -728,14 +798,23 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _render_channel_moderators(user_id, api, msg_id, channel_id)
             return
         if payload == "mod_team_add":
+            await _render_moderator_picker_for_owner(user_id, api, msg_id, channel_id)
+            return
+        if payload == "mod_team_add_manual":
             fsm.set_state(user_id, S.MOD_TEAM_ADD)
             fsm.update_data(user_id, mod_channel_id=channel_id)
             await edit(
                 msg_id, api,
-                "Пришли user_id нового модератора.\n"
+                "Пришли user_id или @username нового модератора.\n"
                 "Он должен хотя бы раз открыть бота — иначе не получит уведомление.",
                 kb_back(),
             )
+            return
+        if payload.startswith("mod_team_pick:"):
+            target = _int_tail(payload)
+            if target is None:
+                return
+            await _assign_moderator_by_owner(user_id, api, msg_id, channel_id, target)
             return
         try:
             target = int(payload.split(":", 1)[1])
