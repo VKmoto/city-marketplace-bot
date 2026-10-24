@@ -6,7 +6,7 @@
 
 
 def formula_short(share_percent: int, tax_percent: int) -> str:
-    """"(начисления − 6%) × 80%" — формула одной строкой."""
+    """"(начисления − 6%) × 50%" — формула одной строкой."""
     if tax_percent:
         return f"(начисления − {tax_percent}%) × {share_percent}%"
     return f"начисления × {share_percent}%"
