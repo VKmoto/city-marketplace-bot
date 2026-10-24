@@ -29,6 +29,7 @@ from config import (
     BACKUP_ENABLED,
     BACKUP_HOUR,
     LISTINGS_RETENTION_DAYS,
+    PAYMENTS_RETENTION_DAYS,
 )
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
@@ -863,7 +864,12 @@ def _maintenance_thread() -> None:
 
 async def _maintenance_loop() -> None:
     """Раз в сутки: предупреждаем о скором снятии, удаляем просроченные, снимаем продвижение."""
-    from models import autodelete_old_listings, expire_promotions, purge_deleted_listings
+    from models import (
+        autodelete_old_listings,
+        expire_promotions,
+        purge_deleted_listings,
+        purge_old_payments,
+    )
 
     api = MaxAPI(BOT_TOKEN)
     try:
@@ -879,6 +885,9 @@ async def _maintenance_loop() -> None:
 
                     for listing_id in expired:
                         await _sync_channel_posts(api, listing_id)
+                # Платёжные записи — раньше объявлений: пока платёж существует,
+                # объявление нельзя удалить физически, только обезличить
+                purge_old_payments(PAYMENTS_RETENTION_DAYS)
                 # Срок хранения содержания снятых объявлений (Политика п. 6.5)
                 purged = purge_deleted_listings(LISTINGS_RETENTION_DAYS)
                 if purged["deleted"] or purged["anonymized"]:

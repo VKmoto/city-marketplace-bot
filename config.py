@@ -132,7 +132,7 @@ PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa
 
 # Редакция юридических документов (Политика, Согласие, Оферта). Меняется при
 # публикации новой редакции: бот заново попросит согласие у тех, кто принял старую.
-LEGAL_VERSION = os.getenv("LEGAL_VERSION", "2026-10-24").strip() or "2026-10-24"
+LEGAL_VERSION = os.getenv("LEGAL_VERSION", "2026-10-25").strip() or "2026-10-25"
 
 # Ежедневная резервная копия базы: приходит админу в MAX файлом JSON.
 # Час — местное время (TIMEZONE), по умолчанию 02:00.
@@ -147,6 +147,16 @@ if not 0 <= BACKUP_HOUR <= 23:
 LISTINGS_RETENTION_DAYS = _env_int("LISTINGS_RETENTION_DAYS", 30)
 if LISTINGS_RETENTION_DAYS < 1:
     raise RuntimeError("LISTINGS_RETENTION_DAYS должен быть 1 или больше")
+
+# Сколько дней хранить платёжные записи. Налог считается по итогам месяца
+# в сервисе ЮKassa и «Мой налог», поэтому в базе бота суммы нужны недолго —
+# только чтобы завершить начатые оплаты и разобрать спорные случаи.
+PAYMENTS_RETENTION_DAYS = _env_int("PAYMENTS_RETENTION_DAYS", 60)
+if PAYMENTS_RETENTION_DAYS < 7:
+    raise RuntimeError(
+        "PAYMENTS_RETENTION_DAYS меньше 7 дней опасен: недоплаченные заявки "
+        "могут быть удалены раньше, чем истечёт срок оплаты"
+    )
 
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()

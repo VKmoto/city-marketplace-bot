@@ -1227,6 +1227,35 @@ def purge_deleted_listings(retention_days: int) -> dict:
     return {"deleted": len(deleted), "anonymized": len(anonymized)}
 
 
+def purge_old_payments(retention_days: int) -> int:
+    """Удаляет платёжные записи старше срока хранения.
+
+    Налог считается по месяцу в ЮKassa и «Мой налог», поэтому держать суммы в базе
+    бота дольше нужно только для разбора спорных случаев — по умолчанию 60 дней.
+
+    Удаляются только **завершённые** платежи (`succeeded`/`cancelled`/`failed`):
+    ожидающие оплаты остаются, даже если созданы давно, иначе человек оплатит
+    заявку, которой уже нет. `payment_channels` уходит каскадом (FK ON DELETE CASCADE).
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM payments
+            WHERE status IN ('succeeded', 'cancelled', 'failed', 'canceled')
+              AND COALESCE(paid_at, created_at) < NOW() - make_interval(days => %s)
+            RETURNING payment_id
+            """,
+            (retention_days,),
+        )
+        removed = len(cur.fetchall() or [])
+    if removed:
+        logger.info(
+            "Хранение: удалено платёжных записей %s (старше %s дней)",
+            removed, retention_days,
+        )
+    return removed
+
+
 # ==================== Диалоги (ретрасляция) ====================
 
 def get_or_create_dialog(listing_id: int, buyer_id: int, seller_id: int) -> int:

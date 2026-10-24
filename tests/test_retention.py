@@ -114,7 +114,10 @@ def test_maintenance_purges_listings(monkeypatch):
 
     calls = []
     monkeypatch.setattr(models, "purge_deleted_listings",
-                        lambda days: calls.append(days) or {"deleted": 0, "anonymized": 0})
+                        lambda days: calls.append(("listings", days)) or
+                        {"deleted": 0, "anonymized": 0})
+    monkeypatch.setattr(models, "purge_old_payments",
+                        lambda days: calls.append(("payments", days)) or 0)
     monkeypatch.setattr(models, "autodelete_old_listings", lambda: 0)
     monkeypatch.setattr(models, "expire_promotions", lambda: [])
 
@@ -135,4 +138,38 @@ def test_maintenance_purges_listings(monkeypatch):
     except SystemExit:
         pass
 
-    assert calls == [bot_module.LISTINGS_RETENTION_DAYS]
+    assert ("payments", bot_module.PAYMENTS_RETENTION_DAYS) in calls
+    assert ("listings", bot_module.LISTINGS_RETENTION_DAYS) in calls
+    # Платежи чистим раньше: пока платёж есть, объявление только обезличивается
+    assert calls.index(("payments", bot_module.PAYMENTS_RETENTION_DAYS)) < calls.index(
+        ("listings", bot_module.LISTINGS_RETENTION_DAYS)
+    )
+
+
+# ==================== Платёжные записи ====================
+
+def test_payments_retention_default_is_sixty_days():
+    from config import PAYMENTS_RETENTION_DAYS
+
+    assert PAYMENTS_RETENTION_DAYS == 60
+
+
+def test_purge_payments_deletes_only_finished_ones(monkeypatch):
+    """Ожидающая оплаты заявка не должна исчезнуть: человек ещё может заплатить."""
+    cur = _spy(monkeypatch, [[{"payment_id": 1}, {"payment_id": 2}]])
+
+    removed = models.purge_old_payments(60)
+
+    assert removed == 2
+    sql, params = cur.executed[0]
+    assert "DELETE FROM payments" in sql
+    assert "status IN ('succeeded', 'cancelled', 'failed', 'canceled')" in sql
+    assert "'pending'" not in sql
+    assert params == (60,)
+    assert "COALESCE(paid_at, created_at)" in sql
+
+
+def test_purge_payments_quiet_when_empty(monkeypatch):
+    _spy(monkeypatch, [[]])
+
+    assert models.purge_old_payments(60) == 0
