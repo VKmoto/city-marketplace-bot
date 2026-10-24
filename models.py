@@ -4,6 +4,8 @@ import logging
 import uuid
 from decimal import Decimal
 from typing import Optional
+
+from utils.money import split_amount
 from database import db_cursor
 from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
 
@@ -1462,6 +1464,20 @@ def get_listing_channel_ids(listing_id: int) -> list[int]:
         return [r["channel_id"] for r in cur.fetchall()]
 
 
+def get_published_channel_ids(listing_id: int) -> list[int]:
+    """Каналы, где объявление реально опубликовано (active) — для разнесения платежей."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT channel_id FROM listing_channels
+            WHERE listing_id = %s AND status = 'active'
+            ORDER BY channel_id
+            """,
+            (listing_id,),
+        )
+        return [r["channel_id"] for r in cur.fetchall()]
+
+
 def pause_listing(listing_id: int, reason: Optional[str] = None) -> int:
     """Скрывает объявление из каталога: активные каналы переходят в статус paused.
 
@@ -1809,20 +1825,65 @@ def get_listing_channel_status(listing_id: int, channel_id: int) -> Optional[str
 
 # ==================== Начисления и выплаты владельцам каналов ====================
 
+def distribute_payment_to_channels(payment: dict) -> list[dict]:
+    """Разносит подтверждённый платёж по каналам — из этого считается начисление.
+
+    * размещение (`kind='placement'`): вся сумма в свой канал;
+    * выделение: сумма делится поровну между каналами, где объявление
+      опубликовано (по решению владельца), остаток от деления — последнему.
+
+    Возвращает созданные записи. Идемпотентно: повторный вызов ничего не добавляет.
+    """
+    payment_id = payment["payment_id"]
+    amount = payment.get("amount") or 0
+    if payment.get("channel_id"):
+        channels = [payment["channel_id"]]
+    else:
+        channels = get_published_channel_ids(payment["listing_id"])
+    shares = split_amount(amount, len(channels))
+    created: list[dict] = []
+    for channel_id, share in zip(channels, shares):
+        with db_cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO payment_channels (payment_id, channel_id, amount)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (payment_id, channel_id) DO NOTHING
+                RETURNING payment_channel_id, channel_id, amount
+                """,
+                (payment_id, channel_id, share),
+            )
+            row = cur.fetchone()
+            if row:
+                created.append(row)
+    if channels:
+        logger.info(
+            "Платёж #%s разнесён по каналам: %s",
+            payment_id, ", ".join(f"{c} — {s}" for c, s in zip(channels, shares)),
+        )
+    else:
+        logger.warning(
+            "Платёж #%s (выделение) не разнесён: у объявления %s нет опубликованных каналов",
+            payment_id, payment.get("listing_id"),
+        )
+    return created
+
+
 def list_channel_accruals() -> list[dict]:
     """Начисления по каналам, которые ещё не вошли ни в одну выплату."""
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT p.channel_id,
+            SELECT pc.channel_id,
                    c.title, c.city, c.owner_user_id,
                    COALESCE(c.owner_share_percent, 100) AS owner_share_percent,
-                   COALESCE(SUM(p.amount), 0) AS accrued,
-                   COUNT(*) AS payments_count
-            FROM payments p
-            LEFT JOIN channels c ON c.channel_id = p.channel_id
-            WHERE p.kind = 'placement' AND p.status = 'succeeded' AND p.payout_id IS NULL
-            GROUP BY p.channel_id, c.title, c.city, c.owner_user_id,
+                   COALESCE(SUM(pc.amount), 0) AS accrued,
+                   COUNT(DISTINCT pc.payment_id) AS payments_count
+            FROM payment_channels pc
+            JOIN payments p ON p.payment_id = pc.payment_id
+            LEFT JOIN channels c ON c.channel_id = pc.channel_id
+            WHERE p.status = 'succeeded' AND pc.payout_id IS NULL
+            GROUP BY pc.channel_id, c.title, c.city, c.owner_user_id,
                      c.owner_share_percent
             ORDER BY accrued DESC
             """
@@ -1835,10 +1896,12 @@ def get_channel_accrual(channel_id: int) -> dict:
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT COALESCE(SUM(amount), 0) AS accrued, COUNT(*) AS payments_count
-            FROM payments
-            WHERE kind = 'placement' AND status = 'succeeded'
-              AND payout_id IS NULL AND channel_id = %s
+            SELECT COALESCE(SUM(pc.amount), 0) AS accrued,
+                   COUNT(DISTINCT pc.payment_id) AS payments_count
+            FROM payment_channels pc
+            JOIN payments p ON p.payment_id = pc.payment_id
+            WHERE p.status = 'succeeded' AND pc.payout_id IS NULL
+              AND pc.channel_id = %s
             """,
             (channel_id,),
         )
@@ -1863,19 +1926,21 @@ def set_channel_owner_share(channel_id: int, percent: int) -> None:
 
 
 def create_channel_payout(channel_id: int, percent: int, created_by: Optional[int]) -> Optional[dict]:
-    """Фиксирует выплату: считает сумму, помечает платежи выплаченными.
+    """Фиксирует выплату: считает сумму и помечает начисления выплаченными.
 
-    Возвращает запись о выплате или None, если платить нечего. Идемпотентно по
-    смыслу: в выплату попадают только платежи без payout_id.
+    Помечаем строки `payment_channels`, а не платежи: одно выделение может быть
+    разнесено на несколько каналов, и выплата одному владельцу не должна закрывать
+    начисление другому. Возвращает запись о выплате или None, если платить нечего.
     """
     percent = max(0, min(100, int(percent)))
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT payment_id, amount FROM payments
-            WHERE kind = 'placement' AND status = 'succeeded'
-              AND payout_id IS NULL AND channel_id = %s
-            FOR UPDATE
+            SELECT pc.payment_channel_id, pc.amount
+            FROM payment_channels pc
+            JOIN payments p ON p.payment_id = pc.payment_id
+            WHERE pc.channel_id = %s AND pc.payout_id IS NULL AND p.status = 'succeeded'
+            FOR UPDATE OF pc
             """,
             (channel_id,),
         )
@@ -1884,6 +1949,7 @@ def create_channel_payout(channel_id: int, percent: int, created_by: Optional[in
             return None
         total = sum((row["amount"] for row in rows), Decimal("0"))
         to_pay = (total * Decimal(percent) / Decimal(100)).quantize(Decimal("0.01"))
+        payments_count = _count_payments(cur, channel_id)
         cur.execute(
             """
             INSERT INTO channel_payouts
@@ -1892,19 +1958,33 @@ def create_channel_payout(channel_id: int, percent: int, created_by: Optional[in
             RETURNING payout_id, channel_id, amount, owner_share_percent,
                       payments_count, created_at
             """,
-            (channel_id, to_pay, percent, len(rows), created_by),
+            (channel_id, to_pay, percent, payments_count, created_by),
         )
         payout = cur.fetchone()
         cur.execute(
             """
-            UPDATE payments SET payout_id = %s
-            WHERE channel_id = %s AND kind = 'placement' AND status = 'succeeded'
-              AND payout_id IS NULL
+            UPDATE payment_channels SET payout_id = %s
+            WHERE channel_id = %s AND payout_id IS NULL
             """,
             (payout["payout_id"], channel_id),
         )
         payout["gross"] = total
         return payout
+
+
+def _count_payments(cur, channel_id: int) -> int:
+    """Сколько разных платежей стоит за начислениями канала (для карточки выплаты)."""
+    cur.execute(
+        """
+        SELECT COUNT(DISTINCT pc.payment_id) AS cnt
+        FROM payment_channels pc
+        JOIN payments p ON p.payment_id = pc.payment_id
+        WHERE pc.channel_id = %s AND pc.payout_id IS NULL AND p.status = 'succeeded'
+        """,
+        (channel_id,),
+    )
+    row = cur.fetchone() or {}
+    return int(row.get("cnt") or 0)
 
 
 def list_channel_payouts(channel_id: int, limit: int = 10) -> list[dict]:

@@ -450,7 +450,7 @@ async def _render_placement_prices(
             percent = int(accrual.get("owner_share_percent") or 100)
             total = float(accrual["accrued"])
             text += (
-                f"\n\n💰 Начислено за размещения: {fmt_money(total)}"
+                f"\n\n💰 Начислено за платные размещения и выделения: {fmt_money(total)}"
                 f"\n➡️ К выплате тебе: {fmt_money(total * percent / 100)} ({percent}%)"
             )
     except Exception:

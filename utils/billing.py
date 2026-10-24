@@ -17,6 +17,12 @@ logger = logging.getLogger("bot.billing")
 async def apply_successful_payment(api: MaxAPI, payment: dict) -> str:
     """Включает оплаченную услугу и возвращает текст сообщения продавцу."""
     title = _listing_title(payment)
+    # Сначала учёт: разносим сумму по каналам, чтобы начисление не потерялось,
+    # даже если публикация или подсветка упадут
+    try:
+        models.distribute_payment_to_channels(payment)
+    except Exception:
+        logger.exception("Не удалось разнести платёж #%s по каналам", payment.get("payment_id"))
 
     if (payment.get("kind") or "promotion") == "placement":
         return await _publish_paid_placement(api, payment, title)

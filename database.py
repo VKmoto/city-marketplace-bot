@@ -5,6 +5,7 @@ import time
 import psycopg2
 from psycopg2 import pool, extras
 from config import DATABASE_URL
+from utils.money import split_amount
 
 logger = logging.getLogger("bot.db")
 _pool: pool.ThreadedConnectionPool | None = None
@@ -160,6 +161,20 @@ CREATE TABLE IF NOT EXISTS channel_placement_prices (
     PRIMARY KEY (channel_id, category_id)
 );
 
+-- Разнесение платежа по каналам — единица учёта начислений каналу.
+-- Размещение даёт одну строку (свой канал), выделение делится поровну между
+-- каналами, где объявление опубликовано. Выплата помечает строки, а не платёж:
+-- иначе оплата одного канала закрывала бы начисления другому.
+CREATE TABLE IF NOT EXISTS payment_channels (
+    payment_channel_id SERIAL PRIMARY KEY,
+    payment_id INT REFERENCES payments(payment_id) ON DELETE CASCADE,
+    channel_id BIGINT NOT NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    payout_id INT,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (payment_id, channel_id)
+);
+
 -- Выплаты владельцам каналов: админ перечисляет вручную, бот считает начисления.
 -- payments.payout_id связывает платёж с выплатой, в которую он вошёл.
 CREATE TABLE IF NOT EXISTS channel_payouts (
@@ -187,6 +202,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_external ON payments(external_id);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_placement_prices_channel ON channel_placement_prices(channel_id);
 CREATE INDEX IF NOT EXISTS idx_channel_payouts_channel ON channel_payouts(channel_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_channels_channel ON payment_channels(channel_id, payout_id);
 -- Индекс по listings(is_promoted, promoted_until) создаётся отдельно, ПОСЛЕ миграции:
 -- на существующей базе CREATE TABLE IF NOT EXISTS колонку promoted_until не добавляет,
 -- и индекс по ней в этом блоке упал бы (column "promoted_until" does not exist).
@@ -331,6 +347,76 @@ def init_db() -> None:
 
     _fill_search_text()
     _enable_trigrams()
+    _fill_payment_channels()
+
+
+def _fill_payment_channels() -> None:
+    """Разносит уже подтверждённые платежи по каналам (для старых записей).
+
+    `payment_channels` появилась позже: до неё размещение учитывалось по
+    `payments.channel_id`, а выделение в начисления каналов не попадало вовсе.
+    Здесь добиваем историю, чтобы учёт не показывал неполные суммы.
+    """
+    conn = None
+    try:
+        conn = _pool.getconn()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT p.payment_id, p.listing_id, p.amount, p.kind,
+                       p.channel_id, p.payout_id
+                FROM payments p
+                WHERE p.status = 'succeeded'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM payment_channels pc WHERE pc.payment_id = p.payment_id
+                  )
+                """
+            )
+            rows = cur.fetchall()
+            if not rows:
+                return
+            for row in rows:
+                channels = (
+                    [row["channel_id"]]
+                    if row["channel_id"]
+                    else [r["channel_id"] for r in _published_channels(cur, row["listing_id"])]
+                )
+                shares = split_amount(Decimal(str(row["amount"] or 0)), len(channels))
+                for channel_id, share in zip(channels, shares):
+                    cur.execute(
+                        """
+                        INSERT INTO payment_channels
+                            (payment_id, channel_id, amount, payout_id)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (payment_id, channel_id) DO NOTHING
+                        """,
+                        (row["payment_id"], channel_id, share, row["payout_id"]),
+                    )
+        conn.commit()
+        logger.info("Разнесение старых платежей по каналам: %s записей", len(rows))
+    except Exception:
+        if conn:
+            try:
+                conn.rollback()
+            except psycopg2.Error:
+                logger.exception("Не удалось откатить разноску платежей по каналам")
+        logger.exception("Не удалось разнести старые платежи по каналам")
+    finally:
+        if conn:
+            _pool.putconn(conn)
+
+
+def _published_channels(cur, listing_id) -> list[dict]:
+    """Каналы, где объявление опубликовано (внутри уже открытого курсора)."""
+    cur.execute(
+        """
+        SELECT channel_id FROM listing_channels
+        WHERE listing_id = %s AND status = 'active'
+        ORDER BY channel_id
+        """,
+        (listing_id,),
+    )
+    return cur.fetchall()
 
 
 def _fill_search_text() -> None:
