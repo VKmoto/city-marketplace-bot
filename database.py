@@ -400,6 +400,25 @@ def init_db() -> None:
             cur.execute(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_version VARCHAR(20)"
             )
+            # Редакция документов — отдельно для каждого согласия: галочки должны
+            # ставиться и сниматься независимо (требование владельца), а редакция
+            # у согласия и у оферты может быть разной после обновления документов
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_pd_version VARCHAR(20)"
+            )
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_offer_version VARCHAR(20)"
+            )
+            # Старые отметки: редакция была одна на двоих — переносим её в оба поля
+            cur.execute(
+                """
+                UPDATE users SET
+                    consent_pd_version = COALESCE(consent_pd_version, consent_version),
+                    consent_offer_version = COALESCE(consent_offer_version, consent_version)
+                WHERE consent_version IS NOT NULL
+                  AND (consent_pd_version IS NULL OR consent_offer_version IS NULL)
+                """
+            )
             # Отметка об удалении персональных данных по требованию субъекта
             cur.execute(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP"

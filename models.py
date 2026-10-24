@@ -41,15 +41,18 @@ def set_user_consent(user_id: int, kind: str, version: str) -> None:
     и отметки в БД две: дата и время каждого нажатия — доказательство получения.
     """
     column = "consent_pd_at" if kind == "pd" else "consent_offer_at"
+    version_column = "consent_pd_version" if kind == "pd" else "consent_offer_version"
     with db_cursor() as cur:
         cur.execute(
             f"""
-            INSERT INTO users (user_id, {column}, consent_version)
-            VALUES (%s, NOW(), %s)
+            INSERT INTO users (user_id, {column}, {version_column}, consent_version)
+            VALUES (%s, NOW(), %s, %s)
             ON CONFLICT (user_id) DO UPDATE
-                SET {column} = NOW(), consent_version = EXCLUDED.consent_version
+                SET {column} = NOW(),
+                    {version_column} = EXCLUDED.{version_column},
+                    consent_version = EXCLUDED.consent_version
             """,
-            (user_id, version),
+            (user_id, version, version),
         )
 
 
@@ -57,23 +60,27 @@ def clear_user_consent(user_id: int, kind: str) -> None:
     """Снимает отметку согласия — человек снял галочку, то есть отозвал согласие.
 
     Отзыв обязателен по закону (ч. 2 ст. 9 152-ФЗ), поэтому галочка должна сниматься
-    так же просто, как ставится.
+    так же просто, как ставится, и в любой момент, пока человек на первом экране.
+    Редакция снимается вместе с отметкой: иначе после повторной постановки галочки
+    осталась бы старая редакция.
     """
     column = "consent_pd_at" if kind == "pd" else "consent_offer_at"
+    version_column = "consent_pd_version" if kind == "pd" else "consent_offer_version"
     with db_cursor() as cur:
         cur.execute(
-            f"UPDATE users SET {column} = NULL WHERE user_id = %s",
+            f"UPDATE users SET {column} = NULL, {version_column} = NULL WHERE user_id = %s",
             (user_id,),
         )
 
 
 def get_user_consents(user_id: int) -> dict:
-    """Что уже принято: даты согласия на ПДн и оферты, редакция, отметка удаления."""
+    """Что уже принято: даты и редакции согласия на ПДн и оферты, отметка удаления."""
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT consent_pd_at, consent_offer_at, consent_version, deleted_at,
-                   username
+            SELECT consent_pd_at, consent_offer_at,
+                   consent_version, consent_pd_version, consent_offer_version,
+                   deleted_at, username
             FROM users WHERE user_id = %s
             """,
             (user_id,),
@@ -82,12 +89,21 @@ def get_user_consents(user_id: int) -> dict:
 
 
 def has_full_consent(user_id: int, version: str) -> bool:
-    """Можно ли пускать человека в бот: нужны оба действия и актуальная редакция."""
+    """Можно ли пускать человека в бот: нужны оба действия и актуальная редакция.
+
+    Редакция проверяется для каждой отметки отдельно: согласие и оферта — два разных
+    действия, и одно из них могло быть подтверждено раньше обновления документов.
+    """
     row = get_user_consents(user_id)
+    pd_version = str(row.get("consent_pd_version") or row.get("consent_version") or "")
+    offer_version = str(
+        row.get("consent_offer_version") or row.get("consent_version") or ""
+    )
     return bool(
         row.get("consent_pd_at")
         and row.get("consent_offer_at")
-        and str(row.get("consent_version") or "") >= version
+        and pd_version >= version
+        and offer_version >= version
     )
 
 

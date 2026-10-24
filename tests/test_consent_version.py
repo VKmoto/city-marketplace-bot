@@ -89,7 +89,7 @@ def test_gate_without_outdated_has_no_note(monkeypatch, fake_redis):
 
 
 def test_checkbox_marks_consent_when_version_outdated(monkeypatch, fake_redis):
-    """Нажатие по пустому квадрату должно подтверждать, а не снимать отметку."""
+    """Нажатие по пустому квадрату подтверждает новую редакцию этого пункта."""
     monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents("2026-10-24"))
     written = []
     monkeypatch.setattr(menu, "set_user_consent",
@@ -104,8 +104,8 @@ def test_checkbox_marks_consent_when_version_outdated(monkeypatch, fake_redis):
     _run(menu.on_consent_callback(UID, api, "m-3", "consent:pd"))
 
     assert written == [("pd", menu.LEGAL_VERSION)]
-    # Вторая отметка от прежней редакции становится недействительной
-    assert cleared == ["offer"]
+    # Вторую галочку не трогаем: согласие и оферта независимы
+    assert cleared == []
     labels = _labels(api.update_message.await_args.kwargs["attachments"][0])
     assert any(label.startswith("☑️ Согласие") for label in labels)
     assert any(label.startswith("⬜ Условия") for label in labels)
@@ -128,17 +128,19 @@ def test_checkbox_unchecks_only_actual_consent(monkeypatch, fake_redis):
 
 def test_next_after_both_actions_lets_in(monkeypatch, fake_redis):
     """После повторного подтверждения обеих отметок «Далее» пускает в меню."""
-    state = {"version": "2026-10-24", "pd": True, "offer": True}
+    state = {"pd_version": "2026-10-24", "offer_version": "2026-10-24",
+             "pd": True, "offer": True}
 
     def consents(uid):
         return {
             "consent_pd_at": "x" if state["pd"] else None,
             "consent_offer_at": "x" if state["offer"] else None,
-            "consent_version": state["version"],
+            "consent_pd_version": state["pd_version"],
+            "consent_offer_version": state["offer_version"],
         }
 
     def set_consent(uid, kind, version):
-        state["version"] = version
+        state[f"{kind}_version"] = version
         state[kind] = True
 
     monkeypatch.setattr(menu, "get_user_consents", consents)
@@ -147,16 +149,51 @@ def test_next_after_both_actions_lets_in(monkeypatch, fake_redis):
                         lambda uid, kind: state.__setitem__(kind, False))
     monkeypatch.setattr(menu, "has_full_consent",
                         lambda uid, version: state["pd"] and state["offer"]
-                        and state["version"] >= version)
+                        and state["pd_version"] >= version
+                        and state["offer_version"] >= version)
     api = AsyncMock()
     api.send_message.return_value = {"message": {"body": {"mid": "m-5"}}}
+    api.update_message.return_value = True
     fsm.clear(UID)
 
     _run(menu.on_consent_callback(UID, api, "m-5", "consent:pd"))
     _run(menu.on_consent_callback(UID, api, "m-5", "consent:offer"))
-    _run(menu.on_consent_callback(UID, api, "m-5", "consent:done"))
 
     assert menu.has_consent(UID) is True
+
+
+def test_checkbox_can_be_toggled_any_number_of_times(monkeypatch, fake_redis):
+    """Требование владельца: галочка ставится и снимается сколько угодно раз."""
+    state = {"pd": False}
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: {
+        "consent_pd_at": "x" if state["pd"] else None,
+        "consent_pd_version": menu.LEGAL_VERSION if state["pd"] else None,
+        "consent_offer_at": None,
+        "consent_offer_version": None,
+    })
+    monkeypatch.setattr(menu, "set_user_consent",
+                        lambda uid, kind, version: state.__setitem__("pd", True))
+    monkeypatch.setattr(menu, "clear_user_consent",
+                        lambda uid, kind: state.__setitem__("pd", False))
+    api = AsyncMock()
+    api.update_message.return_value = True
+    fsm.clear(UID)
+
+    labels = []
+    for _ in range(3):  # поставить, снять, поставить
+        _run(menu.on_consent_callback(UID, api, "m-6", "consent:pd"))
+        labels.append(_labels(api.update_message.await_args.kwargs["attachments"][0]))
+
+    def box(label_list):
+        return next(
+            t for t in label_list
+            if t.startswith("⬜ Согласие") or t.startswith("☑️ Согласие")
+        )
+
+    assert box(labels[0]).startswith("☑️")
+    assert box(labels[1]).startswith("⬜")
+    assert box(labels[2]).startswith("☑️")
+    assert state["pd"] is True
 
 
 def test_save_failure_is_reported(monkeypatch, fake_redis):

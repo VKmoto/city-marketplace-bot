@@ -60,20 +60,24 @@ def legal_base_url() -> str:
 def consent_state(user_id: int) -> tuple[bool, bool, bool]:
     """(согласие на ПДн, оферта, отметки устарели) — с учётом редакции документов.
 
-    Галочка в первом экране показывает **действующее** согласие, а не факт нажатия
-    когда-то: после смены редакции старые отметки не действуют, и человек должен
-    видеть пустые квадраты, а не «всё уже отмечено, но дальше не пускает».
+    Галочка показывает **действующее** согласие: после смены редакции старые отметки
+    не действуют, и человек видит пустой квадрат. Редакция проверяется по каждому
+    пункту отдельно — согласие и оферта это два разных действия.
     """
     try:
         consents = get_user_consents(user_id) or {}
     except Exception:
         logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
         consents = {}
-    version_ok = str(consents.get("consent_version") or "") >= LEGAL_VERSION
-    pd_done = bool(consents.get("consent_pd_at")) and version_ok
-    offer_done = bool(consents.get("consent_offer_at")) and version_ok
-    has_any = bool(consents.get("consent_pd_at")) or bool(consents.get("consent_offer_at"))
-    outdated = has_any and not version_ok
+    legacy = str(consents.get("consent_version") or "")
+    pd_version = str(consents.get("consent_pd_version") or legacy)
+    offer_version = str(consents.get("consent_offer_version") or legacy)
+    pd_done = bool(consents.get("consent_pd_at")) and pd_version >= LEGAL_VERSION
+    offer_done = bool(consents.get("consent_offer_at")) and offer_version >= LEGAL_VERSION
+    outdated = (
+        (bool(consents.get("consent_pd_at")) and not pd_done)
+        or (bool(consents.get("consent_offer_at")) and not offer_done)
+    )
     return pd_done, offer_done, outdated
 
 
@@ -142,6 +146,9 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
             return False
 
     if action == "pd":
+        # Галочка — обычный переключатель: ставится и снимается в любой момент,
+        # сколько угодно раз, пока человек на этом экране. Вторую галочку не трогаем:
+        # согласие и оферта — независимые действия.
         if pd_done:
             if not _save("pd", False):
                 await notify.send_warning(
@@ -161,16 +168,9 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
                 return
             logger.info("Согласие на обработку ПДн получено: %s (%s)", user_id, LEGAL_VERSION)
             pd_done = True
-            if outdated:
-                # Редакция одна на обе отметки: чтобы не получилось «согласие новое,
-                # а оферта от прежней редакции», вторую отметку просим заново
-                _save("offer", False)
-                offer_done = False
-                outdated = True
-            else:
-                outdated = False
         await show_consent_gate(
-            user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done, outdated=outdated
+            user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done,
+            outdated=outdated and not pd_done,
         )
         return
 
@@ -194,15 +194,9 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
                 return
             logger.info("Оферта принята: %s (%s)", user_id, LEGAL_VERSION)
             offer_done = True
-            if outdated:
-                # См. ветку «pd»: вторая отметка должна быть от той же редакции
-                _save("pd", False)
-                pd_done = False
-            else:
-                outdated = False
         await show_consent_gate(
             user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done,
-            outdated=outdated,
+            outdated=outdated and not offer_done,
         )
         return
 
