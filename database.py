@@ -11,6 +11,62 @@ from utils.money import split_amount
 logger = logging.getLogger("bot.db")
 _pool: pool.ThreadedConnectionPool | None = None
 
+# Доступность базы. Когда Postgres недоступен (SSL EOF, рестарт, простой у хостера),
+# каждый обработчик падал на таймауте, а пользователь видел прыжки между экранами:
+# согласие вместо меню, «галочки не ставятся» и т. п. Поэтому ошибку соединения
+# запоминаем и следующие запросы коротко отклоняем, а бот отвечает одной понятной
+# плашкой «сервис недоступен» вместо навигации наугад.
+DB_COOLDOWN_SECONDS = 15
+_db_down_until = 0.0
+_db_down_since: float | None = None
+_db_last_error = ""
+
+
+class DBUnavailable(RuntimeError):
+    """База временно недоступна: запрос даже не пытались выполнить."""
+
+
+def mark_db_unavailable(exc=None) -> None:
+    """Запоминает сбой соединения: ближайшие N секунд базу не трогаем."""
+    global _db_down_until, _db_down_since, _db_last_error
+    now = time.monotonic()
+    if _db_down_since is None:
+        _db_down_since = now
+        logger.error("База недоступна: %s", exc or "нет соединения")
+    _db_down_until = now + DB_COOLDOWN_SECONDS
+    if exc:
+        _db_last_error = str(exc)[:300]
+
+
+def mark_db_available() -> None:
+    """Сбрасывает отметку о недоступности: запрос прошёл."""
+    global _db_down_until, _db_down_since, _db_last_error
+    if _db_down_since is not None:
+        logger.info("База снова доступна (была недоступна %.0f с)",
+                    time.monotonic() - _db_down_since)
+    _db_down_until = 0.0
+    _db_down_since = None
+    _db_last_error = ""
+
+
+def db_available() -> bool:
+    """Можно ли сейчас обращаться к базе (после сбоя — с паузой)."""
+    if _db_down_since is None:
+        return True
+    if time.monotonic() >= _db_down_until:
+        return True
+    return False
+
+
+def db_down_since() -> float | None:
+    """Монотонное время начала текущего сбоя (или None)."""
+    return _db_down_since
+
+
+def db_last_error() -> str:
+    """Текст последней ошибки соединения — для диагностики в логе и админке."""
+    return _db_last_error
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     user_id BIGINT PRIMARY KEY,
@@ -586,15 +642,26 @@ def _enable_trigrams() -> None:
 
 
 def get_conn():
-    """Возвращает живое соединение из пула."""
+    """Возвращает живое соединение из пула.
+
+    Если база недавно отвечала ошибкой соединения, сразу бросаем `DBUnavailable`:
+    иначе каждый пользователь ждёт таймаут и получает «телепорт» между экранами.
+    """
+    if not db_available():
+        raise DBUnavailable("база данных недоступна")
     if _pool is None:
         raise RuntimeError("Пул соединений не инициализирован. Вызовите init_db().")
-    conn = _pool.getconn()
-    if conn.closed:
-        # Соединение закрыто сервером (рестарт БД, простой) — заменяем на новое.
-        _pool.putconn(conn, close=True)
+    try:
         conn = _pool.getconn()
-    return conn
+        if conn.closed:
+            # Соединение закрыто сервером (рестарт БД, простой) — заменяем на новое.
+            _pool.putconn(conn, close=True)
+            conn = _pool.getconn()
+        mark_db_available()
+        return conn
+    except psycopg2.OperationalError as exc:
+        mark_db_unavailable(exc)
+        raise
 
 
 def release_conn(conn, broken: bool = False) -> None:
@@ -623,6 +690,13 @@ class db_cursor:
             if exc_type is None:
                 try:
                     self.conn.commit()
+                    mark_db_available()
+                except psycopg2.OperationalError as exc:
+                    # Соединение разорвалось посреди работы (SSL EOF, рестарт БД)
+                    broken = True
+                    mark_db_unavailable(exc)
+                    logger.exception("Не удалось зафиксировать транзакцию")
+                    raise
                 except psycopg2.Error:
                     broken = True
                     logger.exception("Не удалось зафиксировать транзакцию")

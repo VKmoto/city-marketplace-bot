@@ -2,7 +2,8 @@
 import logging
 from importlib import import_module
 
-from utils import fsm
+from config import ADMIN_USER_ID
+from utils import db_guard, fsm
 from utils.fsm import S
 from models import upsert_user
 
@@ -84,6 +85,13 @@ async def handle_callback(callback: dict, api) -> None:
     if not user_id:
         return
 
+    # База недоступна — не навигируем вообще. Иначе человек «телепортируется»:
+    # проверка согласия не читает данные и показывает первый экран, кнопки
+    # не срабатывают, и выглядит это как поломка логики, а не авария хостера.
+    if not db_guard.db_ready():
+        await db_guard.notify_unavailable(api, user_id, ADMIN_USER_ID)
+        return
+
     _safe_upsert_user(user_id, user)
 
     # Без согласия на обработку ПДн и принятия оферты в бот не пускаем
@@ -150,16 +158,19 @@ async def handle_message(message: dict, api) -> None:
     """Текст или медиа от пользователя: эфемерные сообщения чистим и здесь."""
     sender = message.get("sender") or {}
     user_id = sender.get("user_id")
-    if user_id:
-        try:
-            from handlers import menu
-            await menu.cleanup_service_messages(api, user_id)
-        except Exception:
-            logger.exception("Не удалось убрать сервисные сообщения")
-    sender = message.get("sender") or {}
-    user_id = sender.get("user_id")
     if not user_id:
         return
+
+    # База недоступна — отвечаем одной плашкой, сценарии не запускаем
+    if not db_guard.db_ready():
+        await db_guard.notify_unavailable(api, user_id, ADMIN_USER_ID)
+        return
+
+    try:
+        from handlers import menu
+        await menu.cleanup_service_messages(api, user_id)
+    except Exception:
+        logger.exception("Не удалось убрать сервисные сообщения")
 
     _safe_upsert_user(user_id, sender)
 

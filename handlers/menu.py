@@ -45,9 +45,36 @@ CONSENT_TEXT = (
 )
 
 
+CONSENT_OUTDATED_NOTE = (
+    "⚠️ Документы обновились (редакция {version}). Подтвердите согласие и условия "
+    "оферты заново — старые отметки относятся к прежней редакции и не действуют.\n"
+    "Доступ к боту вернётся сразу после подтверждения.\n\n"
+)
+
+
 def legal_base_url() -> str:
     """Базовый адрес страниц с документами (тот же домен, что и вебхук)."""
     return (WEBHOOK_URL or "").rstrip("/")
+
+
+def consent_state(user_id: int) -> tuple[bool, bool, bool]:
+    """(согласие на ПДн, оферта, отметки устарели) — с учётом редакции документов.
+
+    Галочка в первом экране показывает **действующее** согласие, а не факт нажатия
+    когда-то: после смены редакции старые отметки не действуют, и человек должен
+    видеть пустые квадраты, а не «всё уже отмечено, но дальше не пускает».
+    """
+    try:
+        consents = get_user_consents(user_id) or {}
+    except Exception:
+        logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
+        consents = {}
+    version_ok = str(consents.get("consent_version") or "") >= LEGAL_VERSION
+    pd_done = bool(consents.get("consent_pd_at")) and version_ok
+    offer_done = bool(consents.get("consent_offer_at")) and version_ok
+    has_any = bool(consents.get("consent_pd_at")) or bool(consents.get("consent_offer_at"))
+    outdated = has_any and not version_ok
+    return pd_done, offer_done, outdated
 
 
 async def show_consent_gate(
@@ -56,22 +83,20 @@ async def show_consent_gate(
     msg_id: Optional[str] = None,
     pd_done: Optional[bool] = None,
     offer_done: Optional[bool] = None,
+    outdated: Optional[bool] = None,
 ) -> None:
     """Первый экран бота: согласие на ПДн и принятие оферты — разными действиями.
 
     `pd_done`/`offer_done` можно передать готовыми: после нажатия состояние известно,
     и лишний запрос в БД только замедляет отклик кнопки.
     """
-    if pd_done is None or offer_done is None:
-        try:
-            consents = get_user_consents(user_id) or {}
-        except Exception:
-            logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
-            consents = {}
-        pd_done = bool(consents.get("consent_pd_at"))
-        offer_done = bool(consents.get("consent_offer_at"))
+    if pd_done is None or offer_done is None or outdated is None:
+        pd_done, offer_done, outdated = consent_state(user_id)
+    text = CONSENT_TEXT
+    if outdated:
+        text = CONSENT_OUTDATED_NOTE.format(version=LEGAL_VERSION.replace("-", ".")) + text
     await render(
-        user_id, api, msg_id, CONSENT_TEXT,
+        user_id, api, msg_id, text,
         kb_consent(pd_done, offer_done, legal_base_url()),
     )
 
@@ -99,36 +124,86 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     from utils import notify
 
     action = payload.split(":", 1)[-1]
-    try:
-        consents = get_user_consents(user_id) or {}
-    except Exception:
-        logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
-        consents = {}
-    pd_done = bool(consents.get("consent_pd_at"))
-    offer_done = bool(consents.get("consent_offer_at"))
+    pd_done, offer_done, outdated = consent_state(user_id)
+
+    def _save(kind: str, value: bool) -> bool:
+        """Пишет отметку и говорит человеку, если база не приняла.
+
+        Молчащий сбой выглядит как «галочка не ставится» — лучше явное сообщение.
+        """
+        try:
+            if value:
+                set_user_consent(user_id, kind, LEGAL_VERSION)
+            else:
+                clear_user_consent(user_id, kind)
+            return True
+        except Exception:
+            logger.exception("Не удалось сохранить согласие %s (%s)", user_id, kind)
+            return False
 
     if action == "pd":
         if pd_done:
-            clear_user_consent(user_id, "pd")
+            if not _save("pd", False):
+                await notify.send_warning(
+                    api, user_id,
+                    "⚠️ Не удалось снять отметку: база не ответила. Попробуйте ещё раз.",
+                )
+                return
             logger.info("Согласие на обработку ПДн отозвано: %s", user_id)
             pd_done = False
         else:
-            set_user_consent(user_id, "pd", LEGAL_VERSION)
+            if not _save("pd", True):
+                await notify.send_warning(
+                    api, user_id,
+                    "⚠️ Не удалось сохранить согласие: база не ответила. "
+                    "Попробуйте нажать ещё раз.",
+                )
+                return
             logger.info("Согласие на обработку ПДн получено: %s (%s)", user_id, LEGAL_VERSION)
             pd_done = True
-        await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
+            if outdated:
+                # Редакция одна на обе отметки: чтобы не получилось «согласие новое,
+                # а оферта от прежней редакции», вторую отметку просим заново
+                _save("offer", False)
+                offer_done = False
+                outdated = True
+            else:
+                outdated = False
+        await show_consent_gate(
+            user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done, outdated=outdated
+        )
         return
 
     if action == "offer":
         if offer_done:
-            clear_user_consent(user_id, "offer")
+            if not _save("offer", False):
+                await notify.send_warning(
+                    api, user_id,
+                    "⚠️ Не удалось снять отметку: база не ответила. Попробуйте ещё раз.",
+                )
+                return
             logger.info("Принятие оферты отозвано: %s", user_id)
             offer_done = False
         else:
-            set_user_consent(user_id, "offer", LEGAL_VERSION)
+            if not _save("offer", True):
+                await notify.send_warning(
+                    api, user_id,
+                    "⚠️ Не удалось сохранить отметку об оферте: база не ответила. "
+                    "Попробуйте нажать ещё раз.",
+                )
+                return
             logger.info("Оферта принята: %s (%s)", user_id, LEGAL_VERSION)
             offer_done = True
-        await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
+            if outdated:
+                # См. ветку «pd»: вторая отметка должна быть от той же редакции
+                _save("pd", False)
+                pd_done = False
+            else:
+                outdated = False
+        await show_consent_gate(
+            user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done,
+            outdated=outdated,
+        )
         return
 
     if action == "done":
@@ -137,7 +212,10 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
                 api, user_id,
                 "Нужны оба подтверждения: согласие на обработку данных и принятие оферты.",
             )
-            await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
+            await show_consent_gate(
+                user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done,
+                outdated=outdated,
+            )
             return
         await send_main_menu(user_id, api, GREETING, reset=True)
 
