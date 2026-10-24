@@ -31,6 +31,128 @@ def get_user(user_id: int) -> Optional[dict]:
         return cur.fetchone()
 
 
+# ==================== Согласие на обработку ПДн и удаление данных ====================
+
+def set_user_consent(user_id: int, kind: str, version: str) -> None:
+    """Фиксирует согласие: `kind='pd'` — обработка ПДн, `kind='offer'` — оферта.
+
+    Это два разных действия (требование ч. 1 ст. 9 152-ФЗ с 01.09.2025), поэтому
+    и отметки в БД две: дата и время каждого нажатия — доказательство получения.
+    """
+    column = "consent_pd_at" if kind == "pd" else "consent_offer_at"
+    with db_cursor() as cur:
+        cur.execute(
+            f"""
+            INSERT INTO users (user_id, {column}, consent_version)
+            VALUES (%s, NOW(), %s)
+            ON CONFLICT (user_id) DO UPDATE
+                SET {column} = NOW(), consent_version = EXCLUDED.consent_version
+            """,
+            (user_id, version),
+        )
+
+
+def get_user_consents(user_id: int) -> dict:
+    """Что уже принято: даты согласия на ПДн и оферты, редакция, отметка удаления."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT consent_pd_at, consent_offer_at, consent_version, deleted_at,
+                   username
+            FROM users WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+        return cur.fetchone() or {}
+
+
+def has_full_consent(user_id: int, version: str) -> bool:
+    """Можно ли пускать человека в бот: нужны оба действия и актуальная редакция."""
+    row = get_user_consents(user_id)
+    return bool(
+        row.get("consent_pd_at")
+        and row.get("consent_offer_at")
+        and str(row.get("consent_version") or "") >= version
+    )
+
+
+def delete_user_data(user_id: int) -> dict:
+    """Удаляет персональные данные пользователя по его требованию.
+
+    Уничтожаются: ник и ссылка на профиль, содержание объявлений и фото, переписка
+    с ботом, отметки о согласии. Остаются только технический идентификатор, отметка
+    об удалении и блокировка (если была) — чтобы нельзя было обойти запрет на
+    повторное размещение; это описано в Политике (п. 9.3).
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM messages
+            WHERE sender_id = %s
+               OR dialog_id IN (
+                    SELECT dialog_id FROM dialogs
+                    WHERE buyer_id = %s OR seller_id = %s
+               )
+            """,
+            (user_id, user_id, user_id),
+        )
+        deleted_messages = cur.rowcount or 0
+        cur.execute(
+            "DELETE FROM dialogs WHERE buyer_id = %s OR seller_id = %s",
+            (user_id, user_id),
+        )
+        deleted_dialogs = cur.rowcount or 0
+        cur.execute(
+            """
+            DELETE FROM listing_photos
+            WHERE listing_id IN (SELECT listing_id FROM listings WHERE seller_id = %s)
+            """,
+            (user_id,),
+        )
+        deleted_photos = cur.rowcount or 0
+        cur.execute(
+            """
+            UPDATE listings
+            SET status = 'deleted', title = '[удалено]', description = NULL,
+                contact_info = '', search_text = NULL, is_promoted = FALSE,
+                promoted_until = NULL
+            WHERE seller_id = %s AND status <> 'deleted'
+            """,
+            (user_id,),
+        )
+        deleted_listings = cur.rowcount or 0
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'deleted', message_id = NULL
+            WHERE listing_id IN (SELECT listing_id FROM listings WHERE seller_id = %s)
+            """,
+            (user_id,),
+        )
+        cur.execute(
+            "UPDATE reports SET comment = NULL WHERE reporter_id = %s", (user_id,)
+        )
+        cur.execute(
+            """
+            UPDATE users
+            SET username = NULL, profile_link = NULL, consent_pd_at = NULL,
+                consent_offer_at = NULL, deleted_at = NOW()
+            WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+    logger.info(
+        "Удалены персональные данные пользователя %s: объявлений %s, фото %s, "
+        "диалогов %s, сообщений %s",
+        user_id, deleted_listings, deleted_photos, deleted_dialogs, deleted_messages,
+    )
+    return {
+        "listings": deleted_listings,
+        "photos": deleted_photos,
+        "dialogs": deleted_dialogs,
+        "messages": deleted_messages,
+    }
+
+
 def list_recent_users(limit: int = 10) -> list[dict]:
     """Последние подключившиеся: кто первым написал боту.
 

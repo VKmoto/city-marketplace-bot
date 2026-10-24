@@ -13,20 +13,27 @@ def _cap(items, service_rows: int = 2, per_row: int = 1):
     return items[:max_items]
 
 
-def inline_kb(rows: list[list[tuple[str, str]]]) -> dict:
+def inline_kb(rows: list) -> dict:
     """
     rows = [
         [("Текст кнопки", "callback_payload"), ...],
-        ...
+        [[{...готовая кнопка-ссылка...}], ...],
     ]
     Возвращает объект для поля attachments (inline_keyboard).
+
+    Элемент ряда — либо пара (текст, payload), либо готовый словарь кнопки: ссылки
+    в MAX задаются полем `url`, и через пару их не выразить.
     """
     buttons = []
     for row in rows:
-        buttons.append([
-            {"type": "callback", "text": text, "payload": payload}
-            for text, payload in row
-        ])
+        row_buttons = []
+        for item in row:
+            if isinstance(item, dict):
+                row_buttons.append(item)
+                continue
+            text, payload = item
+            row_buttons.append({"type": "callback", "text": text, "payload": payload})
+        buttons.append(row_buttons)
     return {
         "type": "inline_keyboard",
         "payload": {"buttons": buttons},
@@ -527,16 +534,45 @@ def kb_report_card(listing_id: int, seller_id: int) -> dict:
     ])
 
 
-def kb_user_card(user_id: int, is_blocked: bool) -> dict:
+def kb_consent(pd_done: bool, offer_done: bool, base_url: str) -> dict:
+    """Первый экран: два отдельных согласия и ссылки на документы.
+
+    С 01.09.2025 согласие нельзя получать одним действием вместе с акцептом оферты
+    (ч. 1 ст. 9 152-ФЗ), поэтому кнопки разные, а «Далее» работает только когда
+    нажаты обе.
+    """
+    base = (base_url or "").rstrip("/")
+    rows: list[list] = []
+    if base:
+        rows.append([{"type": "link", "text": "📄 Политика обработки данных",
+                      "url": f"{base}/legal/privacy"}])
+        rows.append([{"type": "link", "text": "📄 Согласие на обработку ПДн",
+                      "url": f"{base}/legal/consent"}])
+        rows.append([{"type": "link", "text": "📄 Договор-оферта",
+                      "url": f"{base}/legal/offer"}])
+    pd_label = ("☑️ Согласие на обработку ПДн получено" if pd_done
+                else "⬜ Согласен на обработку ПДн")
+    offer_label = ("☑️ Условия оферты приняты" if offer_done
+                   else "⬜ Принимаю условия оферты")
+    rows.append([(pd_label, "consent:pd")])
+    rows.append([(offer_label, "consent:offer")])
+    ready = pd_done and offer_done
+    rows.append([("➡️ Далее" if ready else "➡️ Далее (нужны оба пункта)", "consent:done")])
+    return inline_kb(rows)
+
+
+def kb_user_card(user_id: int, is_blocked: bool, deleted: bool = False) -> dict:
     action = (
         ("✅ Разблокировать", f"admin_user_unblock:{user_id}")
         if is_blocked
         else ("🚫 Заблокировать", f"admin_user_block:{user_id}")
     )
-    return inline_kb([
-        [action],
-        [("⬅️  В меню", "admin_menu")],
-    ])
+    rows: list[list[tuple[str, str]]] = [[action]]
+    if not deleted:
+        # Удаление персональных данных по требованию субъекта (152-ФЗ, ст. 17, 21)
+        rows.append([("🗑 Удалить персональные данные", f"admin_user_forget:{user_id}")])
+    rows.append([("⬅️  В меню", "admin_menu")])
+    return inline_kb(rows)
 
 
 def kb_moderators_admin(mods: list[dict]) -> dict:

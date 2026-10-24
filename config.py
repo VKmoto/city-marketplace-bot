@@ -129,6 +129,10 @@ PROMOTION_PRICES = {
 }
 # Платёжный провайдер. Пока реквизитов нет, работает ручное подтверждение админом.
 PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa | yoomoney
+
+# Редакция юридических документов (Политика, Согласие, Оферта). Меняется при
+# публикации новой редакции: бот заново попросит согласие у тех, кто принял старую.
+LEGAL_VERSION = os.getenv("LEGAL_VERSION", "2026-10-24").strip() or "2026-10-24"
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании

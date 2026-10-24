@@ -11,10 +11,17 @@ import logging
 import re
 from typing import Optional
 
-from config import ADMIN_USER_ID
+from config import ADMIN_USER_ID, LEGAL_VERSION, WEBHOOK_URL
 from max_api import MaxAPI
-from models import get_channel, is_admin, user_is_moderator
-from keyboards import kb_main_menu
+from models import (
+    get_channel,
+    get_user_consents,
+    has_full_consent,
+    is_admin,
+    set_user_consent,
+    user_is_moderator,
+)
+from keyboards import kb_consent, kb_main_menu
 from utils import fsm
 from utils.common import extract_message_id, render, replace_screen, send_new
 from utils.fsm import S
@@ -25,6 +32,84 @@ GREETING = "👋  Привет! Я бот городской барахолки.
 MENU_PROMPT = "Выбери раздел:"
 # Команды, которые всегда возвращают в меню и сбрасывают текущий сценарий
 MENU_COMMANDS = {"start", "menu", "меню", "начать", "старт", "привет", "hi", "hello"}
+
+CONSENT_TEXT = (
+    "👋 Привет! Это бот городской барахолки в MAX.\n\n"
+    "Чтобы им пользоваться, нужно два отдельных подтверждения:\n"
+    "1) согласие на обработку персональных данных;\n"
+    "2) принятие условий договора-оферты.\n\n"
+    "Документы открываются по кнопкам ниже. Без согласия на обработку данных бот "
+    "не сможет показать ваши объявления покупателям и передать им контакт для связи."
+)
+
+
+def legal_base_url() -> str:
+    """Базовый адрес страниц с документами (тот же домен, что и вебхук)."""
+    return (WEBHOOK_URL or "").rstrip("/")
+
+
+async def show_consent_gate(
+    user_id: int, api: MaxAPI, msg_id: Optional[str] = None
+) -> None:
+    """Первый экран бота: согласие на ПДн и принятие оферты — разными действиями."""
+    try:
+        consents = get_user_consents(user_id) or {}
+    except Exception:
+        logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
+        consents = {}
+    pd_done = bool(consents.get("consent_pd_at"))
+    offer_done = bool(consents.get("consent_offer_at"))
+    await render(
+        user_id, api, msg_id, CONSENT_TEXT,
+        kb_consent(pd_done, offer_done, legal_base_url()),
+    )
+
+
+def has_consent(user_id: int) -> bool:
+    """Пускаем в бот только после обоих действий. Сбой БД не должен запирать бота."""
+    try:
+        return has_full_consent(user_id, LEGAL_VERSION)
+    except Exception:
+        logger.exception("Не удалось проверить согласие пользователя %s", user_id)
+        return True
+
+
+async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], payload: str) -> None:
+    """Обрабатывает нажатия первого экрана: согласие, оферта, «Далее»."""
+    from utils import notify
+
+    action = payload.split(":", 1)[-1]
+    try:
+        consents = get_user_consents(user_id) or {}
+    except Exception:
+        logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
+        consents = {}
+    pd_done = bool(consents.get("consent_pd_at"))
+    offer_done = bool(consents.get("consent_offer_at"))
+
+    if action == "pd":
+        if not pd_done:
+            set_user_consent(user_id, "pd", LEGAL_VERSION)
+            logger.info("Согласие на обработку ПДн получено: %s (%s)", user_id, LEGAL_VERSION)
+        await show_consent_gate(user_id, api, msg_id)
+        return
+
+    if action == "offer":
+        if not offer_done:
+            set_user_consent(user_id, "offer", LEGAL_VERSION)
+            logger.info("Оферта принята: %s (%s)", user_id, LEGAL_VERSION)
+        await show_consent_gate(user_id, api, msg_id)
+        return
+
+    if action == "done":
+        if not (pd_done and offer_done):
+            await notify.send_warning(
+                api, user_id,
+                "Нужны оба подтверждения: согласие на обработку данных и принятие оферты.",
+            )
+            await show_consent_gate(user_id, api, msg_id)
+            return
+        await send_main_menu(user_id, api, GREETING, reset=True)
 
 
 def _roles(user_id: int) -> tuple[bool, bool]:
@@ -133,11 +218,21 @@ async def on_bot_started(update: dict, api: MaxAPI) -> None:
         return
 
     payload = str(update.get("payload") or update.get("start_payload") or "")
-    target = _start_payload_target(payload)
-    # Пришли из шапки канала — запоминаем, куда вернуть человека кнопкой в меню
     channel_id = _channel_from_payload(payload)
     if channel_id:
         fsm.update_data(user_id, from_channel_id=channel_id)
+
+    # Первый вход: пока документы и просим два отдельных подтверждения.
+    # Ссылки из канала (report/similar) тоже ждут согласия — иначе мы обрабатывали бы
+    # данные человека, который ещё ничего не подтвердил.
+    if not has_consent(user_id):
+        await replace_screen(user_id, api, CONSENT_TEXT,
+                             kb_consent(False, False, legal_base_url()), reset=True)
+        if channel_id:
+            fsm.update_data(user_id, from_channel_id=channel_id)
+        return
+
+    target = _start_payload_target(payload)
     if target:
         kind, listing_id = target
         await replace_screen(user_id, api, "Загружаю…", None, reset=True)
@@ -244,8 +339,19 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     if not user_id:
         return
 
+    if payload.startswith("consent:"):
+        _, _, msg_id = fsm.get_state(user_id)
+        await on_consent_callback(user_id, api, msg_id, payload)
+        return
+
     if payload == "dismiss":
         await _dismiss(callback, api, user_id)
+        return
+
+    # Без обоих подтверждений в бот не пускаем: показываем первый экран
+    if not has_consent(user_id):
+        _, _, msg_id = fsm.get_state(user_id)
+        await show_consent_gate(user_id, api, msg_id)
         return
 
     if payload in ("start_menu", "back"):

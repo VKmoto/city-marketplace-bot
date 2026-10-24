@@ -35,6 +35,7 @@ ACTION_PLACEMENT_PRICE = "placement_price"
 ACTION_PLACEMENT_PAID = "placement_paid"
 ACTION_PAYOUT = "channel_payout"
 ACTION_PAYOUT_PERCENT = "payout_percent"
+ACTION_USER_FORGET = "user_forget"
 
 _TITLES = {
     ACTION_APPROVE: "✅ Объявление одобрено",
@@ -65,6 +66,7 @@ _TITLES = {
     ACTION_PLACEMENT_PAID: "💳 Размещение оплачено",
     ACTION_PAYOUT: "💸 Выплата каналу",
     ACTION_PAYOUT_PERCENT: "💸 Доля владельца",
+    ACTION_USER_FORGET: "🗑 Персональные данные удалены",
 }
 
 

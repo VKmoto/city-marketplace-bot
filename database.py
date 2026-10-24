@@ -318,6 +318,20 @@ def init_db() -> None:
             cur.execute(
                 "ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner_share_percent INT DEFAULT 100"
             )
+            # Согласие на обработку ПДн и принятие оферты — два раздельных действия
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_pd_at TIMESTAMP"
+            )
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_offer_at TIMESTAMP"
+            )
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_version VARCHAR(20)"
+            )
+            # Отметка об удалении персональных данных по требованию субъекта
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP"
+            )
             # Индексы по колонкам из миграций — только здесь, после ALTER TABLE:
             # в SCHEMA_SQL их быть не может, иначе на существующей БД индекс
             # создаётся раньше, чем появится колонка.

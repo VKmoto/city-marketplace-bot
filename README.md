@@ -32,6 +32,7 @@ utils/            # fsm (Redis, с резервом в памяти), redis_guar
                   # billing (что включается после оплаты), payments (подписи
                   # ЮMoney/ЮKassa), timefmt, tls, root_ca, search_parser
 tools/            # check_connections.py — диагностика БД, Redis и TLS до MAX API
+legal/            # тексты документов (Политика, Согласие, Оферта) — отдаются на /legal/*
 certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
 ```
 
@@ -64,6 +65,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | [`docs/YOOKASSA-VERIFICATION.md`](docs/YOOKASSA-VERIFICATION.md) | подготовка к проверке ЮKassa: путь по кнопкам, чек-лист, что включить после одобрения |
 | [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
 | [`docs/OUTREACH.md`](docs/OUTREACH.md) | письмо и коммерческое предложение владельцу канала: как приглашать партнёров |
+| [`docs/LEGAL.md`](docs/LEGAL.md) | юридический контур: документы, согласие перед меню, уведомление в РКН, удаление данных, чеки НПД |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | журнал договорённостей и очередь работ |
 | [`docs/AUDIT.md`](docs/AUDIT.md) | технический аудит: что исправлено, что осталось |
 
@@ -168,7 +170,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 524 теста
+python -m pytest        # 539 тестов
 ```
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок

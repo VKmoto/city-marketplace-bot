@@ -83,6 +83,15 @@ async def handle_callback(callback: dict, api) -> None:
 
     _safe_upsert_user(user_id, user)
 
+    # Без согласия на обработку ПДн и принятия оферты в бот не пускаем
+    if payload != "dismiss" and not payload.startswith("consent:"):
+        from handlers import menu as consent_menu
+
+        if not consent_menu.has_consent(user_id):
+            _, _, live = fsm.get_state(user_id)
+            await consent_menu.show_consent_gate(user_id, api, live)
+            return
+
     # Любое действие убирает ранее присланные сервисные сообщения (сводки,
     # уведомления): они «эфемерные» и не должны копиться в чате
     if payload != "dismiss":
@@ -150,6 +159,14 @@ async def handle_message(message: dict, api) -> None:
         return
 
     _safe_upsert_user(user_id, sender)
+
+    # Любое сообщение до согласия: показываем первый экран, сценарии не запускаем
+    from handlers import menu as consent_menu
+
+    if not consent_menu.has_consent(user_id):
+        _, _, live = fsm.get_state(user_id)
+        await consent_menu.show_consent_gate(user_id, api, live)
+        return
 
     state, _, _ = fsm.get_state(user_id)
 

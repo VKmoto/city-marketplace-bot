@@ -1,0 +1,272 @@
+"""Юридический контур: документы, согласие перед меню, удаление ПДн."""
+import asyncio
+import types
+from unittest.mock import AsyncMock
+
+import bot
+import handlers.admin as admin
+import handlers.menu as menu
+import handlers.router as router
+import models
+from config import LEGAL_VERSION
+from keyboards import kb_consent, kb_user_card
+from utils import fsm
+
+UID = 4242
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _payloads(kb: dict) -> set:
+    return {
+        btn.get("payload") or btn.get("url") for row in kb["payload"]["buttons"]
+        for btn in row
+    }
+
+
+def _consents(pd=True, offer=True, version=None) -> dict:
+    return {
+        "consent_pd_at": "2026-10-24" if pd else None,
+        "consent_offer_at": "2026-10-24" if offer else None,
+        "consent_version": version or LEGAL_VERSION,
+        "deleted_at": None,
+    }
+
+
+# ==================== Документы ====================
+
+def _legal_request(name: str):
+    return types.SimpleNamespace(match_info={"doc": name})
+
+
+def test_documents_are_served():
+    for name, marker in (
+        ("privacy", "Политика обработки персональных данных"),
+        ("consent", "Согласие на обработку персональных данных"),
+        ("offer", "Договор-оферта на оказание услуг"),
+        ("index", "Документы бота"),
+    ):
+        resp = _run(bot.handle_legal_doc(_legal_request(name)))
+        assert marker in resp.text
+        assert resp.content_type == "text/html"
+
+
+def test_offer_mentions_receipts_and_refunds():
+    """Проверяющий ЮKassa ищет именно эти пункты — они должны быть в оферте."""
+    html = _run(bot.handle_legal_doc(_legal_request("offer"))).text
+    assert "Мой налог" in html
+    assert "9-го числа" in html
+    assert "Возврат денежных средств" in html
+    assert "ЮKassa" in html
+
+
+def test_privacy_names_bot_and_data():
+    html = _run(bot.handle_legal_doc(_legal_request("privacy"))).text
+    assert "чат-бот" in html.lower()
+    assert "мессенджере MAX" in html
+    assert "Ответном" not in html
+    assert "не более 90 дней" in html, "срок хранения логов"
+
+
+def test_unknown_document_is_404():
+    import aiohttp.web as web
+    from aiohttp import web as web_mod  # noqa: F401
+
+    try:
+        _run(bot.handle_legal_doc(_legal_request("../../etc/passwd")))
+    except Exception as exc:  # web.HTTPNotFound
+        assert getattr(exc, "status", None) == 404 or "NotFound" in type(exc).__name__
+    else:
+        raise AssertionError("ожидали 404")
+
+
+# ==================== Согласие перед меню ====================
+
+def test_consent_keyboard_has_two_separate_actions():
+    """С 01.09.2025 согласие и акцепт оферты — разные действия (156-ФЗ)."""
+    kb = kb_consent(False, False, "https://example.amvera.tech")
+    payloads = _payloads(kb)
+    assert "consent:pd" in payloads
+    assert "consent:offer" in payloads
+    assert "https://example.amvera.tech/legal/privacy" in payloads
+    assert "https://example.amvera.tech/legal/consent" in payloads
+    assert "https://example.amvera.tech/legal/offer" in payloads
+
+
+def test_bot_started_shows_gate_instead_of_menu(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: False)
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: {})
+    api = AsyncMock()
+    api.delete_message.return_value = True
+    fsm.clear(UID)
+
+    _run(menu.on_bot_started({"user": {"user_id": UID}}, api))
+
+    text = api.send_message.await_args.kwargs["text"]
+    assert "согласие на обработку персональных данных" in text.lower()
+    kb = api.send_message.await_args.kwargs["attachments"][0]
+    assert "consent:pd" in _payloads(kb) and "consent:offer" in _payloads(kb)
+
+
+def test_bot_started_after_consent_shows_menu(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: True)
+    api = AsyncMock()
+    api.delete_message.return_value = True
+    fsm.clear(UID)
+
+    _run(menu.on_bot_started({"user": {"user_id": UID}}, api))
+
+    text = api.send_message.await_args.kwargs["text"]
+    assert "Привет" in text
+
+
+def test_pressing_pd_records_consent(monkeypatch, fake_redis):
+    saved = []
+    monkeypatch.setattr(menu, "set_user_consent",
+                        lambda uid, kind, ver: saved.append((uid, kind, ver)))
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: {})
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+
+    _run(menu.on_consent_callback(UID, api, "m-1", "consent:pd"))
+
+    assert saved == [(UID, "pd", LEGAL_VERSION)]
+
+
+def test_offer_acceptance_is_separate_from_consent(monkeypatch, fake_redis):
+    saved = []
+    monkeypatch.setattr(menu, "set_user_consent",
+                        lambda uid, kind, ver: saved.append(kind))
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=True, offer=False))
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-2")
+
+    _run(menu.on_consent_callback(UID, api, "m-2", "consent:offer"))
+
+    assert saved == ["offer"]
+
+
+def test_done_without_both_confirmations_does_not_open_menu(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=True, offer=False))
+    warnings = []
+
+    async def fake_warning(api, uid, text):
+        warnings.append(text)
+
+    monkeypatch.setattr("utils.notify.send_warning", fake_warning)
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-3")
+
+    _run(menu.on_consent_callback(UID, api, "m-3", "consent:done"))
+
+    assert warnings and "оба подтверждения" in warnings[0]
+
+
+def test_done_with_both_confirmations_opens_menu(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents())
+    called = []
+
+    async def fake_menu(uid, api, text, reset=False):
+        called.append(text)
+
+    monkeypatch.setattr(menu, "send_main_menu", fake_menu)
+    api = AsyncMock()
+    fsm.clear(UID)
+
+    _run(menu.on_consent_callback(UID, api, "m-4", "consent:done"))
+
+    assert called, "после двух подтверждений показываем меню"
+
+
+def test_message_before_consent_does_not_run_scenarios(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: False)
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: {})
+    called = []
+    monkeypatch.setattr(router, "_safe_upsert_user", lambda *a, **k: None)
+    monkeypatch.setattr(router, "module_by_state", lambda state: "seller")
+
+    api = AsyncMock()
+    fsm.clear(UID)
+
+    _run(router.handle_message(
+        {"sender": {"user_id": UID}, "body": {"text": "Продам гараж"}}, api
+    ))
+
+    sent = api.send_message.await_args.kwargs["text"]
+    assert "согласие" in sent.lower()
+    assert called == []
+
+
+# ==================== Удаление ПДн и блокировка ====================
+
+def test_user_card_offers_deletion_and_block():
+    payloads = _payloads(kb_user_card(10, is_blocked=False))
+    assert "admin_user_forget:10" in payloads
+    assert "admin_user_block:10" in payloads
+
+    deleted = _payloads(kb_user_card(10, is_blocked=False, deleted=True))
+    assert "admin_user_forget:10" not in deleted, "повторно удалять нечего"
+
+
+def test_forget_user_removes_data_and_notifies(monkeypatch, fake_redis):
+    monkeypatch.setattr(admin, "is_admin", lambda uid: True)
+    removed = []
+    monkeypatch.setattr(
+        admin, "delete_user_data",
+        lambda uid: removed.append(uid) or {
+            "listings": 2, "photos": 5, "dialogs": 1, "messages": 7,
+        },
+    )
+    logged = []
+    monkeypatch.setattr(admin, "log_action", lambda *a, **k: logged.append(a))
+    monkeypatch.setattr(admin, "get_user", lambda uid: {"user_id": uid, "username": "vasya"})
+    monkeypatch.setattr(admin, "list_pending_payments", lambda limit=10: [])
+    api = AsyncMock()
+    fsm.clear(1)
+    fsm.set_msg_id(1, "a-1")
+
+    _run(admin._forget_user(1, api, "a-1", UID))
+
+    assert removed == [UID]
+    assert any(a[1] == "user_forget" for a in logged)
+    notified = [c for c in api.send_message.await_args_list
+                if c.kwargs.get("user_id") == UID]
+    assert notified and "удалены" in notified[0].kwargs["text"]
+
+
+def test_delete_user_data_clears_personal_fields(monkeypatch):
+    """Проверяем SQL-шаги: имя, объявления, фото, переписка — и отметка удаления."""
+    calls = []
+
+    class Cur:
+        rowcount = 1
+
+        def execute(self, sql, params=None):
+            calls.append((" ".join(str(sql).split()), params))
+
+        def fetchone(self):
+            return None
+
+    class Ctx:
+        def __enter__(self):
+            return Cur()
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    removed = models.delete_user_data(UID)
+
+    statements = " ".join(c[0] for c in calls)
+    assert "DELETE FROM messages" in statements
+    assert "DELETE FROM listing_photos" in statements
+    assert "UPDATE listings" in statements
+    assert "username = NULL" in statements
+    assert "deleted_at = NOW()" in statements
+    assert removed["listings"] == 1

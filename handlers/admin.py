@@ -45,6 +45,7 @@ from models import (
     set_user_blocked,
     get_user,
     get_user_profile_link,
+    delete_user_data,
     list_recent_users,
     count_users,
     list_pending_payments,
@@ -85,6 +86,7 @@ from keyboards import (
     kb_reports,
     kb_report_card,
     kb_user_card,
+    kb_user_picker,
     kb_payments,
     kb_payment_card,
     kb_payout_channels,
@@ -794,8 +796,40 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     # === ПОЛЬЗОВАТЕЛИ И БЛОКИРОВКА ===
     if payload == "admin_users":
+        await _render_users_picker(user_id, api, msg_id)
+        return
+
+    if payload.startswith("admin_user_open:"):
+        target = _int_tail(payload)
+        if target is not None:
+            await _render_user_card(user_id, api, msg_id, target)
+        return
+
+    if payload.startswith("admin_user_forget:"):
+        target = _int_tail(payload)
+        if target is not None:
+            await _confirm_forget(user_id, api, msg_id, target)
+        return
+
+    if payload.startswith("admin_user_forget_ok:"):
+        target = _int_tail(payload)
+        if target is not None:
+            await _forget_user(user_id, api, msg_id, target)
+        return
+
+    if payload.startswith("admin_user_forget_no:"):
+        target = _int_tail(payload)
+        if target is not None:
+            await _render_user_card(user_id, api, msg_id, target)
+        return
+
+    if payload == "admin_user_search":
         fsm.set_state(user_id, S.ADMIN_USER_INPUT)
-        await edit(msg_id, api, "Пришли user_id пользователя (число):", kb_back())
+        await edit(
+            msg_id, api,
+            "Пришли user_id (число) или @username пользователя:",
+            kb_back(),
+        )
         return
 
     if payload.startswith("admin_user_block:"):
@@ -990,6 +1024,92 @@ async def _render_report_card(
     await edit(msg_id, api, text, kb_report_card(listing_id, seller_id))
 
 
+async def _render_users_picker(
+    user_id: int, api: MaxAPI, msg_id: Optional[str]
+) -> None:
+    """«👥 Пользователи»: список последних подключившихся вместо ввода id.
+
+    Тот же экран решает задачу удаления персональных данных по нику: найти человека
+    можно кнопкой, а не вспоминать числовой id.
+    """
+    limit = 10
+    users = list_recent_users(limit)
+    total = count_users()
+    text = f"{breadcrumb(ADMIN_CRUMB, '👥 Пользователи')}\n\nКого открыть?\n"
+    if users:
+        text += f"Показаны {len(users)} из {total}.\n"
+    else:
+        text += "Пока никто не писал боту.\n"
+    text += (
+        "\nВ карточке можно заблокировать человека или удалить его персональные "
+        "данные по требованию (152-ФЗ). Ручной поиск по id или @username — кнопкой."
+    )
+    await edit(
+        msg_id, api, text,
+        kb_user_picker(users, "admin_user_open", "admin_user_search", "admin_menu"),
+    )
+
+
+async def _confirm_forget(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], target_id: int
+) -> None:
+    """Подтверждение необратимого удаления персональных данных."""
+    person = get_user(target_id) or {}
+    who = person.get("username") or target_id
+    await edit(
+        msg_id, api,
+        f"{breadcrumb(ADMIN_CRUMB, '👥 Пользователи')}\n\n"
+        f"🗑 Удалить персональные данные «{who}»?\n\n"
+        "Будут удалены: имя и ник в боте, ссылка на профиль, содержание объявлений "
+        "и фотографии, переписка с ботом. Объявления снимаются с публикации.\n"
+        "Останутся технический идентификатор, отметка об удалении и блокировка — "
+        "это описано в Политике (п. 9.3).\n\n"
+        "Действие необратимо.",
+        inline_kb([
+            [("🗑 Удалить безвозвратно", f"admin_user_forget_ok:{target_id}")],
+            [("⬅️  Отмена", f"admin_user_forget_no:{target_id}")],
+        ]),
+    )
+
+
+async def _forget_user(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], target_id: int
+) -> None:
+    """Удаляет персональные данные и уведомляет человека об этом."""
+    try:
+        removed = delete_user_data(target_id)
+    except Exception:
+        logger.exception("Не удалось удалить данные пользователя %s", target_id)
+        await _warn_and_panel(
+            user_id, api, msg_id,
+            "⚠️ Не удалось удалить данные — смотрите лог бота.",
+        )
+        return
+    log_action(
+        user_id, audit.ACTION_USER_FORGET, "user", target_id,
+        details=(
+            f"объявлений {removed['listings']}, фото {removed['photos']}, "
+            f"диалогов {removed['dialogs']}, сообщений {removed['messages']}"
+        ),
+    )
+    try:
+        await api.send_message(
+            user_id=target_id,
+            text=(
+                "🗑 Персональные данные, связанные с этим аккаунтом, удалены по "
+                "требованию администратора: имя, ник, объявления, фотографии "
+                "и переписка. Технический идентификатор сохранён, чтобы нельзя было "
+                "обойти блокировку."
+            ),
+        )
+    except Exception:
+        logger.info("Не удалось уведомить %s об удалении данных", target_id)
+    await _warn_and_panel(
+        user_id, api, msg_id,
+        "✅ Персональные данные удалены. Объявления сняты с публикации.",
+    )
+
+
 async def _render_user_card(
     user_id: int, api: MaxAPI, msg_id: Optional[str], target_id: int
 ) -> None:
@@ -1001,6 +1121,7 @@ async def _render_user_card(
         )
         return
     blocked = bool(target.get("is_blocked"))
+    deleted = bool(target.get("deleted_at"))
     text = (
         f"{breadcrumb(ADMIN_CRUMB, '👥 Пользователи')}\n\n"
         f"👤 Пользователь {target_id}\n"
@@ -1008,7 +1129,18 @@ async def _render_user_card(
         f"Роль: {target.get('role') or 'user'}\n"
         f"Статус: {'🚫 заблокирован' if blocked else '✅ активен'}"
     )
-    await edit(msg_id, api, text, kb_user_card(target_id, blocked))
+    if deleted:
+        text += (
+            f"\nДанные: 🗑 удалены {timefmt.fmt(target.get('deleted_at'))}\n"
+            "Персональные данные этого человека уничтожены, повторное удаление не "
+            "требуется."
+        )
+    consents = (
+        f"\nСогласие на ПДн: {'✅' if target.get('consent_pd_at') else '—'}"
+        f"\nОферта: {'✅' if target.get('consent_offer_at') else '—'}"
+    )
+    text += consents
+    await edit(msg_id, api, text, kb_user_card(target_id, blocked, deleted))
 
 
 async def _notify_user_blocked(api: MaxAPI, target_id: int, blocked: bool, hidden: int = 0) -> None:

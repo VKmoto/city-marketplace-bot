@@ -9,6 +9,7 @@ import asyncio
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Optional
 
 from aiohttp import web
@@ -92,6 +93,25 @@ async def handle_payment_notification(request: web.Request) -> web.Response:
 
     request.app["workers"].submit(process_payment_notification, provider, data)
     return web.Response(text="OK")
+
+
+async def handle_legal_doc(request: web.Request) -> web.Response:
+    """Отдаёт юридические документы: /legal/privacy, /legal/consent, /legal/offer.
+
+    Документы обязаны быть в свободном доступе (ч. 2 ст. 18.1 152-ФЗ), а в MAX ссылки
+    в кнопках бывают только http(s) — поэтому они живут на этом же домене.
+    """
+    name = request.match_info.get("doc") or "index"
+    allowed = {"index", "privacy", "consent", "offer"}
+    if name not in allowed:
+        raise web.HTTPNotFound()
+    path = Path(__file__).parent / "legal" / f"{name}.html"
+    try:
+        html = await asyncio.to_thread(path.read_text, encoding="utf-8")
+    except FileNotFoundError:
+        logger.error("Юридический документ не найден: %s", path)
+        raise web.HTTPNotFound()
+    return web.Response(text=html, content_type="text/html", charset="utf-8")
 
 
 async def handle_pay_result(request: web.Request) -> web.Response:
@@ -851,6 +871,9 @@ def create_app() -> web.Application:
     app.router.add_post("/webhook", handle_webhook)
     app.router.add_post("/payments/{provider}", handle_payment_notification)
     app.router.add_get("/pay/{result}", handle_pay_result)
+    app.router.add_get("/legal", handle_legal_doc)
+    app.router.add_get("/legal/", handle_legal_doc)
+    app.router.add_get("/legal/{doc}", handle_legal_doc)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
