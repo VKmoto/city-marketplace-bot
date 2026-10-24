@@ -569,13 +569,18 @@ def kb_consent(pd_done: bool, offer_done: bool, base_url: str) -> dict:
     return inline_kb(rows)
 
 
-def kb_user_card(user_id: int, is_blocked: bool, deleted: bool = False) -> dict:
+def kb_user_card(
+    user_id: int, is_blocked: bool, deleted: bool = False, has_consent: bool = False
+) -> dict:
     action = (
         ("✅ Разблокировать", f"admin_user_unblock:{user_id}")
         if is_blocked
         else ("🚫 Заблокировать", f"admin_user_block:{user_id}")
     )
     rows: list[list[tuple[str, str]]] = [[action]]
+    if has_consent:
+        # Пригодится, когда документы обновились: человек проходит согласие заново
+        rows.append([("↩️ Сбросить согласие", f"admin_user_reset_consent:{user_id}")])
     if not deleted:
         # Удаление персональных данных по требованию субъекта (152-ФЗ, ст. 17, 21)
         rows.append([("🗑 Удалить персональные данные", f"admin_user_forget:{user_id}")])

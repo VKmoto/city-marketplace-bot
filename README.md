@@ -171,7 +171,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 550 тестов
+python -m pytest        # 554 теста
 ```
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок

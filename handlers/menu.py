@@ -76,12 +76,17 @@ async def show_consent_gate(
 
 
 def has_consent(user_id: int) -> bool:
-    """Пускаем в бот только после обоих действий. Сбой БД не должен запирать бота."""
+    """Пускаем в бот только после обоих действий.
+
+    Если состояние не удалось прочитать (сбой БД), считаем, что согласия нет:
+    пустить в бот без подтверждения нельзя, это уже юридический риск, а не удобство.
+    Человек увидит первый экран и сможет нажать ещё раз.
+    """
     try:
         return has_full_consent(user_id, LEGAL_VERSION)
     except Exception:
         logger.exception("Не удалось проверить согласие пользователя %s", user_id)
-        return True
+        return False
 
 
 async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], payload: str) -> None:
@@ -222,7 +227,17 @@ async def send_main_menu(
     Раньше меню всегда уходило новым сообщением, поэтому после каждого перезапуска
     в чате копились одинаковые меню. Теперь прежний экран удаляется (его mid берётся
     из FSM или из базы — она переживает перезапуск), а новое меню занимает его место.
+
+    Это единственная точка входа в меню, поэтому проверка согласия стоит здесь: иначе
+    в бот можно было попасть в обход первого экрана — так и случилось со стартовым
+    меню администратора, которое приходило без согласия и заменяло окно документов.
     """
+    if not has_consent(user_id):
+        await replace_screen(
+            user_id, api, CONSENT_TEXT, kb_consent(False, False, legal_base_url()),
+            reset=True,
+        )
+        return
     await replace_screen(user_id, api, text, _menu_keyboard(user_id), reset=reset)
 
 

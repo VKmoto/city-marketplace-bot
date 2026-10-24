@@ -219,6 +219,64 @@ def test_guide_and_memo_are_different_pages():
     assert owner != memo
 
 
+def test_main_menu_does_not_bypass_consent(monkeypatch, fake_redis):
+    """Стартовое меню админу приходило в обход первого экрана и стирало его."""
+    monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: False)
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: {})
+    api = AsyncMock()
+    api.delete_message.return_value = True
+    fsm.clear(UID)
+
+    _run(menu.send_main_menu(UID, api, "♻️ Бот перезапущен", reset=True))
+
+    text = api.send_message.await_args.kwargs["text"]
+    assert text == menu.CONSENT_TEXT, "вместо меню — первый экран"
+    kb = api.send_message.await_args.kwargs["attachments"][0]
+    assert "consent:pd" in _payloads(kb)
+
+
+def test_consent_check_fails_closed(monkeypatch):
+    """Если согласие нельзя прочитать, в бот не пускаем (юридический риск)."""
+    def boom(uid, ver):
+        raise RuntimeError("БД недоступна")
+
+    monkeypatch.setattr(menu, "has_full_consent", boom)
+    assert menu.has_consent(UID) is False
+
+
+def test_admin_can_reset_consent(monkeypatch, fake_redis):
+    """Кнопка «Сбросить согласие» нужна, когда документы обновились."""
+    monkeypatch.setattr(admin, "is_admin", lambda uid: True)
+    monkeypatch.setattr(admin, "get_user", lambda uid: {
+        "user_id": uid, "username": "vasya", "consent_pd_at": "2026-10-24",
+        "consent_offer_at": "2026-10-24", "deleted_at": None,
+    })
+    monkeypatch.setattr(admin, "list_pending_payments", lambda limit=10: [])
+    monkeypatch.setattr(admin, "log_action", lambda *a, **k: None)
+    cleared = []
+    monkeypatch.setattr(admin, "clear_user_consent", lambda uid, kind: cleared.append(kind))
+    api = AsyncMock()
+    fsm.clear(1)
+    fsm.set_msg_id(1, "a-1")
+
+    _run(admin.on_callback(
+        {"payload": f"admin_user_reset_consent:{UID}", "user": {"user_id": 1}}, api
+    ))
+
+    assert cleared == ["pd", "offer"]
+
+
+def test_main_menu_after_consent(monkeypatch, fake_redis):
+    monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: True)
+    api = AsyncMock()
+    api.delete_message.return_value = True
+    fsm.clear(UID)
+
+    _run(menu.send_main_menu(UID, api, "Выбери раздел:", reset=True))
+
+    assert api.send_message.await_args.kwargs["text"] == "Выбери раздел:"
+
+
 def test_unknown_document_is_404():
     import aiohttp.web as web
     from aiohttp import web as web_mod  # noqa: F401

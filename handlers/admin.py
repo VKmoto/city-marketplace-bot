@@ -46,6 +46,7 @@ from models import (
     get_user,
     get_user_profile_link,
     delete_user_data,
+    clear_user_consent,
     list_recent_users,
     count_users,
     list_pending_payments,
@@ -805,6 +806,18 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _render_user_card(user_id, api, msg_id, target)
         return
 
+    if payload.startswith("admin_user_reset_consent:"):
+        target = _int_tail(payload)
+        if target is not None:
+            clear_user_consent(target, "pd")
+            clear_user_consent(target, "offer")
+            log_action(
+                user_id, audit.ACTION_USER_FORGET, "user", target,
+                details="согласие сброшено администратором",
+            )
+            await _render_user_card(user_id, api, msg_id, target)
+        return
+
     if payload.startswith("admin_user_forget:"):
         target = _int_tail(payload)
         if target is not None:
@@ -1140,7 +1153,13 @@ async def _render_user_card(
         f"\nОферта: {'✅' if target.get('consent_offer_at') else '—'}"
     )
     text += consents
-    await edit(msg_id, api, text, kb_user_card(target_id, blocked, deleted))
+    await edit(
+        msg_id, api, text,
+        kb_user_card(
+            target_id, blocked, deleted,
+            has_consent=bool(target.get("consent_pd_at") or target.get("consent_offer_at")),
+        ),
+    )
 
 
 async def _notify_user_blocked(api: MaxAPI, target_id: int, blocked: bool, hidden: int = 0) -> None:

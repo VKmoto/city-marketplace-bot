@@ -34,3 +34,18 @@ def fake_redis(monkeypatch):
     monkeypatch.setattr(rate_limiter, "get_redis", lambda: client)
     yield client
     client.flushall()
+
+
+@pytest.fixture(autouse=True)
+def consent_granted(monkeypatch):
+    """По умолчанию согласие считается полученным.
+
+    Почти все тесты проверяют сценарии, а не первый экран; без этой подмены они
+    упирались бы в него (проверка согласия ходит в БД и падает без неё).
+    Сами правила согласия проверяются в `tests/test_legal.py`, где тесты заново
+    подменяют `has_full_consent` — их подмена ставится позже и побеждает.
+    """
+    import handlers.menu as menu_module
+
+    monkeypatch.setattr(menu_module, "has_full_consent", lambda user_id, version: True)
+    yield
