@@ -59,6 +59,8 @@ from models import (
     create_channel_payout,
     list_channel_payouts,
     set_channel_owner_share,
+    set_channel_owner_tax,
+    payout_breakdown,
     set_listing_channel_status,
     get_stats_global,
     get_stats_for_channel,
@@ -105,6 +107,7 @@ from utils import notify
 from utils import timefmt
 from utils.fsm import S
 from utils.validation import clean_text
+from utils.payout_text import owner_formula_text as _owner_formula_text
 from utils.common import (
     bot_deep_link,
     extract_message_id,    extract_phone,
@@ -914,6 +917,36 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _render_payout_history(user_id, api, msg_id, channel_id)
         return
 
+    if payload.startswith("admin_payout_tax:"):
+        channel_id = _int_tail(payload)
+        if channel_id is None:
+            return
+        info = get_channel_accrual(channel_id)
+        current = int(info.get("owner_tax_percent") or 0)
+        new_percent = 0 if current else 6
+        set_channel_owner_tax(channel_id, new_percent)
+        log_action(
+            user_id, audit.ACTION_PAYOUT, "channel", channel_id, channel_id,
+            details=(
+                "налог из начислений: "
+                + ("снят, владелец платит сам" if not new_percent else f"{new_percent}%")
+            ),
+        )
+        await _render_payout_card(user_id, api, msg_id, channel_id)
+        if info.get("owner_user_id"):
+            try:
+                await notify.send_warning(
+                    api, info["owner_user_id"],
+                    "🧾 Как считаются выплаты по каналу «"
+                    f"{info.get('title')}»\n\n"
+                    + _owner_formula_text(
+                        int(info.get("owner_share_percent") or 100), new_percent
+                    ),
+                )
+            except Exception:
+                logger.exception("Не удалось объяснить владельцу формулу расчёта")
+        return
+
     if payload.startswith("admin_payout_pct:"):
         channel_id = _int_tail(payload)
         if channel_id is None:
@@ -1386,33 +1419,46 @@ def _money(value) -> str:
     return fmt_money(value, currency=False)
 
 
-def _payout_split(accrued, percent: int) -> tuple[Decimal, Decimal]:
-    """(вся сумма, к выплате владельцу) с округлением до копеек."""
-    total = Decimal(str(accrued or 0))
-    to_pay = (total * Decimal(int(percent)) / Decimal(100)).quantize(Decimal("0.01"))
-    return total, to_pay
+def _payout_split(accrued, percent: int, tax_percent: int = 0) -> tuple[Decimal, Decimal]:
+    """(вся сумма, к выплате владельцу) с округлением до копеек.
+
+    Считает та же функция, что и выплату в БД, — чтобы карточка и запись не расходились.
+    """
+    breakdown = payout_breakdown(accrued, percent, tax_percent)
+    return breakdown["accrued"], breakdown["payout"]
 
 
 async def _render_payout_card(
     user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
 ) -> None:
-    """Карточка расчётов по каналу: начислено, доля владельца, к выплате."""
+    """Карточка расчётов по каналу: начислено, налог, доля владельца, к выплате."""
     info = get_channel_accrual(channel_id)
     percent = int(info.get("owner_share_percent") or 100)
-    total, to_pay = _payout_split(info.get("accrued"), percent)
+    tax = int(info.get("owner_tax_percent") or 0)
+    breakdown = info.get("breakdown") or payout_breakdown(
+        info.get("accrued"), percent, tax
+    )
     text = (
         f"{breadcrumb(ADMIN_CRUMB, '💸 Выплаты каналам')}\n\n"
         f"📢 {info.get('title')}"
         + (f" ({info['city']})" if info.get("city") else "")
         + "\n"
-        f"💰 Начислено: {_money(total)} ₽ · платежей: {info.get('payments_count') or 0}\n"
+        f"💰 Начислено: {_money(breakdown['accrued'])} ₽ · "
+        f"платежей: {info.get('payments_count') or 0}\n"
+    )
+    if tax:
+        text += (
+            f"🧾 Налог {tax}%: −{_money(breakdown['tax'])} ₽ "
+            f"→ база {_money(breakdown['base'])} ₽\n"
+        )
+    text += (
         f"👤 Доля владельца: {percent}% · комиссия сервиса: {100 - percent}%\n"
-        f"➡️ К выплате: {_money(to_pay)} ₽"
+        f"➡️ К выплате: {_money(breakdown['payout'])} ₽"
     )
     if not info.get("payments_count"):
         text += "\n\nНевыплаченных начислений нет."
     await edit(
-        msg_id, api, text, kb_payout_card(channel_id, bool(info.get("payments_count")))
+        msg_id, api, text, kb_payout_card(channel_id, bool(info.get("payments_count")), tax)
     )
 
 
@@ -1422,7 +1468,8 @@ async def _pay_out_channel(
     """Фиксирует выплату владельцу: помечает начисления выплаченными."""
     info = get_channel_accrual(channel_id)
     percent = int(info.get("owner_share_percent") or 100)
-    payout = create_channel_payout(channel_id, percent, user_id)
+    tax_percent = int(info.get("owner_tax_percent") or 0)
+    payout = create_channel_payout(channel_id, percent, user_id, tax_percent)
     if not payout:
         await _render_payout_card(user_id, api, msg_id, channel_id)
         return
@@ -1430,7 +1477,9 @@ async def _pay_out_channel(
         user_id, audit.ACTION_PAYOUT, "channel", channel_id, channel_id,
         details=(
             f"выплата #{payout['payout_id']}: {_money(payout['amount'])} ₽ "
-            f"({percent}% от {_money(payout['gross'])} ₽, платежей {payout['payments_count']})"
+            f"({percent}% от базы {_money(payout['breakdown']['base'])} ₽"
+            + (f", налог {tax_percent}%" if tax_percent else "")
+            + f", платежей {payout['payments_count']})"
         ),
     )
     owner_id = info.get("owner_user_id")

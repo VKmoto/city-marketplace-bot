@@ -185,7 +185,8 @@ CREATE TABLE IF NOT EXISTS channel_payouts (
     owner_share_percent INT,
     payments_count INT,
     created_at TIMESTAMP DEFAULT NOW(),
-    created_by BIGINT
+    created_by BIGINT,
+    tax_percent INT DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
@@ -322,6 +323,16 @@ def init_db() -> None:
             # Доля владельца канала в процентах от начислений (остальное — комиссия админа)
             cur.execute(
                 "ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner_share_percent INT DEFAULT 100"
+            )
+            # Налог, который админ удерживает из начислений ДО расчёта с владельцем.
+            # Нужен, когда владелец канала работает неофициально: вся сумма приходит
+            # админу, он платит НПД 6% со всех поступлений, поэтому доля владельца
+            # считается от суммы за вычетом налога. 0 — владелец сам платит свои налоги.
+            cur.execute(
+                "ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner_tax_percent INT DEFAULT 0"
+            )
+            cur.execute(
+                "ALTER TABLE channel_payouts ADD COLUMN IF NOT EXISTS tax_percent INT DEFAULT 0"
             )
             # Согласие на обработку ПДн и принятие оферты — два раздельных действия
             cur.execute(

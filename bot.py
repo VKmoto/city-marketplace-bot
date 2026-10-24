@@ -30,6 +30,8 @@ from config import (
     BACKUP_HOUR,
     LISTINGS_RETENTION_DAYS,
     PAYMENTS_RETENTION_DAYS,
+    MONTHLY_REPORT_ENABLED,
+    MONTHLY_REPORT_HOUR,
 )
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
@@ -693,11 +695,62 @@ def _start_background_tasks() -> None:
         threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
     if ADMIN_USER_ID and BACKUP_ENABLED:
         threading.Thread(target=_backup_thread, name="daily-backup", daemon=True).start()
+    if ADMIN_USER_ID and MONTHLY_REPORT_ENABLED:
+        threading.Thread(
+            target=_monthly_report_thread, name="monthly-report", daemon=True
+        ).start()
     threading.Thread(target=_webhook_thread, name="webhook-watchdog", daemon=True).start()
 
 
 def _backup_thread() -> None:
     asyncio.run(_daily_backup_loop())
+
+
+def _monthly_report_thread() -> None:
+    asyncio.run(_monthly_report_loop())
+
+
+async def _monthly_report_loop() -> None:
+    """Первое число каждого месяца в MONTHLY_REPORT_HOUR отправляет сводку за прошлый месяц."""
+    while True:
+        wait = seconds_until(MONTHLY_REPORT_HOUR, 0, day=1)
+        logger.info(
+            "Сводка за месяц: следующий запуск через %.1f ч (1-е число, %02d:00 %s)",
+            wait / 3600, MONTHLY_REPORT_HOUR, timefmt.tz_label(),
+        )
+        await asyncio.sleep(wait)
+        api = MaxAPI(BOT_TOKEN)
+        try:
+            await _send_monthly_report(api)
+        except Exception:
+            logger.exception("Не удалось отправить сводку за месяц")
+        finally:
+            await api.close()
+
+
+async def _send_monthly_report(api: MaxAPI) -> bool:
+    """Собирает и отправляет админу сводку по платежам за прошлый месяц."""
+    from utils import monthly_report, notify
+
+    if not ADMIN_USER_ID:
+        logger.warning("Сводка за месяц пропущена: не задан ADMIN_USER_ID")
+        return False
+    try:
+        stats = await asyncio.to_thread(monthly_report.collect_month_stats)
+    except Exception:
+        logger.exception("Не удалось собрать сводку за месяц")
+        return False
+    text = monthly_report.monthly_report_text(stats)
+    try:
+        await api.send_message(user_id=ADMIN_USER_ID, text=text)
+        logger.info(
+            "Сводка за %s отправлена: поступлений %s ₽, платежей %s",
+            stats["start"].strftime("%m.%Y"), stats["total"], stats["count"],
+        )
+        return True
+    except Exception:
+        logger.exception("Не удалось отправить сводку за месяц")
+        return False
 
 
 async def _daily_backup_loop() -> None:

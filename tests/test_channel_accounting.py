@@ -144,7 +144,7 @@ def test_payout_marks_payment_channels_not_payments(monkeypatch):
          "owner_share_percent": 80, "payments_count": 2, "created_at": None},
     ])
 
-    payout = models.create_channel_payout(-100, 80, 1)
+    payout = models.create_channel_payout(-100, 80, 1, tax_percent=0)
 
     assert payout["gross"] == Decimal("200"), "вся сумма начислений"
     assert payout["amount"] == Decimal("160.00"), "80% владельцу"

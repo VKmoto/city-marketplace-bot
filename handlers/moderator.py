@@ -29,6 +29,7 @@ from models import (
     set_placement_price,
     clear_placement_price,
     get_channel_accrual,
+    payout_breakdown,
     list_recent_users,
     count_users,
     get_root_categories,
@@ -448,12 +449,26 @@ async def _render_placement_prices(
     try:
         accrual = get_channel_accrual(channel_id)
         if accrual.get("accrued"):
-            percent = int(accrual.get("owner_share_percent") or 100)
-            total = float(accrual["accrued"])
-            text += (
-                f"\n\n💰 Начислено за платные размещения и выделения: {fmt_money(total)}"
-                f"\n➡️ К выплате тебе: {fmt_money(total * percent / 100)} ({percent}%)"
+            breakdown = accrual.get("breakdown") or payout_breakdown(
+                accrual["accrued"],
+                int(accrual.get("owner_share_percent") or 100),
+                int(accrual.get("owner_tax_percent") or 0),
             )
+            text += f"\n\n💰 Начислено: {fmt_money(breakdown['accrued'])}"
+            if breakdown["tax_percent"]:
+                # Показываем налог отдельной строкой: владелец должен видеть, куда ушли 6%
+                text += (
+                    f"\n🧾 Налог {breakdown['tax_percent']}%: "
+                    f"−{fmt_money(breakdown['tax'])} → база {fmt_money(breakdown['base'])}"
+                )
+            text += (
+                f"\n➡️ К выплате тебе: {fmt_money(breakdown['payout'])} "
+                f"({breakdown['share_percent']}%"
+                + (f", налог удержан" if breakdown["tax_percent"] else "")
+                + ")"
+            )
+            if breakdown["tax_percent"]:
+                text += "\nКак считается выплата — в гайде: /guide (раздел 6)"
     except Exception:
         logger.exception("Не удалось показать начисления каналу %s", channel_id)
     await render(user_id, api, msg_id, text, kb_placement_prices(prices))

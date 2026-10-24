@@ -158,6 +158,14 @@ if PAYMENTS_RETENTION_DAYS < 7:
         "могут быть удалены раньше, чем истечёт срок оплаты"
     )
 
+# Ежемесячная сводка по платежам: приходит админу 1-го числа в указанный час.
+MONTHLY_REPORT_ENABLED = _env_bool("MONTHLY_REPORT_ENABLED", True)
+MONTHLY_REPORT_HOUR = _env_int("MONTHLY_REPORT_HOUR", 10)
+if not 0 <= MONTHLY_REPORT_HOUR <= 23:
+    raise RuntimeError(
+        f"MONTHLY_REPORT_HOUR должен быть от 0 до 23, а сейчас '{MONTHLY_REPORT_HOUR}'"
+    )
+
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании

@@ -335,10 +335,11 @@ def test_admin_payout_marks_payments_paid(monkeypatch, fake_redis):
     paid = []
     monkeypatch.setattr(
         admin, "create_channel_payout",
-        lambda cid, percent, by: paid.append((cid, percent, by)) or {
+        lambda cid, percent, by, tax=None: paid.append((cid, percent, by)) or {
             "payout_id": 3, "amount": Decimal("800"), "gross": Decimal("1000"),
             "payments_count": 5, "owner_share_percent": percent,
-            "channel_id": cid, "created_at": None,
+            "channel_id": cid, "created_at": None, "tax_percent": tax or 0,
+            "breakdown": admin.payout_breakdown(Decimal("1000"), percent, tax or 0),
         },
     )
     monkeypatch.setattr(admin, "list_channel_accruals", lambda: [])

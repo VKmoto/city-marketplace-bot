@@ -2106,6 +2106,7 @@ def list_channel_accruals() -> list[dict]:
             SELECT pc.channel_id,
                    c.title, c.city, c.owner_user_id,
                    COALESCE(c.owner_share_percent, 100) AS owner_share_percent,
+                   COALESCE(c.owner_tax_percent, 0) AS owner_tax_percent,
                    COALESCE(SUM(pc.amount), 0) AS accrued,
                    COUNT(DISTINCT pc.payment_id) AS payments_count
             FROM payment_channels pc
@@ -2113,11 +2114,18 @@ def list_channel_accruals() -> list[dict]:
             LEFT JOIN channels c ON c.channel_id = pc.channel_id
             WHERE p.status = 'succeeded' AND pc.payout_id IS NULL
             GROUP BY pc.channel_id, c.title, c.city, c.owner_user_id,
-                     c.owner_share_percent
+                     c.owner_share_percent, c.owner_tax_percent
             ORDER BY accrued DESC
             """
         )
-        return cur.fetchall()
+        rows = cur.fetchall()
+    for row in rows:
+        row["breakdown"] = payout_breakdown(
+            row.get("accrued"),
+            int(row.get("owner_share_percent") or 100),
+            int(row.get("owner_tax_percent") or 0),
+        )
+    return rows
 
 
 def get_channel_accrual(channel_id: int) -> dict:
@@ -2142,6 +2150,11 @@ def get_channel_accrual(channel_id: int) -> dict:
         row["owner_share_percent"] = ch.get("owner_share_percent")
         if row["owner_share_percent"] is None:
             row["owner_share_percent"] = 100
+        row["owner_tax_percent"] = ch.get("owner_tax_percent") or 0
+        # Готовая разбивка: начислено → налог → база → доля владельца
+        row["breakdown"] = payout_breakdown(
+            row.get("accrued"), row["owner_share_percent"], row["owner_tax_percent"]
+        )
         return row
 
 
@@ -2154,14 +2167,65 @@ def set_channel_owner_share(channel_id: int, percent: int) -> None:
         )
 
 
-def create_channel_payout(channel_id: int, percent: int, created_by: Optional[int]) -> Optional[dict]:
+def set_channel_owner_tax(channel_id: int, percent: int) -> None:
+    """Налог, который удерживается из начислений ДО расчёта с владельцем.
+
+    6% — когда владелец работает неофициально: все поступления приходят админу,
+    он платит НПД со всей суммы, поэтому доля владельца считается уже без налога.
+    0 — владелец оформлен и платит свои налоги сам.
+    """
+    percent = max(0, min(50, int(percent)))
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET owner_tax_percent = %s WHERE channel_id = %s",
+            (percent, channel_id),
+        )
+
+
+def payout_breakdown(accrued, share_percent: int, tax_percent: int) -> dict:
+    """Считает выплату владельцу: (начисления − налог) × долю владельца.
+
+    Возвращает прозрачную разбивку, чтобы её можно было показать и админу,
+    и владельцу канала: сколько начислено, сколько ушло на налог, какая база
+    осталась и сколько получает владелец.
+    """
+    total = Decimal(str(accrued or 0)).quantize(Decimal("0.01"))
+    tax = (total * Decimal(int(tax_percent)) / Decimal(100)).quantize(Decimal("0.01"))
+    base = (total - tax).quantize(Decimal("0.01"))
+    payout = (base * Decimal(int(share_percent)) / Decimal(100)).quantize(Decimal("0.01"))
+    return {
+        "accrued": total,
+        "tax_percent": int(tax_percent),
+        "tax": tax,
+        "base": base,
+        "share_percent": int(share_percent),
+        "payout": payout,
+        # Комиссия админа — остаток после выплаты владельцу
+        "commission": (base - payout).quantize(Decimal("0.01")),
+    }
+
+
+def create_channel_payout(
+    channel_id: int, percent: int, created_by: Optional[int], tax_percent: Optional[int] = None
+) -> Optional[dict]:
     """Фиксирует выплату: считает сумму и помечает начисления выплаченными.
 
     Помечаем строки `payment_channels`, а не платежи: одно выделение может быть
     разнесено на несколько каналов, и выплата одному владельцу не должна закрывать
     начисление другому. Возвращает запись о выплате или None, если платить нечего.
+
+    Формула: (начисления − налог канала) × доля владельца. Налог берётся из
+    `channels.owner_tax_percent`, но вызывающий может передать его готовым —
+    лишний запрос в БД внутри расчёта не нужен, если он уже прочитан.
+    Выплата записывает ставку налога: через год видно, по какой считали.
     """
     percent = max(0, min(100, int(percent)))
+    if tax_percent is None:
+        channel = get_channel(channel_id) or {}
+        tax_percent = (
+            int(channel.get("owner_tax_percent") or 0) if isinstance(channel, dict) else 0
+        )
+    tax_percent = max(0, min(50, int(tax_percent)))
     with db_cursor() as cur:
         cur.execute(
             """
@@ -2177,17 +2241,19 @@ def create_channel_payout(channel_id: int, percent: int, created_by: Optional[in
         if not rows:
             return None
         total = sum((row["amount"] for row in rows), Decimal("0"))
-        to_pay = (total * Decimal(percent) / Decimal(100)).quantize(Decimal("0.01"))
+        breakdown = payout_breakdown(total, percent, tax_percent)
+        to_pay = breakdown["payout"]
         payments_count = _count_payments(cur, channel_id)
         cur.execute(
             """
             INSERT INTO channel_payouts
-                (channel_id, amount, owner_share_percent, payments_count, created_by)
-            VALUES (%s, %s, %s, %s, %s)
+                (channel_id, amount, owner_share_percent, payments_count, created_by,
+                 tax_percent)
+            VALUES (%s, %s, %s, %s, %s, %s)
             RETURNING payout_id, channel_id, amount, owner_share_percent,
-                      payments_count, created_at
+                      payments_count, created_at, tax_percent
             """,
-            (channel_id, to_pay, percent, payments_count, created_by),
+            (channel_id, to_pay, percent, payments_count, created_by, tax_percent),
         )
         payout = cur.fetchone()
         cur.execute(
@@ -2198,6 +2264,7 @@ def create_channel_payout(channel_id: int, percent: int, created_by: Optional[in
             (payout["payout_id"], channel_id),
         )
         payout["gross"] = total
+        payout["breakdown"] = breakdown
         return payout
 
 

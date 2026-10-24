@@ -164,10 +164,17 @@ def kb_payout_channels(rows: list[dict]) -> dict:
     return inline_kb(buttons)
 
 
-def kb_payout_card(channel_id: int, has_debt: bool) -> dict:
+def kb_payout_card(channel_id: int, has_debt: bool, tax_percent: int = 0) -> dict:
     rows: list[list[tuple[str, str]]] = [[("✏️  Доля владельца", f"admin_payout_pct:{channel_id}")]]
     if has_debt:
         rows.append([("✅ Выплатить (отметить)", f"admin_payout_pay:{channel_id}")])
+    # Налог удерживается из начислений до расчёта с владельцем
+    tax_label = (
+        "🧾 Не удерживать налог (владелец платит сам)"
+        if tax_percent
+        else "🧾 Удерживать налог 6% из начислений"
+    )
+    rows.append([(tax_label, f"admin_payout_tax:{channel_id}")])
     rows.append([("📜 История выплат", f"admin_payout_hist:{channel_id}")])
     rows.append([("⬅️  К каналам", "admin_payouts")])
     return inline_kb(rows)

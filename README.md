@@ -94,6 +94,8 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `BACKUP_HOUR` | нет | Час отправки бэкапа по местному времени (2) |
 | `LISTINGS_RETENTION_DAYS` | нет | Сколько дней хранить снятое объявление (30) |
 | `PAYMENTS_RETENTION_DAYS` | нет | Сколько дней хранить платёжные записи, минимум 7 (60) |
+| `MONTHLY_REPORT_ENABLED` | нет | Ежемесячная сводка по платежам 1-го числа (`true`) |
+| `MONTHLY_REPORT_HOUR` | нет | Час отправки сводки по местному времени (10) |
 | `PAYMENT_PROVIDER` | нет | `yookassa` или `yoomoney`. Пока не задан, заявки подтверждает админ вручную |
 | `YOOKASSA_SHOP_ID` / `YOOKASSA_SECRET_KEY` | нет | Реквизиты ЮKassa (API v3): с ними продавец получает ссылку на оплату |
 | `YOOKASSA_PAYMENT_PASSWORD` | нет | Пароль старого протокола ЮKassa (md5-подпись) |

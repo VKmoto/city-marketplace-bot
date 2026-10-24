@@ -111,10 +111,23 @@ def backup_caption(filename: str, payload: bytes, counts: dict) -> str:
     return "\n".join(lines)
 
 
-def seconds_until(hour: int, minute: int = 0, now: Optional[datetime] = None) -> float:
-    """Сколько секунд ждать до ближайшего наступления hour:minute (местное время)."""
+def seconds_until(hour: int, minute: int = 0, now: Optional[datetime] = None,
+                  day: Optional[int] = None) -> float:
+    """Сколько секунд ждать до ближайшего наступления hour:minute (местное время).
+
+    `day` задаёт число месяца (например, 1 — «первое число каждого месяца»):
+    если в этом месяце оно уже прошло, ждём до следующего.
+    """
     current = now or timefmt.now()
     target = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target <= current:
+    if day is not None:
+        target = target.replace(day=day)
+        if target <= current:
+            year, month = current.year, current.month + 1
+            if month == 13:
+                year, month = year + 1, 1
+            # Первое число есть в любом месяце, поэтому просто следующий месяц
+            target = target.replace(year=year, month=month)
+    elif target <= current:
         target = target + (datetime(2000, 1, 2) - datetime(2000, 1, 1))
     return max(1.0, (target - current).total_seconds())
