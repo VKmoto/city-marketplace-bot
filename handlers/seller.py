@@ -65,6 +65,12 @@ from utils import audit
 from utils import notify
 from utils import payments
 from utils.fsm import S
+from utils.validation import (
+    parse_price,
+    valid_contact,
+    valid_description,
+    valid_title,
+)
 from utils.common import (
     extract_message_id,
     extract_profile_link,
@@ -706,31 +712,21 @@ async def _start_field_edit(
 
 
 def _validate_edit(field: str, text: str):
-    """Проверяет новое значение. Возвращает (значение, текст ошибки)."""
+    """Проверяет новое значение. Возвращает (значение, текст ошибки, примечание)."""
     if field == "title":
-        if not 3 <= len(text) <= 100:
-            return None, "Название должно быть от 3 до 100 символов."
-        return text, None
+        return (*valid_title(text), None)
     if field == "price":
-        if text.lower() in ("бесплатно", "free", "0"):
-            return 0, None
-        cleaned = text.replace(",", ".").replace(" ", "").replace("₽", "")
-        try:
-            price = float(cleaned)
-        except ValueError:
-            return None, "Цена должна быть числом (или «бесплатно»)."
-        if price < 0:
-            return None, "Цена не может быть отрицательной."
-        return price, None
+        price, error = parse_price(text)
+        if error:
+            return None, error, None
+        return price, None, None
     if field == "description":
-        return (text or None), None
+        value, note = valid_description(text)
+        return value, None, note
     if field == "contact_info":
-        if len(text) < 3:
-            return None, "Контакт слишком короткий."
-        if len(text) > MAX_CONTACT_LENGTH:
-            return None, f"Контакт слишком длинный: максимум {MAX_CONTACT_LENGTH} символов."
-        return text, None
-    return None, "Это поле нельзя изменить."
+        value, error = valid_contact(text)
+        return value, error, None
+    return None, "Это поле нельзя изменить.", None
 
 
 async def _sync_channel_posts(api: MaxAPI, listing_id: int) -> int:
@@ -806,7 +802,8 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
         await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
         return
 
-    value, error = _validate_edit(field, text)
+    no_edit, note, edit_note = _validate_edit(field, text)
+    value, error, note = _validate_edit(field, text)
     if error:
         await edit(msg_id, api, f"❌ {error}\n\n{hint}", kb_back())
         return
@@ -833,6 +830,8 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
         )
     else:
         note = "✅ Изменения сохранены."
+    if edit_note:
+        note = f"{edit_note}\n\n{note}"
     await _render_listing_manage(user_id, api, msg_id, listing_id, note=note)
 
 
@@ -861,14 +860,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- НАЗВАНИЕ ----------
     if state == S.SELLER_TITLE:
-        if len(text) < 3 or len(text) > 100:
+        title, error = valid_title(text)
+        if error:
             await edit(
                 msg_id, api,
-                f"❌ Название должно быть 3–100 символов. Ты ввёл: {len(text)}.\nПопробуй снова:",
+                f"❌ {error}\nТы ввёл {len(text)} символов. Попробуй снова:",
                 kb_back(),
             )
             return
-        fsm.update_data(user_id, title=text)
+        fsm.update_data(user_id, title=title)
         fsm.set_state(user_id, S.SELLER_PRICE)
         await edit(
             msg_id, api,
@@ -879,14 +879,12 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- ЦЕНА ----------
     if state == S.SELLER_PRICE:
-        try:
-            price = float(text.replace(",", ".").replace(" ", "").replace("₽", ""))
-            if price < 0:
-                raise ValueError
-        except (TypeError, ValueError):
+        price, error = parse_price(text)
+        if error or price is None:
             await edit(
                 msg_id, api,
-                "❌ Не похоже на число. Введи цену цифрами (например, 1500) или нажми «Бесплатно»:",
+                f"❌ {error or 'Не похоже на число.'}\n"
+                "Введи цену цифрами (например, 1500) или нажми «Бесплатно»:",
                 kb_price(),
             )
             return
@@ -897,9 +895,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     # ---------- ОПИСАНИЕ ----------
     if state == S.SELLER_DESCRIPTION:
-        fsm.update_data(user_id, description=text or None)
+        description, note = valid_description(text)
+        fsm.update_data(user_id, description=description)
         fsm.set_state(user_id, S.SELLER_CONTACT)
-        await edit(msg_id, api, CONTACT_PROMPT, kb_contact_input())
+        text_out = CONTACT_PROMPT if not note else f"{note}\n\n{CONTACT_PROMPT}"
+        await edit(msg_id, api, text_out, kb_contact_input())
         return
 
     # ---------- КОНТАКТ ----------

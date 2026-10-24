@@ -104,6 +104,7 @@ from utils import audit
 from utils import notify
 from utils import timefmt
 from utils.fsm import S
+from utils.validation import clean_text
 from utils.common import (
     bot_deep_link,
     extract_message_id,    extract_phone,
@@ -996,6 +997,16 @@ async def _render_admin_mute(user_id: int, api: MaxAPI, msg_id: Optional[str]) -
     )
 
 
+def _valid_name(raw: str, what: str) -> tuple[Optional[str], Optional[str]]:
+    """Название категории/канала/города: 2–64 символа без управляющих символов."""
+    text = clean_text(raw, 200).strip()
+    if len(text) < 2:
+        return None, f"Слишком короткое {what}: минимум 2 символа."
+    if len(text) > 64:
+        return None, f"Слишком длинное {what}: максимум 64 символа."
+    return text, None
+
+
 def _int_tail(payload: str) -> Optional[int]:
     """Достаёт число из payload вида 'prefix:123'."""
     try:
@@ -1556,14 +1567,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
 
     state, data, msg_id = fsm.get_state(user_id)
     body = message.get("body") or {}
-    text = (body.get("text") or "").strip()
+    text = clean_text((body.get("text") or "")).strip()
 
     if state == S.ADMIN_CAT_ADD:
-        if len(text) < 2:
-            await edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
+        name, error = _valid_name(text, "название категории")
+        if error:
+            await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
             return
         parent_id = data.get("parent_id")
-        add_category(text, parent_id=parent_id)
+        add_category(name, parent_id=parent_id)
         fsm.set_state(user_id, S.IDLE)
         if parent_id:
             await _render_category_card(user_id, api, msg_id, parent_id)
@@ -1572,12 +1584,13 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         return
 
     if state == S.ADMIN_CAT_RENAME:
-        if len(text) < 2:
-            await edit(msg_id, api, "❌ Слишком короткое название. Ещё раз:", kb_back())
+        name, error = _valid_name(text, "название категории")
+        if error:
+            await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
             return
         cat_id = data.get("category_id")
         if cat_id:
-            rename_category(cat_id, text)
+            rename_category(cat_id, name)
         fsm.set_state(user_id, S.IDLE)
         await _render_categories(user_id, api, msg_id)
         return
@@ -1598,6 +1611,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             fsm.set_state(user_id, S.IDLE)
             await _render_channels(user_id, api, msg_id)
             return
+        city, error = _valid_name(text, "название города")
+        if error:
+            await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
+            return
+        text = city
         add_channel(ch_id, text, text)
         log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=text)
         # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека
@@ -1651,12 +1669,13 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         await _render_channels(user_id, api, msg_id)
         return
     if state == S.ADMIN_CH_RENAME:
-        if len(text) < 2:
-            await edit(msg_id, api, "❌ Слишком короткое. Ещё раз:", kb_back())
+        name, error = _valid_name(text, "название канала")
+        if error:
+            await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
             return
         ch_id = data.get("channel_id")
         if ch_id:
-            update_channel_title(ch_id, text)
+            update_channel_title(ch_id, name)
         fsm.set_state(user_id, S.IDLE)
         if ch_id:
             await _render_channel_card(user_id, api, msg_id, ch_id)

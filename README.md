@@ -67,6 +67,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
 | [`docs/OUTREACH.md`](docs/OUTREACH.md) | письмо и коммерческое предложение владельцу канала: как приглашать партнёров |
 | [`docs/LEGAL.md`](docs/LEGAL.md) | юридический контур: документы, согласие перед меню, уведомление в РКН, удаление данных, чеки НПД |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | проверка безопасности: SQL-инъекции, валидация ввода, права, подделка платёжных уведомлений, что осталось |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | журнал договорённостей и очередь работ |
 | [`docs/AUDIT.md`](docs/AUDIT.md) | технический аудит: что исправлено, что осталось |
 
@@ -171,7 +172,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 554 теста
+python -m pytest        # 574 теста
 ```
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок

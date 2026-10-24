@@ -284,6 +284,7 @@ async def _process_cancelled_payment(api: MaxAPI, parsed: dict, get_payment, get
     Без этой ветки заявка оставалась «pending» навсегда: продавец видел «ждёт оплаты»,
     а объявление из платного раздела так и не публиковалось и не возвращалось в очередь.
     """
+    from utils import payments
     from utils.billing import apply_failed_payment
 
     payment = None
@@ -298,6 +299,16 @@ async def _process_cancelled_payment(api: MaxAPI, parsed: dict, get_payment, get
         logger.warning(
             "Отмена оплаты ЮKassa: заявка не найдена (payment_id=%s, id=%s)",
             parsed.get("payment_id"), parsed.get("external_id"),
+        )
+        return
+
+    # Тело уведомления не подписано: подлинность подтверждаем запросом в API,
+    # иначе отмену любого чужого платежа можно изобразить обычным POST-ом.
+    confirmed = await payments.fetch_yookassa_payment(parsed.get("external_id"))
+    if not confirmed or confirmed.get("status") != "canceled":
+        logger.warning(
+            "Отмена оплаты не подтверждена ЮKassa (заявка #%s, статус %s) — пропускаю",
+            payment["payment_id"], (confirmed or {}).get("status"),
         )
         return
 

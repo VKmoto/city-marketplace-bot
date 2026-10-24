@@ -189,7 +189,7 @@ def test_short_title_is_rejected(monkeypatch, fake_redis):
     _run(seller.on_edit_message(_message("ok"), api))
 
     assert updates == []
-    assert "от 3 до 100" in api.update_message.await_args.args[1]
+    assert "3–100" in api.update_message.await_args.args[1]
     assert fsm.get_state(SELLER_ID)[0] == S.SELLER_EDIT_TITLE  # остаёмся в правке
 
 

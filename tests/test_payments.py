@@ -377,6 +377,11 @@ def test_canceled_payment_closes_request_and_warns_seller(monkeypatch):
     monkeypatch.setattr(models, "get_payment_by_external_id", lambda ext: _payment())
     monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: True)
     monkeypatch.setattr(models, "get_listing", lambda lid: _listing())
+
+    async def canceled(external_id):
+        return {"id": external_id, "status": "canceled"}
+
+    monkeypatch.setattr(payments, "fetch_yookassa_payment", canceled)
     api = AsyncMock()
     warnings = []
 
@@ -391,6 +396,26 @@ def test_canceled_payment_closes_request_and_warns_seller(monkeypatch):
     assert warnings and warnings[0][0] == SELLER_ID
     assert "не прошла" in warnings[0][1]
     assert "продвижение" in warnings[0][1].lower() or "размещения" in warnings[0][1].lower()
+
+
+def test_forged_cancel_notification_is_ignored(monkeypatch):
+    """Тело уведомления не подписано: без подтверждения из API отмену не применяем."""
+    import bot
+
+    monkeypatch.setattr(models, "get_payment", lambda pid: _payment())
+    monkeypatch.setattr(models, "get_payment_by_external_id", lambda ext: _payment())
+    marked = []
+    monkeypatch.setattr(models, "mark_payment_cancelled", lambda pid: marked.append(pid))
+
+    async def still_pending(external_id):
+        return {"id": external_id, "status": "pending"}
+
+    monkeypatch.setattr(payments, "fetch_yookassa_payment", still_pending)
+    api = AsyncMock()
+
+    _run(bot.process_payment_notification(api, "yookassa", _cancelled_notification()))
+
+    assert marked == [], "поддельная отмена не должна закрывать заявку"
 
 
 def test_canceled_placement_returns_listing_to_moderation(monkeypatch):

@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from utils.money import split_amount
+from utils.validation import likeword
 from database import db_cursor
 from config import MAX_LISTINGS_PER_SELLER, LISTING_AUTODELETE_DAYS
 
@@ -1066,11 +1067,14 @@ def _search_like(word: str) -> str:
 
     Морфологии в Postgres нет (без расширений), поэтому для слов от 4 символов
     отбрасываем последнюю букву — этого хватает для падежных окончаний.
+
+    Метки LIKE экранируются (`utils.validation.likeword`): иначе запрос «%» находил
+    бы все объявления, а «_» — любое слово из одного символа.
     """
     w = (word or "").strip().lower()
     if len(w) >= 4:
         w = w[:-1]
-    return f"%{w}%"
+    return likeword(w)
 
 
 def count_search_listings(
