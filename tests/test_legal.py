@@ -87,7 +87,7 @@ def test_guide_is_written_simply_and_covers_key_steps():
     assert "✅ Одобрить" in html and "❌ Отклонить" in html
     assert "Платные разделы" in html
     assert "Если что-то не работает" in html
-    assert "не читает переписку" in html
+    assert "не хранит историю чатов" in html
 
 
 def test_new_owner_notification_has_guide_button(monkeypatch, fake_redis):

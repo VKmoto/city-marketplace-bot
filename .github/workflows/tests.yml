@@ -39,6 +39,9 @@ jobs:
       - name: Имена без импорта и опечатки
         run: python tools/check_names.py
 
+      - name: Документация совпадает с кодом
+        run: python tools/check_docs.py --tests
+
       - name: Тесты
         # Переменные окружения тестам не нужны: tests/conftest.py подставляет
         # безопасные значения до импорта config.py, а база и Redis подменяются.

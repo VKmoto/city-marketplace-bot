@@ -14,7 +14,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://user:pass@localhost:5432/tes
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("WEBHOOK_SECRET", "test-secret-123")
 os.environ.setdefault("WEBHOOK_URL", "https://example.com")
-os.environ.setdefault("ADMIN_USER_ID", "115030210")
+os.environ.setdefault("ADMIN_USER_ID", "1000000001")
 
 import fakeredis  # noqa: E402
 import middlewares.rate_limiter as rate_limiter  # noqa: E402

@@ -35,6 +35,7 @@ def test_workflow_runs_tests_and_name_check():
     text = _text()
     assert "python -m pytest" in text, "шаг с тестами потерян"
     assert "tools/check_names.py" in text, "шаг проверки имён потерян"
+    assert "tools/check_docs.py" in text, "шаг сверки документации потерян"
 
 
 def test_workflow_installs_dev_requirements():

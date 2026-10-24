@@ -14,7 +14,7 @@ import models
 from utils import db_backup, timefmt
 from utils.validation import PRICE_MAX, parse_price
 
-UID = 115030210
+UID = 1000000001
 
 
 def _run(coro):

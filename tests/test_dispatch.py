@@ -32,11 +32,11 @@ def test_bot_started_is_dispatched(monkeypatch):
     calls = _patch(monkeypatch)
 
     _run(bot_module.dispatch_update(
-        {"update_type": "bot_started", "timestamp": 1, "user": {"user_id": 115030210}},
+        {"update_type": "bot_started", "timestamp": 1, "user": {"user_id": 1000000001}},
         None,
     ))
 
-    assert calls == [("menu", {"user_id": 115030210})]
+    assert calls == [("menu", {"user_id": 1000000001})]
 
 
 def test_callback_is_dispatched_by_update_type(monkeypatch):

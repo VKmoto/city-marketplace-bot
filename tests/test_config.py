@@ -9,7 +9,7 @@ REQUIRED_ENV = {
     "MAX_BOT_TOKEN": "test-token",
     "WEBHOOK_SECRET": "test-secret-123",
     "WEBHOOK_URL": "https://example.com",
-    "ADMIN_USER_ID": "115030210",
+    "ADMIN_USER_ID": "1000000001",
 }
 
 
