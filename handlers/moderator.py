@@ -30,6 +30,7 @@ from models import (
     set_placement_price,
     clear_placement_price,
     get_channel_accrual,
+    get_channel_payout_totals,
     payout_breakdown,
     list_recent_users,
     count_users,
@@ -98,6 +99,51 @@ def _crumb(user_id: int) -> str:
     except Exception:
         logger.exception("Не удалось определить, владелец ли %s", user_id)
         return MOD_CRUMB
+
+
+def _income_block(channel_id: int) -> str:
+    """Доходы и расчёты с админом для статистики владельца.
+
+    Показывается всегда, даже при нулях: владелец должен видеть, что расчёты вообще
+    ведутся, и сколько начислено/выплачено — а не пустое место вместо цифр.
+    """
+    try:
+        accrual = get_channel_accrual(channel_id)
+        breakdown = accrual.get("breakdown") or payout_breakdown(
+            accrual.get("accrued") or 0,
+            int(accrual.get("owner_share_percent") or 100),
+            int(accrual.get("owner_tax_percent") or 0),
+        )
+        payouts = get_channel_payout_totals(channel_id)
+    except Exception:
+        logger.exception("Не удалось посчитать доходы канала %s", channel_id)
+        return (
+            "\n\n💰 Доходы и выплаты\n"
+            "Начислено: — · к выплате: — · выплачено: —\n"
+            "Не удалось прочитать данные, попробуйте позже."
+        )
+    lines = [
+        "",
+        "",
+        "💰 Доходы и выплаты",
+        f"Начислено (не выплачено): {fmt_money(breakdown['accrued'])}",
+    ]
+    if breakdown["tax_percent"]:
+        lines.append(
+            f"🧾 Налог {breakdown['tax_percent']}%: −{fmt_money(breakdown['tax'])} "
+            f"→ база {fmt_money(breakdown['base'])}"
+        )
+    lines.append(
+        f"→ К выплате: {fmt_money(breakdown['payout'])} "
+        f"(доля {breakdown['share_percent']}%)"
+    )
+    lines.append(
+        f"Выплачено всего: {fmt_money(payouts['paid'])} "
+        f"(выплат: {payouts['count']})"
+    )
+    if not breakdown["accrued"] and not payouts["count"]:
+        lines.append("Платных размещений и выплат пока не было — цифры нулевые.")
+    return "\n".join(lines)
 
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
@@ -710,6 +756,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             f"🔴  Продано: {stats['sold']}\n"
             f"⚫ Отклонено: {stats['rejected']}"
         )
+        if is_channel_owner(user_id, channel_id):
+            text += _income_block(channel_id)
         # Статистика — экран верхнего уровня панели, поэтому «Назад» ведёт в панель,
         # а не на карточку канала (иначе выглядит как провал на уровень вглубь)
         await edit(msg_id, api, text, inline_kb([[("⬅️  Назад", "mod_menu")]]))
@@ -885,7 +933,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await render(
             user_id, api, msg_id,
             f"{breadcrumb(_crumb(user_id), '📜 Журнал канала')}\n\n" + audit.format_log(rows),
-            kb_back(),
+            # Журнал — экран верхнего уровня панели: «Назад» возвращает в панель
+            inline_kb([[("⬅️  Назад", "mod_menu")]]),
         )
         return
 

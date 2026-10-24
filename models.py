@@ -2256,6 +2256,25 @@ def _count_payments(cur, channel_id: int) -> int:
     return int(row.get("cnt") or 0)
 
 
+def get_channel_payout_totals(channel_id: int) -> dict:
+    """Сколько уже выплачено каналу: сумма и число выплат.
+
+    Нужно для статистики владельца: он должен видеть расчёты с админом даже тогда,
+    когда денег ещё не было (нули, а не пустой экран).
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT COALESCE(SUM(amount), 0) AS paid, COUNT(*) AS cnt
+            FROM channel_payouts
+            WHERE channel_id = %s
+            """,
+            (channel_id,),
+        )
+        row = cur.fetchone() or {}
+        return {"paid": row.get("paid") or 0, "count": int(row.get("cnt") or 0)}
+
+
 def list_channel_payouts(channel_id: int, limit: int = 10) -> list[dict]:
     with db_cursor() as cur:
         cur.execute(
