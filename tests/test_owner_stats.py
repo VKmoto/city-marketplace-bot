@@ -88,7 +88,8 @@ def test_moderator_does_not_see_income_block(monkeypatch, fake_redis):
 
 # ==================== Журнал: назад в панель ====================
 
-def test_journal_back_goes_to_panel(monkeypatch, fake_redis):
+def test_journal_back_returns_to_channel_card(monkeypatch, fake_redis):
+    """Журнал открывается из «Моего канала» — туда и возвращаемся."""
     _env(monkeypatch)
     monkeypatch.setattr(moderator, "get_channel_audit", lambda cid, limit=10: [
         {"created_at": None, "user_id": 1, "action": "test", "details": ""},
@@ -103,4 +104,15 @@ def test_journal_back_goes_to_panel(monkeypatch, fake_redis):
 
     keyboard = api.update_message.await_args.kwargs["attachments"][0]
     payloads = [b["payload"] for row in keyboard["payload"]["buttons"] for b in row]
-    assert payloads == ["mod_menu"]
+    assert payloads == ["mod_channel"]
+
+
+def test_journal_back_button_opens_channel_card(monkeypatch, fake_redis):
+    _env(monkeypatch)
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-3")
+
+    _run(moderator.on_callback({"payload": "mod_channel", "user": {"user_id": UID}}, api))
+
+    moderator._render_channel_card.assert_awaited_once()

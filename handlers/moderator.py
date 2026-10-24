@@ -933,8 +933,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await render(
             user_id, api, msg_id,
             f"{breadcrumb(_crumb(user_id), '📜 Журнал канала')}\n\n" + audit.format_log(rows),
-            # Журнал — экран верхнего уровня панели: «Назад» возвращает в панель
-            inline_kb([[("⬅️  Назад", "mod_menu")]]),
+            # Журнал открывается из карточки «Мой канал» — туда и возвращаем
+            inline_kb([[("⬅️  Назад", "mod_channel")]]),
         )
         return
 
