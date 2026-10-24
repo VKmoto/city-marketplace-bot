@@ -209,14 +209,40 @@ def test_channel_owner_cannot_be_removed(monkeypatch, fake_redis):
 
 # ==================== Админ назначает владельца канала ====================
 
-def test_admin_can_start_owner_assignment(monkeypatch, fake_redis):
+def test_admin_opens_owner_picker(monkeypatch, fake_redis):
+    """Владельца выбирают кнопкой из последних подключившихся: user_id не нужен."""
     monkeypatch.setattr(admin, "is_admin", lambda uid: False)
+    monkeypatch.setattr(admin, "get_channel", lambda cid: dict(CHANNELS[0]))
+    monkeypatch.setattr(admin, "list_recent_users", lambda limit=10: [
+        {"user_id": OWNER_ID, "username": "vladimir"},
+    ])
+    monkeypatch.setattr(admin, "count_users", lambda: 1)
+    monkeypatch.setattr(admin, "get_user", lambda uid: {"user_id": uid, "username": "vladimir"})
     api = AsyncMock()
     fsm.clear(ADMIN_USER_ID)
     fsm.set_msg_id(ADMIN_USER_ID, "a-1")
+
     _run(admin.on_callback(
         {"payload": "admin_ch_owner:10", "user": {"user_id": ADMIN_USER_ID}}, api
     ))
+
+    text = api.update_message.await_args.args[1]
+    assert "Кто владелец канала" in text
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    assert f"admin_owner_pick:10:{OWNER_ID}" in _payloads(kb)
+    assert "admin_ch_owner_manual:10" in _payloads(kb)
+
+
+def test_admin_can_still_type_owner_manually(monkeypatch, fake_redis):
+    monkeypatch.setattr(admin, "is_admin", lambda uid: False)
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-1b")
+
+    _run(admin.on_callback(
+        {"payload": "admin_ch_owner_manual:10", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
     assert fsm.get_state(ADMIN_USER_ID)[0] == admin.S.ADMIN_CH_OWNER
     assert "владельца канала" in api.update_message.await_args.args[1]
 

@@ -426,6 +426,20 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     ])
 
 
+def kb_owner_picker(users: list[dict], channel_id: int, has_owner: bool) -> dict:
+    """Выбор владельца канала из последних подключившихся (user_id вводить не нужно)."""
+    rows: list[list[tuple[str, str]]] = []
+    for u in _cap(users):
+        name = str(u.get("username") or "").strip()
+        label = f"👤 {name}" if name else f"👤 Без ника · {u['user_id']}"
+        rows.append([(label[:60], f"admin_owner_pick:{channel_id}:{u['user_id']}")])
+    rows.append([("⌨️ Ввести вручную", f"admin_ch_owner_manual:{channel_id}")])
+    if has_owner:
+        rows.append([("🚫 Снять владельца", f"admin_owner_clear:{channel_id}")])
+    rows.append([("⬅️  Назад", f"admin_ch_open:{channel_id}")])
+    return inline_kb(rows)
+
+
 def kb_stats() -> dict:
     return inline_kb([
         [("📅  За неделю", "stats_week"), ("📈  По категориям", "stats_cats")],

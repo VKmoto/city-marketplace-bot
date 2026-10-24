@@ -45,6 +45,8 @@ from models import (
     set_user_blocked,
     get_user,
     get_user_profile_link,
+    list_recent_users,
+    count_users,
     list_pending_payments,
     get_payment,
     mark_payment_succeeded,
@@ -74,6 +76,7 @@ from keyboards import (
     kb_category_card,
     kb_channels_admin,
     kb_channel_card,
+    kb_owner_picker,
     kb_moderators_admin,
     kb_moderator_card,
     kb_settings,
@@ -188,6 +191,65 @@ async def _render_stats(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> Non
     await edit(msg_id, api, text, kb_stats())
 
 
+async def _render_owner_picker(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int
+) -> None:
+    """Выбор владельца канала из списка последних подключившихся.
+
+    В MAX у людей нет ника, а user_id в личном чате не посмотреть — вводить его руками
+    почти невозможно. Поэтому показываем тех, кто первым написал боту: владелец канала
+    почти всегда среди них.
+    """
+    ch = get_channel(channel_id)
+    if not ch:
+        await _render_channels(user_id, api, msg_id)
+        return
+    limit = 10
+    users = list_recent_users(limit)
+    total = count_users()
+    owner_id = ch.get("owner_user_id")
+
+    text = (
+        f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['title'])}\n\n"
+        "Кто владелец канала? Выбери из последних подключившихся.\n"
+    )
+    if users:
+        text += f"Показаны {len(users)} из {total}.\n"
+    else:
+        text += "Пока никто не писал боту — попроси владельца нажать «Начать»."
+    if owner_id:
+        owner = get_user(owner_id) or {}
+        name = owner.get("username") or owner_id
+        text += f"\nСейчас владелец: {name}"
+    text += (
+        "\n\nВладелец получает все права модератора и назначает своих модераторов."
+        "\nЕсли нужного человека нет в списке — попроси его нажать «Начать» в профиле"
+        " бота: он появится здесь первым."
+    )
+    await edit(
+        msg_id, api, text,
+        kb_owner_picker(users, channel_id, has_owner=bool(owner_id)),
+    )
+
+
+async def _assign_owner(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, owner_id: Optional[int]
+) -> None:
+    """Назначает или снимает владельца канала (журнал + уведомление новому владельцу)."""
+    ch = get_channel(channel_id)
+    if not ch:
+        await _render_channels(user_id, api, msg_id)
+        return
+    set_channel_owner(channel_id, owner_id)
+    log_action(
+        user_id, audit.ACTION_OWNER_SET, "channel", channel_id, channel_id,
+        details=f"владелец: {owner_id}" if owner_id else "владелец снят",
+    )
+    if owner_id:
+        await _notify_new_owner(api, owner_id, channel_id)
+    await _render_channel_card(user_id, api, msg_id, channel_id)
+
+
 async def _render_channels(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     channels = get_all_channels_for_admin()
     if not channels:
@@ -210,7 +272,12 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
         return
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
     owner_id = ch.get("owner_user_id")
-    owner_line = f"👑 Владелец: {owner_id}" if owner_id else "👑 Владелец не назначен"
+    if owner_id:
+        owner = get_user(owner_id) or {}
+        owner_name = owner.get("username") or owner_id
+        owner_line = f"👑 Владелец: {owner_name}"
+    else:
+        owner_line = "👑 Владелец не назначен"
     text = (
         f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['title'])}\n\n"
         f"🌍 Город: {ch['city']}\n"
@@ -439,19 +506,43 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload.startswith("admin_ch_owner:"):
-        try:
-            ch_id = int(payload.split(":", 1)[1])
-        except ValueError:
+        channel_id = _int_tail(payload)
+        if channel_id is None:
+            return
+        await _render_owner_picker(user_id, api, msg_id, channel_id)
+        return
+
+    if payload.startswith("admin_ch_owner_manual:"):
+        ch_id = _int_tail(payload)
+        if ch_id is None:
             return
         fsm.set_state(user_id, S.ADMIN_CH_OWNER)
         fsm.update_data(user_id, channel_id=ch_id)
         await edit(
             msg_id, api,
-            "Пришли user_id владельца канала — он получит все права модератора "
-            "и сможет назначать своих модераторов.\n"
+            "Пришли user_id или @username владельца канала — он получит все права "
+            "модератора и сможет назначать своих модераторов.\n"
             "Чтобы снять владельца, пришли 0.",
             kb_back(),
         )
+        return
+
+    if payload.startswith("admin_owner_pick:"):
+        parts = payload.split(":")
+        if len(parts) != 3:
+            return
+        try:
+            ch_id, owner_id = int(parts[1]), int(parts[2])
+        except ValueError:
+            return
+        await _assign_owner(user_id, api, msg_id, ch_id, owner_id)
+        return
+
+    if payload.startswith("admin_owner_clear:"):
+        ch_id = _int_tail(payload)
+        if ch_id is None:
+            return
+        await _assign_owner(user_id, api, msg_id, ch_id, None)
         return
 
     if payload.startswith("admin_ch_del:"):

@@ -29,6 +29,31 @@ def get_user(user_id: int) -> Optional[dict]:
         return cur.fetchone()
 
 
+def list_recent_users(limit: int = 10) -> list[dict]:
+    """Последние подключившиеся: кто первым написал боту.
+
+    Нужно, чтобы владельца канала можно было выбрать из списка: в MAX у людей нет
+    ника, а user_id в личке не посмотреть — вводить его руками почти невозможно.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT user_id, username, created_at FROM users
+            ORDER BY created_at DESC, user_id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def count_users() -> int:
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS cnt FROM users")
+        row = cur.fetchone() or {}
+        return int(row.get("cnt") or 0)
+
+
 def set_user_profile_link(user_id: int, link: str) -> None:
     """Запоминает ссылку на профиль продавца — из неё делается кнопка «Написать»."""
     with db_cursor() as cur:
