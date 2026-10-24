@@ -70,6 +70,48 @@ def test_privacy_names_bot_and_data():
     assert "не более 90 дней" in html, "срок хранения логов"
 
 
+# ==================== Гайд для владельцев каналов ====================
+
+def test_guide_is_served():
+    resp = _run(bot.handle_guide(types.SimpleNamespace()))
+    html = resp.text
+    assert resp.content_type == "text/html"
+    assert "Гайд для владельца канала" in html
+
+
+def test_guide_is_written_simply_and_covers_key_steps():
+    """Гайд для владельца: три шага подключения, модерация, платные разделы, проблемы."""
+    html = _run(bot.handle_guide(types.SimpleNamespace())).text
+    assert "Добавить бота в канал администратором" in html
+    assert "Панель модератора" in html
+    assert "✅ Одобрить" in html and "❌ Отклонить" in html
+    assert "Платные разделы" in html
+    assert "Если что-то не работает" in html
+    assert "не читает переписку" in html
+
+
+def test_new_owner_notification_has_guide_button(monkeypatch, fake_redis):
+    monkeypatch.setattr(admin, "WEBHOOK_URL", "https://example.amvera.tech")
+    monkeypatch.setattr(admin, "get_channel", lambda cid: {"title": "Барахолка"})
+    sent = []
+    api = AsyncMock()
+
+    async def fake_service(api_, uid, text, keyboard=None, **_):
+        sent.append((uid, text, keyboard))
+
+    monkeypatch.setattr(admin.notify, "send_service", fake_service)
+
+    _run(admin._notify_new_owner(api, 777, -100))
+
+    assert sent, "владельцу уходит уведомление"
+    uid, text, keyboard = sent[0]
+    assert uid == 777 and "владельцем канала" in text
+    urls = {
+        btn.get("url") for row in keyboard["payload"]["buttons"] for btn in row
+    }
+    assert "https://example.amvera.tech/guide" in urls
+
+
 def test_unknown_document_is_404():
     import aiohttp.web as web
     from aiohttp import web as web_mod  # noqa: F401

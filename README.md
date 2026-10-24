@@ -33,6 +33,7 @@ utils/            # fsm (Redis, с резервом в памяти), redis_guar
                   # ЮMoney/ЮKassa), timefmt, tls, root_ca, search_parser
 tools/            # check_connections.py — диагностика БД, Redis и TLS до MAX API
 legal/            # тексты документов (Политика, Согласие, Оферта) — отдаются на /legal/*
+static/guide.html # гайд для владельцев каналов — отдаётся на /guide
 certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
 ```
 
@@ -170,7 +171,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 539 тестов
+python -m pytest        # 542 теста
 ```
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок

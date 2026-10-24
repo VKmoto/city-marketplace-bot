@@ -114,6 +114,21 @@ async def handle_legal_doc(request: web.Request) -> web.Response:
     return web.Response(text=html, content_type="text/html", charset="utf-8")
 
 
+async def handle_guide(request: web.Request) -> web.Response:
+    """Гайд для владельцев каналов: /guide.
+
+    Живёт на сервере, потому что его нужно просто отправить ссылкой будущему
+    владельцу канала — без docx и вложений.
+    """
+    path = Path(__file__).parent / "static" / "guide.html"
+    try:
+        html = await asyncio.to_thread(path.read_text, encoding="utf-8")
+    except FileNotFoundError:
+        logger.error("Гайд не найден: %s", path)
+        raise web.HTTPNotFound()
+    return web.Response(text=html, content_type="text/html", charset="utf-8")
+
+
 async def handle_pay_result(request: web.Request) -> web.Response:
     """Куда ЮKassa возвращает человека после оплаты: /pay/success и /pay/fail.
 
@@ -874,6 +889,7 @@ def create_app() -> web.Application:
     app.router.add_get("/legal", handle_legal_doc)
     app.router.add_get("/legal/", handle_legal_doc)
     app.router.add_get("/legal/{doc}", handle_legal_doc)
+    app.router.add_get("/guide", handle_guide)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)

@@ -6,7 +6,7 @@ import logging
 from decimal import Decimal
 from typing import Optional
 
-from config import ADMIN_USER_ID, MAX_CATEGORY_LEVELS
+from config import ADMIN_USER_ID, MAX_CATEGORY_LEVELS, WEBHOOK_URL
 from max_api import MaxAPI
 from models import (
     is_admin,
@@ -1457,16 +1457,21 @@ async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None
     try:
         ch = get_channel(channel_id)
         title = ch["title"] if ch else str(channel_id)
+        guide_url = f"{(WEBHOOK_URL or '').rstrip('/')}/guide"
+        rows: list = [[("🛡 Открыть панель модератора", "mod_open"), ("✅  ОК", "dismiss")]]
+        if WEBHOOK_URL:
+            # Гайд на пять минут: владельцу проще начать с инструкции, чем с панели
+            rows.insert(0, [{"type": "link", "text": "📘 Гайд для владельца",
+                             "url": guide_url}])
         await notify.send_service(
             api, owner_id,
             (
                 f"👑 Ты назначен владельцем канала «{title}».\n\n"
                 "Тебе доступны все функции модератора: проверка объявлений, настройки "
-                "канала и назначение своих модераторов."
+                "канала и назначение своих модераторов.\n\n"
+                "Если это впервые — открой гайд: там по шагам, что делать."
             ),
-            keyboard=inline_kb([
-                [("🛡 Открыть панель модератора", "mod_open"), ("✅  ОК", "dismiss")]
-            ]),
+            keyboard=inline_kb(rows),
         )
     except Exception:
         logger.exception("Не удалось уведомить владельца канала %s", owner_id)
