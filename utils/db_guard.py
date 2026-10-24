@@ -26,7 +26,7 @@ NOTICE_INTERVAL_SECONDS = 300
 _last_notice: dict[int, float] = {}
 # И отдельно — админу, чтобы он видел аварию без чтения логов
 ADMIN_NOTICE_INTERVAL_SECONDS = 900
-_last_admin_notice = 0.0
+_last_admin_notice: float | None = None
 
 
 def db_ready() -> bool:
@@ -38,7 +38,7 @@ def reset_notice_state() -> None:
     """Сбрасывает троттлинг (используется в тестах)."""
     global _last_admin_notice
     _last_notice.clear()
-    _last_admin_notice = 0.0
+    _last_admin_notice = None
 
 
 async def notify_unavailable(api: MaxAPI, user_id: int, admin_id: int = 0) -> None:
@@ -47,13 +47,19 @@ async def notify_unavailable(api: MaxAPI, user_id: int, admin_id: int = 0) -> No
     from utils import notify
 
     now = time.monotonic()
-    if now - _last_notice.get(user_id, 0.0) >= NOTICE_INTERVAL_SECONDS:
+    # «Ещё не отправляли» — это None, а не 0.0: на свежем контейнере monotonic()
+    # может быть меньше интервала, и тогда первое сообщение не уходило вовсе.
+    last = _last_notice.get(user_id)
+    if last is None or now - last >= NOTICE_INTERVAL_SECONDS:
         _last_notice[user_id] = now
         try:
             await notify.send_warning(api, user_id, DB_NOTICE_TEXT)
         except Exception:  # noqa: BLE001 — сообщение не должно ломать обработку
             pass
-    if admin_id and now - _last_admin_notice >= ADMIN_NOTICE_INTERVAL_SECONDS:
+    if admin_id and (
+        _last_admin_notice is None
+        or now - _last_admin_notice >= ADMIN_NOTICE_INTERVAL_SECONDS
+    ):
         _last_admin_notice = now
         since = db_down_since()
         details = f"\nПоследняя ошибка: {db_last_error()}" if db_last_error() else ""

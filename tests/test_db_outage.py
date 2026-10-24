@@ -8,6 +8,8 @@ import asyncio
 import time
 from unittest.mock import AsyncMock
 
+import pytest
+
 import database
 import handlers.router as router
 from utils import db_guard, fsm
@@ -17,6 +19,16 @@ UID = 321
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def fresh_process_clock(monkeypatch):
+    """Как на свежем контейнере в CI: monotonic() маленький, а не миллионы секунд.
+
+    Именно из-за этого падал GitHub Actions: бот считал, что «прошло мало времени»,
+    и первое уведомление об аварии не отправлялось.
+    """
+    monkeypatch.setattr(db_guard.time, "monotonic", lambda: 3.0)
 
 
 def _reset_db_state():
@@ -117,6 +129,24 @@ def test_message_does_not_open_scenarios_when_db_is_down(monkeypatch, fake_redis
 
     texts = [call.kwargs["text"] for call in api.send_message.await_args_list]
     assert db_guard.DB_NOTICE_TEXT in texts, "пользователю — понятная плашка"
+
+
+def test_first_notice_is_not_swallowed_on_fresh_process(monkeypatch, fake_redis):
+    """Регрессия CI: на свежем контейнере monotonic() меньше интервала.
+
+    Раньше «ещё не отправляли» хранилось как 0.0, и на раннере, где monotonic() = 5 с,
+    условие «прошло 300 с» не выполнялось — первая плашка не уходила вовсе.
+    """
+    api = AsyncMock()
+    api.send_message.return_value = {"message": {"body": {"mid": "w-0"}}}
+    db_guard.reset_notice_state()
+    monkeypatch.setattr(db_guard.time, "monotonic", lambda: 5.0)
+
+    _run(db_guard.notify_unavailable(api, UID, admin_id=999))
+
+    texts = [call.kwargs["text"] for call in api.send_message.await_args_list]
+    assert db_guard.DB_NOTICE_TEXT in texts, "первая плашка должна уйти"
+    assert any("База данных недоступна" in t for t in texts), "и админу тоже"
 
 
 def test_notice_is_throttled(fake_redis):
