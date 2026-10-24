@@ -244,7 +244,8 @@ def init_db() -> None:
         ) from last_err
     conn = _pool.getconn()
     try:
-        with conn.cursor() as cur:
+        # RealDictCursor: строки читаются по имени колонки (information_schema и т. п.)
+        with conn.cursor(cursor_factory=extras.RealDictCursor) as cur:
             cur.execute(SCHEMA_SQL)
             # Миграция: в MAX Bot API message_id — строка (Message.body.mid),
             # поэтому в старых БД колонку BIGINT переводим в TEXT.
@@ -373,27 +374,55 @@ def init_db() -> None:
     _fill_payment_channels()
 
 
+def _row_value(row, name: str, index: int = 0):
+    """Значение из строки курсора: и для словаря (RealDict), и для кортежа.
+
+    В `init_db` курсор создаётся обычным (`conn.cursor()`), и `fetchone()` отдаёт
+    кортеж. Именованный доступ там падал с AttributeError — ровно этим бот
+    и не запускался после расширения денежных колонок.
+    """
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return row.get(name)
+    try:
+        return row[index]
+    except (IndexError, TypeError):
+        return None
+
+
 def _widen_money_column(cur, table: str, column: str, precision: int = 14) -> None:
     """Расширяет DECIMAL-колонку до нужной точности, если она уже (идемпотентно).
 
-    `ALTER TYPE` с той же точностью Postgres пропускает, но проверка через
-    information_schema избавляет от лишней блокировки таблицы на каждом старте.
+    Сбой расширения не должен останавливать запуск бота: цена свыше старого лимита
+    просто не сохранится с понятной ошибкой, а канал и модерация продолжат работать.
     """
-    cur.execute(
-        """
-        SELECT numeric_precision FROM information_schema.columns
-        WHERE table_name = %s AND column_name = %s
-        """,
-        (table, column),
-    )
-    row = cur.fetchone() or {}
-    current = row.get("numeric_precision")
+    current = None
+    try:
+        cur.execute(
+            """
+            SELECT numeric_precision FROM information_schema.columns
+            WHERE table_name = %s AND column_name = %s
+            """,
+            (table, column),
+        )
+        current = _row_value(cur.fetchone(), "numeric_precision")
+    except Exception:
+        logger.exception("Не удалось узнать точность %s.%s", table, column)
+        return
     if current is not None and int(current) >= precision:
         return
-    cur.execute(
-        f"ALTER TABLE {table} ALTER COLUMN {column} TYPE DECIMAL({precision},2)"
-    )
-    logger.info("Колонка %s.%s расширена до DECIMAL(%s,2)", table, column, precision)
+    try:
+        cur.execute(
+            f"ALTER TABLE {table} ALTER COLUMN {column} TYPE DECIMAL({precision},2)"
+        )
+        logger.info("Колонка %s.%s расширена до DECIMAL(%s,2)", table, column, precision)
+    except Exception:
+        logger.exception(
+            "Не удалось расширить %s.%s до DECIMAL(%s,2) — цены выше прежнего лимита "
+            "не сохранятся, остальное работает",
+            table, column, precision,
+        )
 
 
 def _fill_payment_channels() -> None:
@@ -406,7 +435,7 @@ def _fill_payment_channels() -> None:
     conn = None
     try:
         conn = _pool.getconn()
-        with conn.cursor() as cur:
+        with conn.cursor(cursor_factory=extras.RealDictCursor) as cur:
             cur.execute(
                 """
                 SELECT p.payment_id, p.listing_id, p.amount, p.kind,
@@ -474,7 +503,7 @@ def _fill_search_text() -> None:
     conn = None
     try:
         conn = _pool.getconn()
-        with conn.cursor() as cur:
+        with conn.cursor(cursor_factory=extras.RealDictCursor) as cur:
             cur.execute(
                 "SELECT listing_id, title, description FROM listings "
                 "WHERE search_text IS NULL"
