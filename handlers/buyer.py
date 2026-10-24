@@ -1,6 +1,7 @@
 """
 Роль «Покупатель». Каталог (город → категория → подкатегория → список),
-поиск с include/exclude, карточка объявления, ретрансляция продавцу.
+поиск с include/exclude, карточка объявления. Бот не пересылает сообщения
+между людьми: контакт продавца стоит в тексте объявления.
 """
 import logging
 from typing import Optional
@@ -25,8 +26,6 @@ from models import (
     trigrams_available,
     count_search_listings,
     count_listings_across_channels,
-    get_or_create_dialog,
-    save_message,
     create_report,
     count_new_reports,
     pause_listing,
@@ -355,20 +354,6 @@ async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     await render(user_id, api, msg_id, text, attachments=attachments)
 
 
-async def _render_contact_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:
-    listing = get_listing(listing_id)
-    if not listing or listing["status"] != "active":
-        await _warn_and_menu(user_id, api, msg_id, "❌ Объявление больше не актуально.")
-        return
-    fsm.update_data(user_id, listing_id=listing_id, seller_id=listing["seller_id"])
-    fsm.set_state(user_id, S.BUYER_MSG_TO_SELLER)
-    await render(
-        user_id, api, msg_id,
-        f"Напиши сообщение продавцу по объявлению «{listing['title']}»:",
-        kb_back(),
-    )
-
-
 # ==================== Обработка callback ====================
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:
@@ -564,22 +549,6 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _render_similar(user_id, api, msg_id, lid)
         return
 
-    # === СВЯЗАТЬСЯ С ПРОДАВЦОМ ===
-    if payload.startswith("contact:"):
-        try:
-            lid = int(payload.split(":", 1)[1])
-        except ValueError:
-            return
-        try:
-            await _render_contact_screen(user_id, api, msg_id, lid)
-        except Exception:
-            logger.exception("Не удалось открыть контакты объявления %s", lid)
-            await _warn_and_menu(
-                user_id, api, msg_id,
-                "⚠️ Контакты не открылись. Возвращаю в главное меню — выбери раздел.",
-            )
-        return
-
     # === ЖАЛОБА НА ОБЪЯВЛЕНИЕ ===
     if payload.startswith("report:"):
         try:
@@ -745,15 +714,6 @@ async def _handle_back(user_id: int, api: MaxAPI, msg_id: Optional[str], state: 
         fsm.set_state(user_id, S.BUYER_CATEGORY)
         await _render_category_screen(user_id, api, msg_id)
 
-    elif state == S.BUYER_MSG_TO_SELLER:
-        lid = data.get("listing_id") or data.get("current_listing_id")
-        if lid:
-            fsm.set_state(user_id, S.BUYER_LIST)
-            await _render_list_screen(user_id, api, msg_id)
-        else:
-            fsm.set_state(user_id, S.BUYER_CITY)
-            await _render_city_screen(user_id, api, msg_id)
-
 
 # ==================== Обработка текста ====================
 
@@ -776,40 +736,4 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         fsm.update_data(user_id, search_words=words or None, exclude_words=excl or None, page=0)
         fsm.set_state(user_id, S.BUYER_LIST)
         await _render_list_screen(user_id, api, msg_id)
-        return
-
-    # === СООБЩЕНИЕ ПРОДАВЦУ ===
-    if state == S.BUYER_MSG_TO_SELLER:
-        if not text:
-            return
-        listing_id = data.get("listing_id")
-        seller_id = data.get("seller_id")
-        if not listing_id or not seller_id:
-            fsm.clear(user_id)
-            await _warn_and_menu(user_id, api, msg_id, "⚠️  Что-то потерялось. Начни заново.")
-            return
-
-        dialog_id = get_or_create_dialog(listing_id, user_id, seller_id)
-        save_message(dialog_id, user_id, text)
-        fsm.update_data(user_id, dialog_id=dialog_id)
-
-        listing = get_listing(listing_id)
-        title = listing["title"] if listing else "объявление"
-
-        await api.send_message(
-            user_id=seller_id,
-            text=(
-                f"💬  Сообщение по объявлению «{title}»:\n\n"
-                f"{text}\n\n"
-                f"Ответь мне, и я перешлю покупателю."
-            ),
-        )
-
-        await edit(
-            msg_id, api,
-            "✅ Сообщение отправлено продавцу.\n\n"
-            "Ответ придёт в этот чат.\n"
-            "Ты можешь написать ещё или вернуться к списку.",
-            kb_back(),
-        )
         return

@@ -155,34 +155,28 @@ def _message(text, user_id=ADMIN_USER_ID):
     return {"sender": {"user_id": user_id}, "body": {"text": text}}
 
 
-def test_router_command_skips_relay(monkeypatch, fake_redis):
+def test_router_command_goes_to_menu(monkeypatch, fake_redis):
+    """Команда /start — это меню, и ничего больше: пересылки сообщений в боте нет."""
     _patch_roles(monkeypatch)
-    calls = []
-
-    async def fake_relay(message, api):
-        calls.append(1)
-        return True
-
-    import handlers.relay as relay
-    monkeypatch.setattr(relay, "try_relay_seller_reply", fake_relay)
     monkeypatch.setattr(router, "upsert_user", lambda *a, **kw: None)
     api = _api("menu-6")
     fsm.clear(ADMIN_USER_ID)
 
     _run(router.handle_message(_message("/start"), api))
 
-    assert calls == [], "/start не должен уходить как ответ продавца покупателю"
     api.send_message.assert_awaited_once()
+
+
+def test_router_has_no_message_relay(monkeypatch, fake_redis):
+    """Бот не пересылает сообщения между людьми: модуля ретрансляции больше нет."""
+    import importlib.util
+
+    assert importlib.util.find_spec("handlers.relay") is None
+    assert "relay" not in dir(router)
 
 
 def test_router_idle_text_falls_back_to_menu(monkeypatch, fake_redis):
     _patch_roles(monkeypatch)
-
-    async def fake_relay(message, api):
-        return False
-
-    import handlers.relay as relay
-    monkeypatch.setattr(relay, "try_relay_seller_reply", fake_relay)
     monkeypatch.setattr(router, "upsert_user", lambda *a, **kw: None)
     api = _api("menu-7")
     fsm.clear(ADMIN_USER_ID)

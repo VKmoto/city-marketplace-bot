@@ -198,7 +198,7 @@ async def handle_message(message: dict, api) -> None:
         return
 
     # FSM покупателя
-    if state in (S.BUYER_SEARCH, S.BUYER_MSG_TO_SELLER):
+    if state == S.BUYER_SEARCH:
         try:
             from handlers import buyer
             await buyer.on_message(message, api)
@@ -222,8 +222,7 @@ async def handle_message(message: dict, api) -> None:
     body = message.get("body") or {}
     text = (body.get("text") or "").strip()
 
-    # Команда «покажи меню» работает из любого состояния и раньше ретрансляции:
-    # /start не должен улетать покупателю как ответ продавца.
+    # Команда «покажи меню» работает из любого состояния.
     try:
         from handlers import menu
         if menu.is_menu_command(text):
@@ -231,14 +230,6 @@ async def handle_message(message: dict, api) -> None:
             return
     except Exception:
         logger.exception("Ошибка в обработке команды меню")
-
-    # Fallback: ретрансляция ответа продавца покупателю
-    try:
-        from handlers import relay
-        if await relay.try_relay_seller_reply(message, api):
-            return
-    except Exception:
-        logger.exception("Ошибка в relay")
 
     # Текст вне сценария: показываем меню, чтобы было чем продолжить. Без этого
     # после очистки чата или перезапуска бота пользователь оставался без кнопок.

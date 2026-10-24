@@ -72,8 +72,6 @@ class S:
     BUYER_SUBCATEGORY = "buyer_subcategory"
     BUYER_LIST = "buyer_list"
     BUYER_SEARCH = "buyer_search"
-    BUYER_MSG_TO_SELLER = "buyer_msg"
-    SELLER_REPLY_TO_BUYER = "seller_reply"
     # Админ/модератор
     ADMIN_CAT_ADD = "admin_cat_add"
     ADMIN_CAT_RENAME = "admin_cat_rename"

@@ -72,20 +72,20 @@ def test_render_sends_new_message_if_mid_is_stale(fake_redis):
     assert fsm.get_state(8)[2] == "m-2"
 
 
-def test_contact_screen_works_from_channel_post(fake_redis, monkeypatch):
-    """Кнопка «Связаться с продавцом» в посте канала раньше молча ничего не делала."""
-    listing = {"listing_id": 5, "title": "Велосипед", "status": "active", "seller_id": 99}
-    monkeypatch.setattr(buyer, "get_listing", lambda listing_id: listing)
+def test_bot_does_not_render_contact_screen_anymore(fake_redis):
+    """Пересылки сообщений между людьми больше нет: экрана «напиши продавцу» тоже."""
+    assert not hasattr(buyer, "_render_contact_screen")
+    assert not hasattr(buyer, "get_or_create_dialog")
+
+
+def test_contact_payload_is_ignored(fake_redis):
+    """Старая кнопка «Связаться» из прежних сообщений не должна ничего отправлять."""
     api = AsyncMock()
-    api.send_message.return_value = {"message": {"body": {"mid": "m-3"}}}
     fsm.clear(9)
 
-    _run(buyer._render_contact_screen(9, api, None, 5))
+    _run(buyer.on_callback({"payload": "contact:5", "user": {"user_id": 9}}, api))
 
-    api.send_message.assert_awaited_once()
-    text = api.send_message.await_args.kwargs["text"]
-    assert "Велосипед" in text
-    assert fsm.get_state(9)[0] == S.BUYER_MSG_TO_SELLER
+    api.send_message.assert_not_awaited()
 
 
 # ==================== Автоопределение канала ====================
