@@ -143,8 +143,10 @@ class MaxAPI:
             return False
         if not _answer_guard(str(callback_id)):
             return False
+        # Пустое тело MAX отвергает: 400 «proto.payload: Empty request body».
+        # Ответ без изменений — это просто пустой JSON-объект.
         result = await self._request(
-            "POST", "/answers", params={"callback_id": str(callback_id)}
+            "POST", "/answers", params={"callback_id": str(callback_id)}, json={}
         )
         ok = not result.get("error")
         if not ok:
