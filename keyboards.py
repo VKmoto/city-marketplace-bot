@@ -1,7 +1,7 @@
 """Построители inline-клавиатур для MAX. Лимиты: 210 кнопок, 30 рядов, 7 в ряду."""
 from typing import Optional
 
-from config import MAX_CATEGORY_LEVELS
+from config import MAX_CATEGORY_LEVELS, WEBHOOK_URL
 
 MAX_BUTTONS_PER_ROW = 7
 MAX_ROWS = 30
@@ -288,7 +288,7 @@ def kb_moderation(
 
 
 def kb_moderator_menu(has_multiple_channels: bool = False, is_owner: bool = False) -> dict:
-    rows: list[list[tuple[str, str]]] = [
+    rows: list = [
         [("📋 Модерация", "modq_open"), ("📊  Статистика", "mod_stats")],
         [("📢  Мой канал", "mod_channel"), ("⚙️  Настройки", "mod_settings")],
     ]
@@ -296,6 +296,10 @@ def kb_moderator_menu(has_multiple_channels: bool = False, is_owner: bool = Fals
         rows.append([("👥 Модераторы канала", "mod_team")])
     if has_multiple_channels:
         rows.append([("🔀 Сменить канал", "mod_switch")])
+    if is_owner and WEBHOOK_URL:
+        # Постоянный доступ к инструкции: владелец не должен искать ссылку в переписке
+        rows.append([{"type": "link", "text": "📘 Гайд для владельца",
+                      "url": f"{WEBHOOK_URL.rstrip('/')}/guide"}])
     rows.append([("⬅️  В главное меню", "start_menu")])
     return inline_kb(rows)
 

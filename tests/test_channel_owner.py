@@ -21,7 +21,11 @@ def _run(coro):
 
 
 def _payloads(kb) -> set:
-    return {btn["payload"] for row in kb["payload"]["buttons"] for btn in row}
+    """Payload кнопок; у кнопок-ссылок payload нет — берём url."""
+    return {
+        btn.get("payload") or btn.get("url")
+        for row in kb["payload"]["buttons"] for btn in row
+    }
 
 
 def _setup_channel(monkeypatch, owner_id=OWNER_ID, moderators=None):
@@ -56,6 +60,24 @@ def test_channel_card_hides_settings_from_plain_moderator():
 def test_team_button_only_for_owner():
     assert "mod_team" in _payloads(kb_moderator_menu(is_owner=True))
     assert "mod_team" not in _payloads(kb_moderator_menu(is_owner=False))
+
+
+def test_owner_panel_has_permanent_guide_link(monkeypatch):
+    """У владельца канала под рукой постоянная инструкция — ссылкой в меню."""
+    import keyboards as kb_module
+
+    monkeypatch.setattr(kb_module, "WEBHOOK_URL", "https://example.amvera.tech")
+    owner_kb = kb_moderator_menu(is_owner=True)
+    urls = {
+        btn.get("url") for row in owner_kb["payload"]["buttons"] for btn in row
+    }
+    assert "https://example.amvera.tech/guide" in urls
+
+    mod_kb = kb_moderator_menu(is_owner=False)
+    mod_urls = {
+        btn.get("url") for row in mod_kb["payload"]["buttons"] for btn in row
+    }
+    assert "https://example.amvera.tech/guide" not in mod_urls, "обычному модератору гайд не нужен"
 
 
 def test_team_keyboard_lists_moderators():
