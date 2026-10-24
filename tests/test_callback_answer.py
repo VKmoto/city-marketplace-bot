@@ -1,12 +1,13 @@
-"""Ответ на callback: MAX требует непустое тело запроса.
+"""`POST /answers`: MAX не принимает «пустое» подтверждение нажатия.
 
-Живой лог: на каждое нажатие кнопки `POST /answers` отвечал
-`400 {'code': 'proto.payload', 'message': 'Empty request body'}` — потому что запрос
-уходил без тела. Подтверждение не работало, кнопки снова «залипали», а лог забивался
-ошибками.
+Живой лог показал два шага: сначала `400 proto.payload: Empty request body`
+(запрос без тела), потом `400 proto.payload: message or notification required`
+(тело `{}`). То есть платформа требует в ответе либо новое сообщение, либо
+всплывающее уведомление — «просто отпустить кнопку» нельзя.
+Поэтому бот больше не подтверждает нажатия: свой экран он присылает обычной правкой
+сообщения, а метод `answer_callback` остаётся только для осмысленных ответов.
 """
 import asyncio
-from unittest.mock import AsyncMock
 
 import max_api
 
@@ -24,40 +25,50 @@ class _Capture:
         return {"success": True}
 
 
-def test_answer_callback_sends_json_body(monkeypatch):
+def test_answer_with_text_sends_message(monkeypatch):
     api = max_api.MaxAPI("token")
     capture = _Capture()
     monkeypatch.setattr(api, "_request", capture)
-    monkeypatch.setattr(max_api, "_last_answer_at", 0.0, raising=False)
 
-    ok = _run(api.answer_callback("cb-1"))
+    ok = _run(api.answer_callback("cb-1", text="Готово"))
 
     assert ok is True
     method, path, kwargs = capture.calls[0]
     assert (method, path) == ("POST", "/answers")
-    assert kwargs.get("params") == {"callback_id": "cb-1"}
-    assert kwargs.get("json") == {}, "пустое тело MAX отвергает — нужен хотя бы {}"
+    assert kwargs["params"] == {"callback_id": "cb-1"}
+    assert kwargs["json"] == {"message": {"text": "Готово"}}
 
 
-def test_answer_callback_respects_rate_limit(monkeypatch):
+def test_answer_with_keyboard_attaches_it(monkeypatch):
+    from keyboards import kb_back
+
     api = max_api.MaxAPI("token")
     capture = _Capture()
     monkeypatch.setattr(api, "_request", capture)
-    max_api._last_answer_at = 0.0
 
-    _run(api.answer_callback("cb-1"))
-    _run(api.answer_callback("cb-2"))
+    _run(api.answer_callback("cb-2", text="Экран", keyboard=kb_back()))
 
-    assert len(capture.calls) == 1, "не чаще двух ответов в секунду"
+    body = capture.calls[0][2]["json"]
+    assert body["message"]["attachments"][0]["type"] == "inline_keyboard"
 
 
-def test_answer_callback_reports_failure(monkeypatch):
+def test_answer_without_text_sends_notification(monkeypatch):
+    """Пустой ответ невозможен: минимум `notification`, иначе MAX ответит 400."""
     api = max_api.MaxAPI("token")
+    capture = _Capture()
+    monkeypatch.setattr(api, "_request", capture)
 
-    async def failing(method, path, **kwargs):
-        return {"error": "http_400"}
+    _run(api.answer_callback("cb-3"))
 
-    monkeypatch.setattr(api, "_request", failing)
-    max_api._last_answer_at = 0.0
+    body = capture.calls[0][2]["json"]
+    assert "notification" in body or "message" in body
+    assert body != {}
 
-    assert _run(api.answer_callback("cb-3")) is False
+
+def test_answer_without_callback_id_does_nothing(monkeypatch):
+    api = max_api.MaxAPI("token")
+    capture = _Capture()
+    monkeypatch.setattr(api, "_request", capture)
+
+    assert _run(api.answer_callback("")) is False
+    assert capture.calls == []

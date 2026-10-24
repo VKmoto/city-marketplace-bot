@@ -165,25 +165,26 @@ def test_checkbox_can_be_unchecked(monkeypatch, fake_redis):
     assert any(t.startswith("⬜ Согласие") for t in labels)
 
 
-def test_callback_is_acknowledged_before_processing(monkeypatch, fake_redis):
-    """MAX отпускает кнопку только после POST /answers — иначе нажатия «залипают»."""
+def test_webhook_does_not_answer_callbacks(monkeypatch, fake_redis):
+    """MAX требует в `/answers` сообщение или уведомление — подтверждать нечем.
+
+    Поэтому вебхук сразу ставит апдейт в очередь, а свой экран бот присылает правкой
+    сообщения (раньше здесь был `POST /answers` и 400 на каждое нажатие).
+    """
     import types as _types
 
-    answered = []
+    assert not hasattr(bot, "_ack_callback")
+    monkeypatch.setattr(bot, "verify_webhook_request", lambda request: True)
+    workers = AsyncMock()
+    request = _types.SimpleNamespace(
+        app={"workers": workers},
+        json=AsyncMock(return_value={"callback": {"callback_id": "cb-1"}}),
+    )
 
-    class FakeAPI:
-        async def answer_callback(self, callback_id):
-            answered.append(callback_id)
-            return True
+    resp = _run(bot.handle_webhook(request))
 
-    monkeypatch.setattr(bot, "_ack_callback", bot._ack_callback)  # вызываем настоящий
-    app = {"max_api": FakeAPI(), "workers": AsyncMock()}
-    request = _types.SimpleNamespace(app=app)
-    update = {"callback": {"callback_id": "cb-1", "payload": "consent:pd"}}
-
-    _run(bot._ack_callback(request, update))
-
-    assert answered == ["cb-1"]
+    assert resp.status == 200
+    workers.submit.assert_called_once()
 
 
 def test_moderator_memo_allows_posting_for_someone_else():

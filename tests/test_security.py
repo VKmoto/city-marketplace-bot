@@ -305,13 +305,6 @@ def test_successful_payment_requires_api_confirmation(monkeypatch):
 
 # ==================== Прочее ====================
 
-def test_callback_ack_is_rate_limited():
-    """MAX разрешает не больше двух ответов на callback в секунду."""
-    max_api._last_answer_at = 0.0
-    assert max_api._answer_guard("cb-1") is True
-    assert max_api._answer_guard("cb-2") is False, "второй подряд — слишком часто"
-
-
 def test_legal_route_rejects_traversal():
     import types as _types
 

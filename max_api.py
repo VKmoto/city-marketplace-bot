@@ -7,7 +7,6 @@
 """
 import asyncio
 import logging
-import time
 from typing import Optional
 
 import aiohttp
@@ -16,22 +15,6 @@ from config import MAX_API_BASE
 from utils.tls import build_ssl_context
 
 logger = logging.getLogger("bot.api")
-
-# Не чаще двух ответов на callback в секунду (лимит MAX). Ключ — диалог/канал,
-# но callback_id уникален на нажатие, поэтому ограничиваем по времени последнего
-# ответа на весь процесс: для одного человека это и есть «в тот же диалог».
-_ANSWER_MIN_INTERVAL = 0.5
-_last_answer_at = 0.0
-
-
-def _answer_guard(_callback_id: str) -> bool:
-    """Пропускает ответ, если с прошлого прошло больше 0.5 с."""
-    global _last_answer_at
-    now = time.monotonic()
-    if now - _last_answer_at < _ANSWER_MIN_INTERVAL:
-        return False
-    _last_answer_at = now
-    return True
 
 
 def _extract_upload_token(data) -> Optional[str]:
@@ -130,23 +113,28 @@ class MaxAPI:
         return result
 
     # === Callback ===
-    async def answer_callback(self, callback_id: str) -> bool:
-        """Подтверждает нажатие кнопки: MAX сразу снимает «ожидание» у пользователя.
+    async def answer_callback(
+        self, callback_id: str, text: Optional[str] = None, keyboard: Optional[dict] = None
+    ) -> bool:
+        """Отвечает на нажатие кнопки: обновляет сообщение или показывает уведомление.
 
-        Без этого запроса приложение держит кнопку в состоянии «нажата, жду ответа»
-        и второе нажатие доходит только после того, как мы отредактируем сообщение —
-        отсюда «срабатывает со второго-третьего раза». Лимит MAX — не более двух
-        ответов в секунду на диалог, поэтому вызовы притормаживаются по времени
-        последнего ответа (см. `_answer_guard`).
+        MAX не умеет «просто подтвердить» нажатие: в теле обязателен `message` или
+        `notification` (иначе `400 proto.payload: message or notification required`).
+        Поэтому метод осмысленно вызывать только тогда, когда ответ уже есть —
+        с новым текстом сообщения; «пустое» подтверждение запрещено платформой.
         """
         if not callback_id:
             return False
-        if not _answer_guard(str(callback_id)):
-            return False
-        # Пустое тело MAX отвергает: 400 «proto.payload: Empty request body».
-        # Ответ без изменений — это просто пустой JSON-объект.
+        body: dict = {}
+        if text is not None:
+            message: dict = {"text": text}
+            if keyboard:
+                message["attachments"] = [keyboard]
+            body["message"] = message
+        else:
+            body["notification"] = "Готово"
         result = await self._request(
-            "POST", "/answers", params={"callback_id": str(callback_id)}, json={}
+            "POST", "/answers", params={"callback_id": str(callback_id)}, json=body
         )
         ok = not result.get("error")
         if not ok:
