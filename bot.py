@@ -56,8 +56,30 @@ async def handle_webhook(request: web.Request) -> web.Response:
 
     # Отвечаем MAX сразу (он ждёт 200 не дольше 30 секунд), а разбор апдейта
     # ставим в очередь потоков-воркеров.
+    #
+    # Ответ на callback отправляем ДО обработки: MAX отпускает кнопку только после
+    # `POST /answers`, иначе приложение держит её «нажатой» и следующие нажатия
+    # доходят с задержкой («срабатывает со второго-третьего раза»).
+    await _ack_callback(request, update)
     request.app["workers"].submit(process_update, update)
     return web.Response(status=200, text="ok")
+
+
+async def _ack_callback(request: web.Request, update: dict) -> None:
+    """Быстрое подтверждение нажатия кнопки — не дольше секунды, ошибки не важны."""
+    callback = update.get("callback")
+    if not isinstance(callback, dict):
+        return
+    callback_id = callback.get("callback_id")
+    if not callback_id:
+        return
+    api = request.app.get("max_api")
+    if api is None:
+        return
+    try:
+        await asyncio.wait_for(api.answer_callback(callback_id), timeout=1.0)
+    except Exception:
+        logger.debug("Не удалось подтвердить callback %s", callback_id)
 
 
 async def handle_payment_notification(request: web.Request) -> web.Response:

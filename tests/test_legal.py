@@ -134,7 +134,8 @@ def test_consent_callbacks_are_routed_to_menu(monkeypatch, fake_redis):
 
 def test_checkbox_toggles_change_labels(monkeypatch, fake_redis):
     """После нажатия галочка становится «☑️» — видно, что клик сработал."""
-    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=True, offer=False))
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=False, offer=False))
+    monkeypatch.setattr(menu, "set_user_consent", lambda uid, kind, ver: None)
     api = AsyncMock()
     fsm.clear(UID)
     fsm.set_msg_id(UID, "m-9")
@@ -144,7 +145,45 @@ def test_checkbox_toggles_change_labels(monkeypatch, fake_redis):
     kb = api.update_message.await_args.kwargs["attachments"][0]
     labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
     assert any(t.startswith("☑️ Согласие") for t in labels)
-    assert any(t.startswith("⬜ Принимаю") for t in labels), "второй пункт ещё не принят"
+    assert any(t.startswith("⬜ Условия") for t in labels), "второй пункт ещё не принят"
+
+
+def test_checkbox_can_be_unchecked(monkeypatch, fake_redis):
+    """Повторное нажатие снимает галочку: отзыв согласия должен быть доступен."""
+    monkeypatch.setattr(menu, "get_user_consents", lambda uid: _consents(pd=True, offer=False))
+    cleared = []
+    monkeypatch.setattr(menu, "clear_user_consent", lambda uid, kind: cleared.append((uid, kind)))
+    api = AsyncMock()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-10")
+
+    _run(menu.on_consent_callback(UID, api, "m-10", "consent:pd"))
+
+    assert cleared == [(UID, "pd")]
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
+    assert any(t.startswith("⬜ Согласие") for t in labels)
+
+
+def test_callback_is_acknowledged_before_processing(monkeypatch, fake_redis):
+    """MAX отпускает кнопку только после POST /answers — иначе нажатия «залипают»."""
+    import types as _types
+
+    answered = []
+
+    class FakeAPI:
+        async def answer_callback(self, callback_id):
+            answered.append(callback_id)
+            return True
+
+    monkeypatch.setattr(bot, "_ack_callback", bot._ack_callback)  # вызываем настоящий
+    app = {"max_api": FakeAPI(), "workers": AsyncMock()}
+    request = _types.SimpleNamespace(app=app)
+    update = {"callback": {"callback_id": "cb-1", "payload": "consent:pd"}}
+
+    _run(bot._ack_callback(request, update))
+
+    assert answered == ["cb-1"]
 
 
 def test_moderator_memo_allows_posting_for_someone_else():

@@ -558,10 +558,10 @@ def kb_consent(pd_done: bool, offer_done: bool, base_url: str) -> dict:
                       "url": f"{base}/legal/consent"}])
         rows.append([{"type": "link", "text": "📄 Договор-оферта",
                       "url": f"{base}/legal/offer"}])
-    pd_label = ("☑️ Согласие на обработку ПДн получено" if pd_done
-                else "⬜ Согласен на обработку ПДн")
-    offer_label = ("☑️ Условия оферты приняты" if offer_done
-                   else "⬜ Принимаю условия оферты")
+    # Короткие подписи: MAX обрезает длинные («Согласие на обработку ПДн полу…»),
+    # а человек должен видеть, что стоит галочка
+    pd_label = "☑️ Согласие на ПДн" if pd_done else "⬜ Согласие на ПДн"
+    offer_label = "☑️ Условия оферты" if offer_done else "⬜ Условия оферты"
     rows.append([(pd_label, "consent:pd")])
     rows.append([(offer_label, "consent:offer")])
     ready = pd_done and offer_done

@@ -52,6 +52,20 @@ def set_user_consent(user_id: int, kind: str, version: str) -> None:
         )
 
 
+def clear_user_consent(user_id: int, kind: str) -> None:
+    """Снимает отметку согласия — человек снял галочку, то есть отозвал согласие.
+
+    Отзыв обязателен по закону (ч. 2 ст. 9 152-ФЗ), поэтому галочка должна сниматься
+    так же просто, как ставится.
+    """
+    column = "consent_pd_at" if kind == "pd" else "consent_offer_at"
+    with db_cursor() as cur:
+        cur.execute(
+            f"UPDATE users SET {column} = NULL WHERE user_id = %s",
+            (user_id,),
+        )
+
+
 def get_user_consents(user_id: int) -> dict:
     """Что уже принято: даты согласия на ПДн и оферты, редакция, отметка удаления."""
     with db_cursor() as cur:

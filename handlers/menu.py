@@ -14,6 +14,7 @@ from typing import Optional
 from config import ADMIN_USER_ID, LEGAL_VERSION, WEBHOOK_URL
 from max_api import MaxAPI
 from models import (
+    clear_user_consent,
     get_channel,
     get_user_consents,
     has_full_consent,
@@ -49,16 +50,25 @@ def legal_base_url() -> str:
 
 
 async def show_consent_gate(
-    user_id: int, api: MaxAPI, msg_id: Optional[str] = None
+    user_id: int,
+    api: MaxAPI,
+    msg_id: Optional[str] = None,
+    pd_done: Optional[bool] = None,
+    offer_done: Optional[bool] = None,
 ) -> None:
-    """Первый экран бота: согласие на ПДн и принятие оферты — разными действиями."""
-    try:
-        consents = get_user_consents(user_id) or {}
-    except Exception:
-        logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
-        consents = {}
-    pd_done = bool(consents.get("consent_pd_at"))
-    offer_done = bool(consents.get("consent_offer_at"))
+    """Первый экран бота: согласие на ПДн и принятие оферты — разными действиями.
+
+    `pd_done`/`offer_done` можно передать готовыми: после нажатия состояние известно,
+    и лишний запрос в БД только замедляет отклик кнопки.
+    """
+    if pd_done is None or offer_done is None:
+        try:
+            consents = get_user_consents(user_id) or {}
+        except Exception:
+            logger.exception("Не удалось прочитать согласия пользователя %s", user_id)
+            consents = {}
+        pd_done = bool(consents.get("consent_pd_at"))
+        offer_done = bool(consents.get("consent_offer_at"))
     await render(
         user_id, api, msg_id, CONSENT_TEXT,
         kb_consent(pd_done, offer_done, legal_base_url()),
@@ -75,7 +85,11 @@ def has_consent(user_id: int) -> bool:
 
 
 async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], payload: str) -> None:
-    """Обрабатывает нажатия первого экрана: согласие, оферта, «Далее»."""
+    """Обрабатывает нажатия первого экрана: согласие, оферта, «Далее».
+
+    Галочки работают как переключатели: повторное нажатие снимает отметку (это отзыв
+    согласия — он должен быть так же доступен, как согласие).
+    """
     from utils import notify
 
     action = payload.split(":", 1)[-1]
@@ -88,17 +102,27 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
     offer_done = bool(consents.get("consent_offer_at"))
 
     if action == "pd":
-        if not pd_done:
+        if pd_done:
+            clear_user_consent(user_id, "pd")
+            logger.info("Согласие на обработку ПДн отозвано: %s", user_id)
+            pd_done = False
+        else:
             set_user_consent(user_id, "pd", LEGAL_VERSION)
             logger.info("Согласие на обработку ПДн получено: %s (%s)", user_id, LEGAL_VERSION)
-        await show_consent_gate(user_id, api, msg_id)
+            pd_done = True
+        await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
         return
 
     if action == "offer":
-        if not offer_done:
+        if offer_done:
+            clear_user_consent(user_id, "offer")
+            logger.info("Принятие оферты отозвано: %s", user_id)
+            offer_done = False
+        else:
             set_user_consent(user_id, "offer", LEGAL_VERSION)
             logger.info("Оферта принята: %s (%s)", user_id, LEGAL_VERSION)
-        await show_consent_gate(user_id, api, msg_id)
+            offer_done = True
+        await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
         return
 
     if action == "done":
@@ -107,7 +131,7 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
                 api, user_id,
                 "Нужны оба подтверждения: согласие на обработку данных и принятие оферты.",
             )
-            await show_consent_gate(user_id, api, msg_id)
+            await show_consent_gate(user_id, api, msg_id, pd_done=pd_done, offer_done=offer_done)
             return
         await send_main_menu(user_id, api, GREETING, reset=True)
 
