@@ -559,11 +559,13 @@ def kb_consent(pd_done: bool, offer_done: bool, base_url: str) -> dict:
     base = (base_url or "").rstrip("/")
     rows: list[list] = []
     if base:
-        rows.append([{"type": "link", "text": "📄 Политика обработки данных",
+        # Не 📄: на телефоне он похож на пустой чекбокс, а ниже как раз чекбоксы
+        # согласий — люди путали ссылку на документ с пунктом, который надо отметить
+        rows.append([{"type": "link", "text": "📜 Политика обработки данных",
                       "url": f"{base}/legal/privacy"}])
-        rows.append([{"type": "link", "text": "📄 Согласие на обработку ПДн",
+        rows.append([{"type": "link", "text": "📜 Согласие на обработку ПДн",
                       "url": f"{base}/legal/consent"}])
-        rows.append([{"type": "link", "text": "📄 Договор-оферта",
+        rows.append([{"type": "link", "text": "📜 Договор-оферта",
                       "url": f"{base}/legal/offer"}])
     # Короткие подписи: MAX обрезает длинные («Согласие на обработку ПДн полу…»),
     # а человек должен видеть, что стоит галочка

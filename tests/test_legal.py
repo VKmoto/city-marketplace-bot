@@ -277,6 +277,20 @@ def test_main_menu_after_consent(monkeypatch, fake_redis):
     assert api.send_message.await_args.kwargs["text"] == "Выбери раздел:"
 
 
+def test_document_buttons_do_not_look_like_checkboxes():
+    """📄 на телефоне похож на пустой чекбокс — рядом с чекбоксами согласий путал."""
+    from keyboards import kb_consent
+
+    kb = kb_consent(False, False, "https://example.amtech")
+    labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
+
+    documents = [t for t in labels if t.startswith("📜")]
+    assert len(documents) == 3, labels
+    for label in documents:
+        assert "📄" not in label
+        assert not label.startswith(("⬜", "☑️"))
+
+
 def test_unknown_document_is_404():
     import aiohttp.web as web
     from aiohttp import web as web_mod  # noqa: F401
