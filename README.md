@@ -88,6 +88,8 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `MAX_CATEGORY_LEVELS` | нет | Максимальная вложенность категорий (3) |
 | `PROMOTION_ENABLED` | нет | Показывать ли платное продвижение объявлений (`true`) |
 | `PROMOTION_BASE_PRICE` | нет | Базовая цена продвижения: 3 дня = она, 7 = ×2, 30 = ×8 (99) |
+| `BACKUP_ENABLED` | нет | Ежедневная резервная копия базы файлом в MAX (`true`) |
+| `BACKUP_HOUR` | нет | Час отправки бэкапа по местному времени (2) |
 | `PAYMENT_PROVIDER` | нет | `yookassa` или `yoomoney`. Пока не задан, заявки подтверждает админ вручную |
 | `YOOKASSA_SHOP_ID` / `YOOKASSA_SECRET_KEY` | нет | Реквизиты ЮKassa (API v3): с ними продавец получает ссылку на оплату |
 | `YOOKASSA_PAYMENT_PASSWORD` | нет | Пароль старого протокола ЮKassa (md5-подпись) |
@@ -172,7 +174,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 574 теста
+python -m pytest        # 588 тестов
 ```
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок

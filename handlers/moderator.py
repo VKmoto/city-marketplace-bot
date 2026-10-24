@@ -66,6 +66,7 @@ from utils import audit
 from utils import notify
 from handlers.publishing import publish_listing_to_channel, requires_payment
 from utils.fsm import S
+from utils.validation import parse_price
 from utils.common import (
     extract_message_id,
     fmt_price,
@@ -497,7 +498,8 @@ async def _render_price_prompt(
         user_id, api, msg_id,
         f"{breadcrumb(MOD_CRUMB, '📢 Мой канал', '💳 Платные разделы', name)}\n\n"
         "Сколько стоит размещение одного объявления в этом разделе?\n"
-        "Напиши число в рублях, например 200. Чтобы сделать раздел бесплатным — 0.",
+        "Напиши число в рублях, например 200 или 200,50. "
+        "Чтобы сделать раздел бесплатным — 0.",
         kb_back(),
     )
 
@@ -515,13 +517,13 @@ async def _set_price_from_text(
     if not is_channel_owner(user_id, channel_id):
         await _deny_owner(user_id, api, msg_id)
         return
-    try:
-        price = int(str(text).strip().replace(" ", "").replace("₽", ""))
-    except ValueError:
-        await edit(msg_id, api, "❌ Нужно число, например 200 (или 0 — бесплатно).", kb_back())
-        return
-    if price < 0 or price > 100000:
-        await edit(msg_id, api, "❌ Цена должна быть от 0 до 100 000 ₽.", kb_back())
+    price, error = parse_price(text)
+    if error or price is None:
+        await edit(
+            msg_id, api,
+            f"❌ {error or 'Нужно число, например 200 (или 0 — бесплатно).'}",
+            kb_back(),
+        )
         return
 
     if price == 0:

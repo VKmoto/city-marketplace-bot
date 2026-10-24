@@ -347,6 +347,15 @@ def init_db() -> None:
                 ON payments(channel_id, status)
                 """
             )
+            # Цена до 999 999 999,99 не влезает в DECIMAL(10,2): расширяем колонки,
+            # где хранятся деньги. ALTER делаем только если точность меньше нужной.
+            for table, column in (
+                ("listings", "price"),
+                ("payments", "amount"),
+                ("channel_placement_prices", "price"),
+                ("channel_payouts", "amount"),
+            ):
+                _widen_money_column(cur, table, column)
         conn.commit()
         logger.info("Схема БД инициализирована")
     except Exception:        # Без отката соединение вернётся в пул в прерванной транзакции.
@@ -362,6 +371,29 @@ def init_db() -> None:
     _fill_search_text()
     _enable_trigrams()
     _fill_payment_channels()
+
+
+def _widen_money_column(cur, table: str, column: str, precision: int = 14) -> None:
+    """Расширяет DECIMAL-колонку до нужной точности, если она уже (идемпотентно).
+
+    `ALTER TYPE` с той же точностью Postgres пропускает, но проверка через
+    information_schema избавляет от лишней блокировки таблицы на каждом старте.
+    """
+    cur.execute(
+        """
+        SELECT numeric_precision FROM information_schema.columns
+        WHERE table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    )
+    row = cur.fetchone() or {}
+    current = row.get("numeric_precision")
+    if current is not None and int(current) >= precision:
+        return
+    cur.execute(
+        f"ALTER TABLE {table} ALTER COLUMN {column} TYPE DECIMAL({precision},2)"
+    )
+    logger.info("Колонка %s.%s расширена до DECIMAL(%s,2)", table, column, precision)
 
 
 def _fill_payment_channels() -> None:

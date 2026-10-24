@@ -26,6 +26,8 @@ from config import (
     LISTING_EXPIRY_WARNING_DAYS,
     PAYMENT_PROVIDER,
     PAYMENT_RETURN_URL,
+    BACKUP_ENABLED,
+    BACKUP_HOUR,
 )
 from database import init_db
 from middlewares.webhook_secret import verify_webhook_request
@@ -35,6 +37,8 @@ from utils import fsm
 from utils import notify
 from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
+from utils import timefmt
+from utils.db_backup import seconds_until
 
 logger = logging.getLogger("bot")
 
@@ -685,7 +689,63 @@ def _start_background_tasks() -> None:
     threading.Thread(target=_maintenance_thread, name="maintenance", daemon=True).start()
     if ADMIN_USER_ID and ADMIN_HOURLY_SUMMARY:
         threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
+    if ADMIN_USER_ID and BACKUP_ENABLED:
+        threading.Thread(target=_backup_thread, name="daily-backup", daemon=True).start()
     threading.Thread(target=_webhook_thread, name="webhook-watchdog", daemon=True).start()
+
+
+def _backup_thread() -> None:
+    asyncio.run(_daily_backup_loop())
+
+
+async def _daily_backup_loop() -> None:
+    """Раз в сутки в 02:00 по местному времени отправляет бэкап базы админу в MAX.
+
+    Время считается от текущего момента к ближайшим 02:00 — так перезапуск контейнера
+    не сдвигает расписание и не приводит к двум бэкапам за ночь.
+    """
+    while True:
+        wait = seconds_until(BACKUP_HOUR, 0)
+        logger.info(
+            "Резервная копия: следующий запуск через %.1f ч (%02d:00 %s)",
+            wait / 3600, BACKUP_HOUR, timefmt.tz_label(),
+        )
+        try:
+            await asyncio.sleep(wait)
+            await _send_backup(MaxAPI(BOT_TOKEN))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Не удалось сделать резервную копию — попробую через сутки")
+            await asyncio.sleep(3600)
+
+
+async def _send_backup(api: MaxAPI) -> bool:
+    """Собирает снимок базы и отправляет его файлом админу."""
+    from utils import db_backup
+
+    if not ADMIN_USER_ID:
+        logger.warning("Резервная копия пропущена: не задан ADMIN_USER_ID")
+        return False
+    try:
+        filename, payload, counts = await asyncio.to_thread(db_backup.build_backup)
+    except Exception:
+        logger.exception("Не удалось собрать резервную копию базы")
+        return False
+    caption = db_backup.backup_caption(filename, payload, counts)
+    sent = await api.send_file(ADMIN_USER_ID, filename, payload, caption)
+    if not sent:
+        logger.error("Резервная копия %s не отправлена в MAX", filename)
+        try:
+            from utils import notify
+
+            await notify.send_warning(
+                api, ADMIN_USER_ID,
+                "⚠️ Резервная копия за сегодня не отправлена — смотри лог бота.",
+            )
+        except Exception:
+            logger.exception("Не удалось предупредить админа о неудачном бэкапе")
+    return sent
 
 
 def _webhook_thread() -> None:

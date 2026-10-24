@@ -17,7 +17,7 @@ _ZERO_WIDTH = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 # шаблоном — «%» находит вообще всё, «_» — любой символ.
 _LIKE_SPECIAL = re.compile(r"([\\%_])")
 
-PRICE_MAX = 10_000_000          # 10 млн рублей — выше уже не цена, а ошибка ввода
+PRICE_MAX = 999_999_999.99      # верхняя граница цены товара и цены размещения
 TITLE_MIN, TITLE_MAX = 3, 100
 DESCRIPTION_MAX = 1000
 CONTACT_MIN, CONTACT_MAX = 3, 255
@@ -61,11 +61,12 @@ def parse_price(raw: Optional[str]) -> tuple[Optional[float], Optional[str]]:
     if text.lower() in ("бесплатно", "free"):
         return 0.0, None
     text = text.replace(",", ".")
+    # До 9 цифр в целой части и до 2 — в дробной: 999 999 999,99
     if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", text):
         return None, "Цена должна быть числом, например 1500 или 1500,50."
     value = float(text)
     if value > PRICE_MAX:
-        return None, f"Цена слишком большая: максимум {PRICE_MAX:,} ₽.".replace(",", " ")
+        return None, f"Цена слишком большая: максимум {PRICE_MAX:,.2f} ₽.".replace(",", " ")
     return value, None
 
 

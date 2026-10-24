@@ -133,6 +133,13 @@ PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa
 # Редакция юридических документов (Политика, Согласие, Оферта). Меняется при
 # публикации новой редакции: бот заново попросит согласие у тех, кто принял старую.
 LEGAL_VERSION = os.getenv("LEGAL_VERSION", "2026-10-24").strip() or "2026-10-24"
+
+# Ежедневная резервная копия базы: приходит админу в MAX файлом JSON.
+# Час — местное время (TIMEZONE), по умолчанию 02:00.
+BACKUP_ENABLED = _env_bool("BACKUP_ENABLED", True)
+BACKUP_HOUR = _env_int("BACKUP_HOUR", 2)
+if not 0 <= BACKUP_HOUR <= 23:
+    raise RuntimeError(f"BACKUP_HOUR должен быть от 0 до 23, а сейчас '{BACKUP_HOUR}'")
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании

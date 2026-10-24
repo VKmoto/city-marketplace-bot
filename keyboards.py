@@ -608,6 +608,7 @@ def kb_settings() -> dict:
     return inline_kb([
         [("📊  Отчёт раз в час", "admin_set_summary")],
         [("🔔 Тихий режим (сводка)", "admin_notify")],
+        [("💾 Резервная копия сейчас", "admin_backup")],
         [("⬅️  В меню", "admin_menu")],
     ])
 

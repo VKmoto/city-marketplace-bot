@@ -962,6 +962,18 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         )
         return
 
+    if payload == "admin_backup":
+        from handlers import menu as menu_handler
+
+        await menu_handler.notify_and_render(
+            user_id, api, msg_id,
+            "💾 Собираю резервную копию — пришлю файлом через несколько секунд.",
+            breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+            kb_settings(),
+        )
+        await _send_backup_now(api, user_id)
+        return
+
     # === ТИХИЙ РЕЖИМ АДМИНА ===
     if payload == "admin_notify":
         await _render_admin_mute(user_id, api, msg_id)
@@ -1480,6 +1492,28 @@ async def _set_payout_percent(
     fsm.set_state(user_id, S.IDLE)
     fsm.update_data(user_id, payout_channel_id=None)
     await _render_payout_card(user_id, api, msg_id, channel_id)
+
+
+async def _send_backup_now(api: MaxAPI, user_id: int) -> None:
+    """Бэкап по кнопке: тот же снимок, что уходит ночью, но сразу и с ответом."""
+    import asyncio
+
+    from utils import db_backup, notify
+
+    try:
+        filename, payload, counts = await asyncio.to_thread(db_backup.build_backup)
+    except Exception:
+        logger.exception("Не удалось собрать резервную копию по кнопке")
+        await notify.send_warning(api, user_id, "⚠️ Не удалось собрать бэкап — смотри лог.")
+        return
+    sent = await api.send_file(
+        user_id, filename, payload, db_backup.backup_caption(filename, payload, counts)
+    )
+    if not sent:
+        await notify.send_warning(
+            api, user_id,
+            "⚠️ Файл собрался, но MAX не принял отправку. Смотри лог бота.",
+        )
 
 
 async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None:

@@ -121,6 +121,63 @@ class MaxAPI:
             logger.debug("Ответ на callback %s не принят: %s", callback_id, result.get("error"))
         return ok
 
+    async def send_file(
+        self, user_id: int, filename: str, content: bytes, caption: str = ""
+    ) -> bool:
+        """Отправляет файл в личный чат: POST /uploads → загрузка → POST /messages.
+
+        MAX не принимает файл напрямую в сообщении: сначала получаем ссылку
+        (`/uploads?type=file`), затем заливаем содержимое multipart-полем `data`,
+        а ответ загрузки кладём в `attachments[].payload`.
+        """
+        meta = await self._request("POST", "/uploads", params={"type": "file"})
+        if meta.get("error"):
+            logger.error("Не удалось получить ссылку для файла %s: %s", filename, meta)
+            return False
+
+        payload = await self._upload_file(meta, filename, content)
+        if not payload:
+            return False
+
+        body: dict = {
+            "text": caption or filename,
+            "attachments": [{"type": "file", "payload": payload}],
+        }
+        resp = await self._request(
+            "POST", "/messages", params={"user_id": user_id}, json=body
+        )
+        if resp.get("error"):
+            logger.error("MAX не принял файл %s: %s", filename, resp.get("error"))
+            return False
+        logger.info("Файл %s отправлен пользователю %s", filename, user_id)
+        return True
+
+    async def _upload_file(self, meta: dict, filename: str, content: bytes) -> Optional[dict]:
+        """Заливает содержимое по ссылке из `/uploads` и возвращает payload вложения."""
+        url = meta.get("url")
+        if url:
+            # Загрузка идёт на отдельный хост (fu.oneme.ru) — без нашего Authorization
+            session = await self._get_session()
+            form = aiohttp.FormData()
+            form.add_field(
+                "data", content, filename=filename, content_type="application/json"
+            )
+            try:
+                async with session.post(url, data=form) as resp:
+                    if resp.status >= 400:
+                        logger.error(
+                            "Загрузка файла %s отклонена: HTTP %s", filename, resp.status
+                        )
+                        return None
+                    data = await resp.json(content_type=None)
+                    if isinstance(data, dict) and data:
+                        return data
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                logger.error("Ошибка загрузки файла %s: %s", filename, exc)
+                return None
+        token = meta.get("token")
+        return {"token": token} if token else None
+
     # === Сообщения ===
     async def send_message(
         self, chat_id=None, user_id=None, text="", attachments=None, format: Optional[str] = None
