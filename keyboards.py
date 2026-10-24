@@ -647,9 +647,13 @@ def kb_moderation_reject_confirm() -> dict:
     ])
 
 def kb_main_menu(
-    is_admin: bool = False, is_moderator: bool = False, channel_link: str = ""
+    is_admin: bool = False, is_moderator: bool = False, channel_link: str = "",
+    is_owner: bool = False,
 ) -> dict:
     """Главное меню. Кнопки панелей показываются только владельцу соответствующей роли.
+
+    `is_owner` — человек владеет каналом: та же панель называется «панелью
+    владельца», чтобы название не занижало его роль.
 
     `channel_link` — ссылка на канал, из которого человек пришёл по закреплённой шапке:
     тогда ниже «Мои объявления» появляется кнопка возврата в этот канал.
@@ -662,7 +666,8 @@ def kb_main_menu(
     if is_admin:
         rows.append([("👑  Админ-панель", "admin_open")])
     if is_moderator:
-        rows.append([("🛡 Панель модератора", "mod_open")])
+        label = "👑 Панель владельца" if is_owner else "🛡 Панель модератора"
+        rows.append([(label, "mod_open")])
     kb = inline_kb(rows)
     if channel_link:
         # Возврат в канал — ссылка, поэтому добавляем отдельной строкой в конец

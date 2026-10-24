@@ -1379,9 +1379,33 @@ def find_channel_by_city(city: str) -> Optional[dict]:
         return cur.fetchone()
 
 def user_is_moderator(user_id: int) -> bool:
-    """Проверка: есть ли у пользователя хотя бы один канал."""
+    """Есть ли у пользователя хоть один канал — назначенный или свой.
+
+    Владелец канала не попадает в таблицу `moderators` (он хранится в
+    `channels.owner_user_id`), поэтому проверяем оба места: иначе после возврата
+    в главное меню у владельца пропадала кнопка панели.
+    """
     with db_cursor() as cur:
-        cur.execute("SELECT 1 FROM moderators WHERE user_id = %s LIMIT 1", (user_id,))
+        cur.execute(
+            """
+            SELECT 1 FROM moderators WHERE user_id = %s
+            UNION ALL
+            SELECT 1 FROM channels
+            WHERE owner_user_id = %s AND is_active = TRUE
+            LIMIT 1
+            """,
+            (user_id, user_id),
+        )
+        return cur.fetchone() is not None
+
+
+def user_is_channel_owner(user_id: int) -> bool:
+    """Владеет ли пользователь хотя бы одним активным каналом (для названия панели)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM channels WHERE owner_user_id = %s AND is_active = TRUE LIMIT 1",
+            (user_id,),
+        )
         return cur.fetchone() is not None
 
 

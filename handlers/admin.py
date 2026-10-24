@@ -254,7 +254,16 @@ async def _assign_owner(
         details=f"владелец: {owner_id}" if owner_id else "владелец снят",
     )
     if owner_id:
-        await _notify_new_owner(api, owner_id, channel_id)
+        delivered = await _notify_new_owner(api, owner_id, channel_id)
+        if not delivered:
+            # Человек мог ни разу не открывать бота — MAX не даёт ему писать.
+            await notify.send_warning(
+                api, user_id,
+                f"⚠️ Владелец назначен, но сообщение ему не ушло.\n\n"
+                f"Чаще всего это значит, что человек ещё не открывал бота: попросите "
+                f"его нажать «Начать» в профиле бота, и назначьте владельцем снова "
+                f"(или просто попросите открыть меню — кнопка панели появится сама).",
+            )
     await _render_channel_card(user_id, api, msg_id, channel_id)
 
 
@@ -1566,18 +1575,22 @@ async def _send_backup_now(api: MaxAPI, user_id: int) -> None:
         )
 
 
-async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None:
-    """Сообщает владельцу канала, что ему открыт доступ, и даёт кнопку панели."""
+async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> bool:
+    """Сообщает владельцу канала, что ему открыт доступ, и даёт кнопку панели.
+
+    Возвращает True, если сообщение ушло. Самая частая причина неудачи — человек
+    ещё ни разу не открывал бота: MAX не даёт писать тому, кто не нажимал «Начать».
+    """
     try:
         ch = get_channel(channel_id)
         title = ch["title"] if ch else str(channel_id)
         guide_url = f"{(WEBHOOK_URL or '').rstrip('/')}/guide"
-        rows: list = [[("🛡 Открыть панель модератора", "mod_open"), ("✅  ОК", "dismiss")]]
+        rows: list = [[("👑 Открыть панель владельца", "mod_open"), ("✅  ОК", "dismiss")]]
         if WEBHOOK_URL:
             # Гайд на пять минут: владельцу проще начать с инструкции, чем с панели
             rows.insert(0, [{"type": "link", "text": "📘 Гайд для владельца",
                              "url": guide_url}])
-        await notify.send_service(
+        sent = await notify.send_service(
             api, owner_id,
             (
                 f"👑 Ты назначен владельцем канала «{title}».\n\n"
@@ -1587,8 +1600,12 @@ async def _notify_new_owner(api: MaxAPI, owner_id: int, channel_id: int) -> None
             ),
             keyboard=inline_kb(rows),
         )
+        if not sent:
+            logger.warning("Уведомление владельцу %s не ушло", owner_id)
+        return bool(sent)
     except Exception:
         logger.exception("Не удалось уведомить владельца канала %s", owner_id)
+        return False
 
 
 async def _approve_current(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:

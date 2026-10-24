@@ -83,7 +83,7 @@ def test_guide_is_written_simply_and_covers_key_steps():
     """Гайд для владельца: три шага подключения, модерация, платные разделы, проблемы."""
     html = _run(bot.handle_guide(types.SimpleNamespace())).text
     assert "Добавить бота в канал администратором" in html
-    assert "Панель модератора" in html
+    assert "Панель владельца" in html
     assert "✅ Одобрить" in html and "❌ Отклонить" in html
     assert "Платные разделы" in html
     assert "Если что-то не работает" in html

@@ -20,6 +20,7 @@ from models import (
     has_full_consent,
     is_admin,
     set_user_consent,
+    user_is_channel_owner,
     user_is_moderator,
 )
 from keyboards import kb_consent, kb_main_menu
@@ -141,22 +142,30 @@ async def on_consent_callback(user_id: int, api: MaxAPI, msg_id: Optional[str], 
         await send_main_menu(user_id, api, GREETING, reset=True)
 
 
-def _roles(user_id: int) -> tuple[bool, bool]:
-    """Возвращает (админ, модератор) — какие панели показывать в главном меню."""
+def _roles(user_id: int) -> tuple[bool, bool, bool]:
+    """Возвращает (админ, модератор, владелец канала) для главного меню.
+
+    Владелец — это тоже модератор (доступ к панели тот же), но кнопка называется
+    «панель владельца»: он не наёмный модератор, а хозяин канала.
+    """
     try:
         return (
             bool(is_admin(user_id) or user_id == ADMIN_USER_ID),
             bool(user_is_moderator(user_id)),
+            bool(user_is_channel_owner(user_id)),
         )
     except Exception:
         logger.exception("Не удалось определить роли пользователя %s", user_id)
-        return user_id == ADMIN_USER_ID, False
+        return user_id == ADMIN_USER_ID, False, False
 
 
 def _menu_keyboard(user_id: int) -> dict:
-    is_adm, is_mod = _roles(user_id)
+    is_adm, is_mod, is_owner = _roles(user_id)
     return kb_main_menu(
-        is_admin=is_adm, is_moderator=is_mod, channel_link=_return_channel_link(user_id)
+        is_admin=is_adm,
+        is_moderator=is_mod,
+        channel_link=_return_channel_link(user_id),
+        is_owner=is_owner and is_mod,
     )
 
 

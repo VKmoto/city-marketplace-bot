@@ -10,6 +10,7 @@ from max_api import MaxAPI
 from models import (
     is_moderator_of,
     is_channel_owner,
+    user_is_channel_owner as is_channel_owner_anywhere,
     get_moderator_channels,
     get_channel,
     get_channel_moderators,
@@ -83,6 +84,20 @@ from utils.common import (
 logger = logging.getLogger("bot.moderator")
 
 MOD_CRUMB = "🛡 Панель модератора"
+OWNER_CRUMB = "👑 Панель владельца"
+
+
+def _crumb(user_id: int) -> str:
+    """Заголовок панели по роли: владелец канала видит «панель владельца».
+
+    Доступ у владельца и модератора одинаковый (владелец — это модератор с
+    дополнительными правами), но название не должно занижать роль хозяина канала.
+    """
+    try:
+        return OWNER_CRUMB if is_channel_owner_anywhere(user_id) else MOD_CRUMB
+    except Exception:
+        logger.exception("Не удалось определить, владелец ли %s", user_id)
+        return MOD_CRUMB
 
 
 def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
@@ -144,7 +159,8 @@ async def _warn_and_panel(
     chans = _channels(user_id)
     active = channel_id or _resolve_channel(user_id, fsm.get_state(user_id)[1])
     await menu_handler.notify_and_render(
-        user_id, api, msg_id, warning, _panel_text(chans, active or 0),
+        user_id, api, msg_id, warning,
+        _panel_text(chans, active or 0, _crumb(user_id)),
         kb_moderator_menu(
             has_multiple_channels=len(chans) > 1,
             is_owner=is_channel_owner(user_id, active) if active else False,
@@ -152,9 +168,13 @@ async def _warn_and_panel(
     )
 
 
-def _panel_text(chans: list[dict], active_id: int) -> str:
-    """Текст панели модератора: крошка «где я» + список каналов."""
-    lines = [f"{MOD_CRUMB}"]
+def _panel_text(chans: list[dict], active_id: int, crumb: str = MOD_CRUMB) -> str:
+    """Текст панели: крошка «где я» + список каналов.
+
+    Крошка приходит снаружи (`_crumb`): у владельца канала панель называется
+    «панелью владельца».
+    """
+    lines = [f"{crumb}"]
     for ch in chans:
         mark = "▶️ " if int(ch["channel_id"]) == int(active_id) else "▫️ "
         pause = " (на паузе)" if ch.get("is_paused") else ""
@@ -194,7 +214,7 @@ async def _render_channel_picker(
 ) -> None:
     await render(
         user_id, api, msg_id,
-        f"{breadcrumb(MOD_CRUMB, '🔀 Смена канала')}\n\nВыбери канал, с которым работаешь:",
+        f"{breadcrumb(_crumb(user_id), '🔀 Смена канала')}\n\nВыбери канал, с которым работаешь:",
         kb_moderator_channels(chans),
     )
 
@@ -204,7 +224,7 @@ async def _render_panel(
 ) -> None:
     await render(
         user_id, api, msg_id,
-        _panel_text(chans, active_id),
+        _panel_text(chans, active_id, _crumb(user_id)),
         kb_moderator_menu(
             has_multiple_channels=len(chans) > 1,
             is_owner=is_channel_owner(user_id, active_id),
@@ -224,7 +244,7 @@ async def _render_moderator_picker_for_owner(
     users = list_recent_users(limit)
     total = count_users()
     text = (
-        f"{breadcrumb(MOD_CRUMB, '👥 Модераторы канала')}\n\n"
+        f"{breadcrumb(_crumb(user_id), '👥 Модераторы канала')}\n\n"
         "Кого назначить модератором? Выбери из последних подключившихся.\n"
     )
     if users:
@@ -280,7 +300,7 @@ async def _render_channel_moderators(
     )
     mods = info.get("moderators") or []
     text = (
-        f"{breadcrumb(MOD_CRUMB, '👥 Модераторы канала')}\n"
+        f"{breadcrumb(_crumb(user_id), '👥 Модераторы канала')}\n"
         f"{owner_line}\n\nНазначенных модераторов: {len(mods)}"
     )
     if mods:
@@ -295,7 +315,7 @@ async def _render_mute_screen(
 ) -> None:
     """Экран тихого режима модератора канала."""
     text = (
-        f"{breadcrumb(MOD_CRUMB, '⚙️ Настройки', '🔕 Уведомления')}\n\n"
+        f"{breadcrumb(_crumb(user_id), '⚙️ Настройки', '🔕 Уведомления')}\n\n"
         f"Канал: «{get_chat_title(channel_id)}»\n"
         f"{notify.mute_status_text(user_id, channel_id)}\n\n"
         "На сколько выключить уведомления?"
@@ -381,7 +401,7 @@ async def _show_next(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_i
         return
     listing = pending[0]
     photos = get_listing_photos(listing["listing_id"])
-    text = f"{breadcrumb(MOD_CRUMB, '📋 Модерация')}\n\n" + _fmt_listing_card(listing, len(photos))
+    text = f"{breadcrumb(_crumb(user_id), '📋 Модерация')}\n\n" + _fmt_listing_card(listing, len(photos))
     attachments = photos_to_attachments(photos) + [kb_moderation()]
     fsm.update_data(
         user_id,
@@ -399,7 +419,7 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     is_owner = is_channel_owner(user_id, channel_id)
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
     text = (
-        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал')}\n\n"
+        f"{breadcrumb(_crumb(user_id), '📢 Мой канал')}\n\n"
         f"📢  {ch['title']}\n"
         f"🌍 Город: {ch['city']}\n"
         f"📊  Статус: {status}\n"
@@ -430,7 +450,7 @@ async def _render_placement_prices(
     ch = get_channel(channel_id) or {}
     prices = get_channel_placement_prices(channel_id)
     text = (
-        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал', '💳 Платные разделы')}\n\n"
+        f"{breadcrumb(_crumb(user_id), '📢 Мой канал', '💳 Платные разделы')}\n\n"
         f"Канал: «{ch.get('title') or channel_id}»\n"
     )
     if prices:
@@ -484,7 +504,7 @@ async def _render_price_categories(
     else:
         node = get_category(path[-1])
         categories = get_subcategories(path[-1])
-    parts = [MOD_CRUMB, "📢 Мой канал", "💳 Платные разделы"]
+    parts = [_crumb(user_id), "📢 Мой канал", "💳 Платные разделы"]
     if node:
         parts.append(" ".join(x for x in (node.get("emoji"), node.get("name")) if x))
     text = f"{breadcrumb(*parts)}\n\n"
@@ -511,7 +531,7 @@ async def _render_price_prompt(
     )
     await render(
         user_id, api, msg_id,
-        f"{breadcrumb(MOD_CRUMB, '📢 Мой канал', '💳 Платные разделы', name)}\n\n"
+        f"{breadcrumb(_crumb(user_id), '📢 Мой канал', '💳 Платные разделы', name)}\n\n"
         "Сколько стоит размещение одного объявления в этом разделе?\n"
         "Напиши число в рублях, например 200 или 200,50. "
         "Чтобы сделать раздел бесплатным — 0.",
@@ -684,7 +704,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
     if payload == "mod_stats":
         stats = get_stats_for_channel(channel_id)
         text = (
-            f"{breadcrumb(MOD_CRUMB, '📊 Статистика')}\n\n"
+            f"{breadcrumb(_crumb(user_id), '📊 Статистика')}\n\n"
             f"⏳ На модерации: {stats['pending']}\n"
             f"🟢  Активных: {stats['active']}\n"
             f"🔴  Продано: {stats['sold']}\n"
@@ -862,7 +882,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         await render(
             user_id, api, msg_id,
-            f"{breadcrumb(MOD_CRUMB, '📜 Журнал канала')}\n\n" + audit.format_log(rows),
+            f"{breadcrumb(_crumb(user_id), '📜 Журнал канала')}\n\n" + audit.format_log(rows),
             kb_back(),
         )
         return
