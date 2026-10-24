@@ -128,9 +128,9 @@ def delete_user_data(user_id: int) -> dict:
         cur.execute(
             """
             UPDATE listings
-            SET status = 'deleted', title = '[удалено]', description = NULL,
-                contact_info = '', search_text = NULL, is_promoted = FALSE,
-                promoted_until = NULL
+            SET status = 'deleted', deleted_at = NOW(), title = '[удалено]',
+                description = NULL, contact_info = '', search_text = NULL,
+                is_promoted = FALSE, promoted_until = NULL
             WHERE seller_id = %s AND status <> 'deleted'
             """,
             (user_id,),
@@ -771,8 +771,13 @@ def mark_listing_sold(listing_id: int) -> None:
 
 
 def delete_listing(listing_id: int) -> None:
+    """Снимает объявление. Содержание остаётся до срока хранения (30 дней)."""
     with db_cursor() as cur:
-        cur.execute("UPDATE listings SET status = 'deleted' WHERE listing_id = %s", (listing_id,))
+        cur.execute(
+            "UPDATE listings SET status = 'deleted', deleted_at = NOW() "
+            "WHERE listing_id = %s AND status <> 'deleted'",
+            (listing_id,),
+        )
         cur.execute("UPDATE listing_channels SET status = 'deleted' WHERE listing_id = %s", (listing_id,))
 
 
@@ -1151,7 +1156,7 @@ def autodelete_old_listings() -> int:
     with db_cursor() as cur:
         cur.execute(
             """
-            UPDATE listings SET status = 'deleted'
+            UPDATE listings SET status = 'deleted', deleted_at = NOW()
             WHERE status IN ('active', 'sold')
               AND created_at < NOW() - make_interval(days => %s)
             RETURNING listing_id
@@ -1165,6 +1170,61 @@ def autodelete_old_listings() -> int:
                 ([r["listing_id"] for r in deleted],),
             )
         return len(deleted)
+
+
+def purge_deleted_listings(retention_days: int) -> dict:
+    """Удаляет содержание снятых объявлений по истечении срока хранения.
+
+    Политика (п. 6.5) обещает: после снятия объявления данные хранятся не более
+    30 дней. До этой функции в базе оставалось всё навсегда — soft-delete есть,
+    а удаления не было.
+
+    Платёжные записи по налоговому законодательству удалять нельзя, поэтому
+    объявления, у которых есть платежи, не удаляются, а **обезличиваются**: цена
+    и номер платежа остаются для учёта, текста, контакта и фото больше нет.
+
+    Возвращает счётчики: сколько удалено и сколько обезличено.
+    """
+    with db_cursor() as cur:
+        # 1) Обезличить снятые объявления с платежами (их строку удалять нельзя)
+        cur.execute(
+            """
+            UPDATE listings AS l
+            SET title = '[удалено]', description = NULL, contact_info = '',
+                search_text = NULL, is_promoted = FALSE, promoted_until = NULL
+            WHERE l.status = 'deleted'
+              AND COALESCE(l.deleted_at, l.created_at) < NOW() - make_interval(days => %s)
+              AND EXISTS (SELECT 1 FROM payments p WHERE p.listing_id = l.listing_id)
+              AND (l.title <> '[удалено]' OR l.contact_info <> ''
+                   OR l.description IS NOT NULL OR l.search_text IS NOT NULL)
+            RETURNING l.listing_id
+            """,
+            (retention_days,),
+        )
+        anonymized = [row["listing_id"] for row in cur.fetchall() or []]
+        if anonymized:
+            cur.execute(
+                "DELETE FROM listing_photos WHERE listing_id = ANY(%s)", (anonymized,)
+            )
+
+        # 2) Удалить остальные: фото, публикации и жалобы уходят каскадом
+        cur.execute(
+            """
+            DELETE FROM listings AS l
+            WHERE l.status = 'deleted'
+              AND COALESCE(l.deleted_at, l.created_at) < NOW() - make_interval(days => %s)
+              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.listing_id = l.listing_id)
+            RETURNING l.listing_id
+            """,
+            (retention_days,),
+        )
+        deleted = [row["listing_id"] for row in cur.fetchall() or []]
+
+    logger.info(
+        "Хранение: удалено снятых объявлений %s, обезличено (есть платежи) %s",
+        len(deleted), len(anonymized),
+    )
+    return {"deleted": len(deleted), "anonymized": len(anonymized)}
 
 
 # ==================== Диалоги (ретрасляция) ====================
@@ -1342,7 +1402,7 @@ def mark_channel_messages_deleted(channel_id: int) -> None:
         )
         cur.execute(
             """
-            UPDATE listings SET status = 'deleted'
+            UPDATE listings SET status = 'deleted', deleted_at = NOW()
             WHERE listing_id IN (
                 SELECT listing_id FROM listing_channels WHERE channel_id = %s
             ) AND status NOT IN ('deleted', 'sold')

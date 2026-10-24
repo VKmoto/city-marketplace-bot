@@ -140,6 +140,14 @@ BACKUP_ENABLED = _env_bool("BACKUP_ENABLED", True)
 BACKUP_HOUR = _env_int("BACKUP_HOUR", 2)
 if not 0 <= BACKUP_HOUR <= 23:
     raise RuntimeError(f"BACKUP_HOUR должен быть от 0 до 23, а сейчас '{BACKUP_HOUR}'")
+
+# Сколько дней хранить содержание снятого объявления (Политика п. 6.5 — не более 30).
+# Возраст считается от listings.deleted_at; строки с платежами не удаляются,
+# а обезличиваются — их требует налоговый учёт.
+LISTINGS_RETENTION_DAYS = _env_int("LISTINGS_RETENTION_DAYS", 30)
+if LISTINGS_RETENTION_DAYS < 1:
+    raise RuntimeError("LISTINGS_RETENTION_DAYS должен быть 1 или больше")
+
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании

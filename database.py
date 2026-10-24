@@ -306,6 +306,9 @@ def init_db() -> None:
             cur.execute(
                 "ALTER TABLE listings ADD COLUMN IF NOT EXISTS search_text TEXT"
             )
+            # Момент снятия объявления: по нему работает срок хранения содержания
+            # (Политика обещает не больше 30 дней после снятия), см. purge_deleted_listings
+            cur.execute("ALTER TABLE listings ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP")
             # Платное размещение в разделах канала: платёж должен знать, за что он —
             # за продвижение объявления или за размещение в конкретном канале
             cur.execute(

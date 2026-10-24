@@ -190,7 +190,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 610 тестов
+python -m pytest        # 617 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 ```
 
