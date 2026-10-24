@@ -710,7 +710,9 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             f"🔴  Продано: {stats['sold']}\n"
             f"⚫ Отклонено: {stats['rejected']}"
         )
-        await edit(msg_id, api, text, kb_back())
+        # Статистика — экран верхнего уровня панели, поэтому «Назад» ведёт в панель,
+        # а не на карточку канала (иначе выглядит как провал на уровень вглубь)
+        await edit(msg_id, api, text, inline_kb([[("⬅️  Назад", "mod_menu")]]))
         return
 
     # === МОЙ КАНАЛ ===
