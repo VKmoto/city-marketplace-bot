@@ -80,7 +80,7 @@ from utils.common import (
     listing_post,
     photo_token,
     photos_to_attachments,
-    promo_status_line,
+    promo_until_text,
     send_new,
     edit,
     render,
@@ -1225,8 +1225,9 @@ async def _render_listing_manage(
     photos = get_listing_photos(listing_id)
     text = _fmt_listing_card(listing, photos_count=len(photos))
     if listing.get("is_promoted"):
-        # Продавец должен видеть, за что заплатил и до какого числа это работает
-        text += f"\n{promo_status_line(listing)}"
+        # Ярлык — первой строкой: иначе кажется, что объявление обычное, и «Выделить»
+        # предлагается там, где уже оплачено
+        text = f"🔥 ПОДНЯТО · в каталоге {promo_until_text(listing)}\n\n{text}"
     pay_payment = _pending_placement_payment(listing_id)
     if pay_payment:
         text += (
@@ -1238,7 +1239,8 @@ async def _render_listing_manage(
         text = f"{note}\n\n{text}"
     kb = kb_listing_manage(
         listing_id,
-        promotion=PROMOTION_ENABLED,
+        # Пока объявление поднято, «Выделить» не предлагаем: это уже оплачено
+        promotion=PROMOTION_ENABLED and not listing.get("is_promoted"),
         pay_payment_id=pay_payment["payment_id"] if pay_payment else None,
     )
     attachments = photos_to_attachments(photos) + [kb]
