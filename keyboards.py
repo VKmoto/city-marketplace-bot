@@ -335,12 +335,23 @@ def kb_moderator_channels(channels: list[dict]) -> dict:
     return inline_kb(rows)
 
 
-def kb_moderator_channel(is_owner: bool = False, paid_sections: bool = False) -> dict:
-    """Карточка канала. Настройки канала — только владельцу, остальные только смотрят."""
+def kb_moderator_channel(
+    is_owner: bool = False, paid_sections: bool = False, is_paused: bool = False
+) -> dict:
+    """Карточка канала. Настройки канала — только владельцу, остальные только смотрят.
+
+    Кнопка паузы — переключатель: если канал на паузе, она снимает паузу. Иначе
+    снять паузу было бы нечем: владелец оставался заперт в состоянии «на паузе».
+    """
     rows: list[list[tuple[str, str]]] = []
     if is_owner:
+        pause_row = (
+            ("▶️ Снять с паузы", "mod_channel_resume")
+            if is_paused
+            else ("⏸ Поставить на паузу", "mod_channel_pause")
+        )
         rows.extend([
-            [("⏸ Поставить на паузу", "mod_channel_pause")],
+            [pause_row],
             [("✏️  Переименовать", "mod_channel_rename")],
             [("📜 Журнал канала", "mod_audit")],
         ])

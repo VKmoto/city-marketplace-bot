@@ -481,7 +481,11 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
         text += "\n\nНастройки канала меняет владелец."
     await render(
         user_id, api, msg_id, text,
-        kb_moderator_channel(is_owner, paid_sections=bool(is_owner)),
+        kb_moderator_channel(
+            is_owner,
+            paid_sections=bool(is_owner),
+            is_paused=bool(ch.get("is_paused")),
+        ),
     )
 
 
@@ -781,6 +785,19 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             "Напиши причину паузы (её увидит только админ):",
             kb_back(),
         )
+        return
+
+    if payload == "mod_channel_resume":
+        if not is_channel_owner(user_id, channel_id):
+            await _deny_owner(user_id, api, msg_id)
+            return
+        set_channel_paused(channel_id, False, reason=None)
+        log_action(
+            user_id, audit.ACTION_CHANNEL_PAUSE, "channel", channel_id, channel_id,
+            details="пауза снята",
+        )
+        logger.info("Канал %s снят с паузы владельцем %s", channel_id, user_id)
+        await _render_channel_card(user_id, api, msg_id, channel_id)
         return
 
     if payload == "mod_channel_rename":
