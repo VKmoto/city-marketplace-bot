@@ -52,17 +52,24 @@ def test_answer_with_keyboard_attaches_it(monkeypatch):
     assert body["message"]["attachments"][0]["type"] == "inline_keyboard"
 
 
-def test_answer_without_text_sends_notification(monkeypatch):
-    """Пустой ответ невозможен: минимум `notification`, иначе MAX ответит 400."""
+def test_answer_with_notification(monkeypatch):
+    """Тост — это `notification`; «пустой» ответ MAX отвергает."""
     api = max_api.MaxAPI("token")
     capture = _Capture()
     monkeypatch.setattr(api, "_request", capture)
 
-    _run(api.answer_callback("cb-3"))
+    assert _run(api.answer_callback("cb-3", notification="Готово")) is True
+    assert capture.calls[0][2]["json"] == {"notification": "Готово"}
 
-    body = capture.calls[0][2]["json"]
-    assert "notification" in body or "message" in body
-    assert body != {}
+
+def test_answer_without_text_or_notification_does_nothing(monkeypatch):
+    """Подтверждать «вхолостую» нельзя: запрос не отправляется вовсе."""
+    api = max_api.MaxAPI("token")
+    capture = _Capture()
+    monkeypatch.setattr(api, "_request", capture)
+
+    assert _run(api.answer_callback("cb-4")) is False
+    assert capture.calls == []
 
 
 def test_answer_without_callback_id_does_nothing(monkeypatch):

@@ -83,6 +83,29 @@ async def send_service(
     return True
 
 
+async def send_toast(
+    api: MaxAPI, callback_id: Optional[str], text: str, user_id: Optional[int] = None
+) -> bool:
+    """Короткое подтверждение всплывающим уведомлением (тостом) вместо плашки.
+
+    Тост виден пару секунд и исчезает — в чате не остаётся следа. Годится для
+    «сохранено / не найдено / уже обработано», но **не** для того, что человеку нужно
+    перечитать (причины отказа, инструкции, суммы).
+
+    Доступно только как ответ на нажатие кнопки: MAX требует `callback_id`. Если его
+    нет или тост не принят, отправляем обычную плашку — терять информацию нельзя.
+    """
+    if callback_id:
+        try:
+            if await api.answer_callback(str(callback_id), notification=text):
+                return True
+        except Exception:
+            logger.debug("Тост для callback %s не отправлен", callback_id)
+    if user_id:
+        return await send_warning(api, user_id, text)
+    return False
+
+
 async def send_warning(api: MaxAPI, user_id: int, text: str) -> bool:
     """Предупреждение — отдельным сообщением БЕЗ кнопок.
 

@@ -114,14 +114,23 @@ class MaxAPI:
 
     # === Callback ===
     async def answer_callback(
-        self, callback_id: str, text: Optional[str] = None, keyboard: Optional[dict] = None
+        self,
+        callback_id: str,
+        text: Optional[str] = None,
+        keyboard: Optional[dict] = None,
+        notification: Optional[str] = None,
     ) -> bool:
         """Отвечает на нажатие кнопки: обновляет сообщение или показывает уведомление.
 
         MAX не умеет «просто подтвердить» нажатие: в теле обязателен `message` или
         `notification` (иначе `400 proto.payload: message or notification required`).
-        Поэтому метод осмысленно вызывать только тогда, когда ответ уже есть —
-        с новым текстом сообщения; «пустое» подтверждение запрещено платформой.
+
+        `text` — заменить сообщение (с клавиатурой, если передана);
+        `notification` — одноразовый всплывающий тост: исчезает через пару секунд,
+        в истории чата не остаётся. Годится для коротких подтверждений вроде
+        «сохранено», а не для того, что человеку нужно перечитать.
+
+        Вызывать без `text` и без `notification` бессмысленно: запрос не уходит.
         """
         if not callback_id:
             return False
@@ -131,8 +140,11 @@ class MaxAPI:
             if keyboard:
                 message["attachments"] = [keyboard]
             body["message"] = message
+        elif notification:
+            body["notification"] = notification
         else:
-            body["notification"] = "Готово"
+            logger.debug("answer_callback без текста и уведомления — пропускаю")
+            return False
         result = await self._request(
             "POST", "/answers", params={"callback_id": str(callback_id)}, json=body
         )

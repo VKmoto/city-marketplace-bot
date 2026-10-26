@@ -402,7 +402,9 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             lid = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _render_promo_durations(user_id, api, msg_id, lid)
+        await _render_promo_durations(
+            user_id, api, msg_id, lid, callback_id=callback.get("callback_id")
+        )
         return
 
     if payload.startswith("promo:"):
@@ -421,7 +423,9 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             payment_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        await _start_payment(user_id, api, msg_id, payment_id)
+        await _start_payment(
+            user_id, api, msg_id, payment_id, callback_id=callback.get("callback_id")
+        )
         return
 
     if payload.startswith("mydel:"):
@@ -450,19 +454,24 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
 
 async def _render_promo_durations(
-    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int,
+    callback_id: Optional[str] = None,
 ) -> None:
     """Продавец выбирает, на сколько дней поднять объявление.
 
-    Информационные ответы (нечего поднимать, заявка уже есть) — эфемерные плашки:
-    экран при этом остаётся прежним, человек не теряет навигацию.
+    Короткие отказы («продвижение не подключено», «объявление не найдено») — тостами:
+    это ответ на нажатие, читать их повторно незачем, а экран остаётся прежним.
+    Более содержательные («уже есть заявка», «нельзя поднять проданное») — плашками:
+    там цифры и правила, их нужно прочитать.
     """
     if not PROMOTION_ENABLED:
-        await notify.send_warning(api, user_id, "⬆️ Платное продвижение пока не подключено.")
+        await notify.send_toast(
+            api, callback_id, "⬆️ Платное продвижение пока не подключено", user_id
+        )
         return
     listing = _own_listing(user_id, listing_id)
     if not listing:
-        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
+        await notify.send_toast(api, callback_id, "Объявление не найдено", user_id)
         return
     if listing["status"] not in ("active", "pending"):
         await notify.send_warning(
@@ -565,18 +574,22 @@ async def _render_payment_screen(
     )
 
 
-async def _start_payment(user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int) -> None:
+async def _start_payment(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int,
+    callback_id: Optional[str] = None,
+) -> None:
     """Создаёт платёж у провайдера (если реквизиты заданы) и показывает ссылку на оплату.
 
-    Отказы (заявка не найдена, уже обработана) и «оплата ещё подключается» — эфемерные
-    плашки: это информация, а не экран, на котором нужно что-то нажимать.
+    «Заявка уже обработана» — тост: это ответ на нажатие, читать его повторно незачем.
+    «Заявка не найдена» остаётся плашкой: там возможен разбор (чужой платёж, опечатка),
+    и текст лучше не терять.
     """
     payment = get_payment(payment_id)
     if not payment or payment.get("user_id") != user_id:
         await notify.send_warning(api, user_id, "⚠️  Заявка не найдена.")
         return
     if payment.get("status") != "pending":
-        await notify.send_warning(api, user_id, "Эта заявка уже обработана.")
+        await notify.send_toast(api, callback_id, "Эта заявка уже обработана", user_id)
         return
 
     url = None
