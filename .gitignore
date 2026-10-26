@@ -7,3 +7,4 @@ __pycache__/
 .pytest_cache/
 pytest-of-*/
 .tmp_check_names/
+.tmp_check_ephemeral/

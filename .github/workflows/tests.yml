@@ -39,6 +39,9 @@ jobs:
       - name: Имена без импорта и опечатки
         run: python tools/check_names.py
 
+      - name: Уведомления не уходят «вечными» сообщениями
+        run: python tools/check_ephemeral.py
+
       - name: Документация совпадает с кодом
         run: python tools/check_docs.py --tests
 

@@ -113,8 +113,40 @@ def _fmt_listing_card(listing: dict, photos_count: int = 0) -> str:
 
 # ==================== Экраны продавца ====================
 
+def _paused_channels_notice() -> Optional[str]:
+    """Объяснение, если подавать некуда: все каналы на паузе или нет ни одного.
+
+    Раньше в этом случае показывался экран выбора города **без городов**: список
+    исчезал молча, «Далее» ничего не делал.
+    """
+    channels = get_active_channels()
+    active = [c for c in channels if c["is_active"] and not c["is_paused"]]
+    if active:
+        return None
+    paused = [c for c in channels if c["is_active"] and c["is_paused"]]
+    if not paused:
+        return (
+            "❌ Подача объявлений пока недоступна: администратор ещё не подключил "
+            "ни одного канала."
+        )
+    lines = ["⏸ Подача объявлений временно приостановлена — канал на паузе:"]
+    for ch in paused[:5]:
+        reason = (ch.get("pause_reason") or "").strip()
+        tail = f" Причина: {reason}" if reason else ""
+        lines.append(f"• «{ch['title']}» ({ch['city']}).{tail}")
+    lines.append("")
+    lines.append("Когда приём возобновится, кнопка «📝 Подать объявление» снова заработает.")
+    return "\n".join(lines)
+
+
 async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
     _, data, _ = fsm.get_state(user_id)
+    notice = _paused_channels_notice()
+    if notice:
+        # Список городов пуст — говорим об этом словами, а не пустым экраном
+        fsm.clear(user_id)
+        await edit(msg_id, api, notice, inline_kb([[("🏠 В меню", "start_menu")]]))
+        return
     cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
     selected = data.get("selected_cities", [])
     text = (
@@ -208,6 +240,12 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
                 f"Удали одно из существующих через «📋 Мои объявления».",
             )
             return
+        # Нечего выбирать: все каналы на паузе. Говорим это плашкой, не трогая меню,
+        # иначе экран выбора города оказывался пустым и «исчезал»
+        notice = _paused_channels_notice()
+        if notice:
+            await notify.send_warning(api, user_id, notice)
+            return
 
         # Запоминаем старый экран и сбрасываем сценарий: новый черновик, новый экран
         old_msg_id = fsm.get_state(user_id)[2]
@@ -257,6 +295,12 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     if payload == "cities_done":
+        # Каналы могли поставить на паузу, пока человек был на экране городов
+        notice = _paused_channels_notice()
+        if notice:
+            fsm.clear(user_id)
+            await edit(msg_id, api, notice, inline_kb([[("🏠 В меню", "start_menu")]]))
+            return
         if not data.get("selected_cities"):
             return
         fsm.set_state(user_id, S.SELLER_CATEGORY)
