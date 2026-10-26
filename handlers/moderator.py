@@ -428,9 +428,10 @@ async def _notify_new_moderator(api: MaxAPI, target_user_id: int, channel_id: in
 
 async def _notify_removed_moderator(api: MaxAPI, target_user_id: int, channel_id: int) -> None:
     try:
-        await api.send_message(
-            user_id=target_user_id,
-            text=f"Права модератора канала «{get_chat_title(channel_id)}» сняты владельцем.",
+        # Эфемерная плашка: уведомление, а не экран с действиями
+        await notify.send_warning(
+            api, target_user_id,
+            f"Права модератора канала «{get_chat_title(channel_id)}» сняты владельцем.",
         )
     except Exception:
         logger.exception("Не удалось уведомить снятого модератора %s", target_user_id)
@@ -639,9 +640,9 @@ async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], c
     except Exception:
         logger.exception("Не удалось выйти из канала %s", channel_id)
         try:
-            await api.send_message(
-                user_id=user_id,
-                text="⚠️  Не удалось автоматически покинуть канал. Удали бота вручную.",
+            await notify.send_warning(
+                api, user_id,
+                "⚠️  Не удалось автоматически покинуть канал. Удали бота вручную.",
             )
         except Exception:
             pass
@@ -649,9 +650,10 @@ async def _leave_cooperation(user_id: int, api: MaxAPI, msg_id: Optional[str], c
     # Уведомление админу
     if ADMIN_USER_ID:
         try:
-            await api.send_message(
-                user_id=ADMIN_USER_ID,
-                text=f"⚠️  Канал «{ch['title']}» отказался от сотрудничества. Город удалён из каталога.",
+            await notify.send_warning(
+                api, ADMIN_USER_ID,
+                f"⚠️  Канал «{ch['title']}» отказался от сотрудничества. "
+                "Город удалён из каталога.",
             )
         except Exception:
             logger.exception("Не удалось уведомить админа")
@@ -994,9 +996,10 @@ async def _approve(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id:
         return
 
     try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
+        # Эфемерная плашка: результат модерации, его не нужно хранить в чате
+        await notify.send_warning(
+            api, listing["seller_id"],
+            f"✅ Твоё объявление «{listing['title']}» одобрено и опубликовано.",
         )
     except Exception:
         logger.exception("Не удалось уведомить продавца")
@@ -1120,9 +1123,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             log_action(user_id, audit.ACTION_REJECT, "listing", listing_id, ch_id, details=text)
             if listing:
                 try:
-                    await api.send_message(
-                        user_id=listing["seller_id"],
-                        text=f"❌ Твоё объявление «{listing['title']}» отклонено.\nПричина: {text}",
+                    # Эфемерная плашка: причина читается до следующего действия
+                    await notify.send_warning(
+                        api, listing["seller_id"],
+                        f"❌ Твоё объявление «{listing['title']}» отклонено.\n"
+                        f"Причина: {text}",
                     )
                 except Exception:
                     logger.exception("Не удалось уведомить продавца")

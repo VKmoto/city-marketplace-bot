@@ -1250,7 +1250,8 @@ async def _notify_user_blocked(api: MaxAPI, target_id: int, blocked: bool, hidde
                 text += f"\nСкрыто твоих объявлений: {hidden}."
         else:
             text = "✅ Блокировка снята. Можно снова подавать объявления."
-        await api.send_message(user_id=target_id, text=text)
+        # Эфемерная плашка: это уведомление, а не экран с действиями
+        await notify.send_warning(api, target_id, text)
     except Exception:
         logger.exception("Не удалось уведомить пользователя %s о блокировке", target_id)
 
@@ -1260,9 +1261,8 @@ async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) 
     if not listing:
         return
     try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=f"{text}\n\n📦 {listing['title']}",
+        await notify.send_warning(
+            api, listing["seller_id"], f"{text}\n\n📦 {listing['title']}"
         )
     except Exception:
         logger.exception("Не удалось уведомить продавца %s", listing.get("seller_id"))

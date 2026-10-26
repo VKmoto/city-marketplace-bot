@@ -667,9 +667,11 @@ async def _autopause_if_needed(api: MaxAPI, listing: dict, listing_id: int) -> N
             logger.exception("Не удалось уведомить админа об авто-паузе")
 
     try:
-        await api.send_message(
-            user_id=listing["seller_id"],
-            text=(
+        # Эфемерная плашка: продавец увидит её при следующем действии, а в чате она
+        # не останется навсегда
+        await notify.send_warning(
+            api, listing["seller_id"],
+            (
                 f"⚠️ Твоё объявление {label} скрыто до проверки: поступило жалоб — {reports}.\n"
                 "Если это ошибка, администратор вернёт объявление в каталог."
             ),
