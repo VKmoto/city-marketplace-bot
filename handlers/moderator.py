@@ -1030,9 +1030,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         log_action(user_id, audit.ACTION_CHANNEL_PAUSE, "channel", ch_id, ch_id, details=text)
         if ADMIN_USER_ID:
             try:
-                await api.send_message(
-                    user_id=ADMIN_USER_ID,
-                    text=f"⚠️  Канал «{get_chat_title(ch_id)}» поставлен на паузу. Причина: {text}",
+                # Эфемерная плашка: удалится при следующем действии админа
+                await notify.send_warning(
+                    api, ADMIN_USER_ID,
+                    f"⚠️  Канал «{get_chat_title(ch_id)}» поставлен на паузу. "
+                    f"Причина: {text}",
                 )
             except Exception:
                 logger.exception("Не удалось уведомить админа о паузе канала")
