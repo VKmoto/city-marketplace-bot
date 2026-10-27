@@ -38,7 +38,7 @@ from models import (
     upsert_user,
 )
 from utils import audit, miniapp, notify
-from utils.common import fmt_price
+from utils.common import fmt_price, photo_display_url
 from utils.search_parser import parse_search_query
 from utils.validation import (
     DESCRIPTION_MAX,
@@ -75,7 +75,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # Метка сборки страницы. Меняется при заметных правках фронтенда и попадает
 # в адреса CSS/JS как `?v=...`, чтобы MAX не показывал старые файлы из кеша,
 # а также отдаётся на /api/miniapp/build — по ней видно, какой код реально живёт.
-BUILD = "2026-10-27-m3"
+BUILD = "2026-10-28-c"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -121,18 +121,7 @@ def _remember_user(user_id: int) -> None:
 
 def _photo_url(payload) -> Optional[str]:
     """Ссылка на фото для превью в каталоге (если MAX её отдал)."""
-    if isinstance(payload, dict):
-        url = payload.get("url")
-        if isinstance(url, str) and url.startswith("http"):
-            return url
-        photos = payload.get("photos")
-        if isinstance(photos, dict):
-            for item in photos.values():
-                if isinstance(item, dict):
-                    nested = item.get("url")
-                    if isinstance(nested, str) and nested.startswith("http"):
-                        return nested
-    return None
+    return photo_display_url(payload)
 
 
 def _category_tree(limit_depth: int = 3) -> list[dict]:

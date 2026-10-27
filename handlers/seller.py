@@ -78,7 +78,7 @@ from utils.common import (
     fmt_price,
     listing_card_text,
     listing_post,
-    photo_token,
+    photo_payload_for_storage,
     photos_to_attachments,
     promo_until_text,
     send_new,
@@ -1007,13 +1007,11 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             if att.get("type") not in ("image", "photo"):
                 continue
             payload_obj = att.get("payload")
-            clean = photo_token(payload_obj)
-            if clean:
-                new_photos.append(clean)
-            elif isinstance(payload_obj, dict) and payload_obj:
-                logger.warning("Не распознал token фото, сохраняю payload как есть: %s",
-                               list(payload_obj.keys()))
-                new_photos.append(payload_obj)
+            stored = photo_payload_for_storage(payload_obj)
+            if stored:
+                new_photos.append(stored)
+            else:
+                logger.warning("Не распознал фото во вложении: %r", payload_obj)
         if not new_photos:
             if text:
                 await edit(

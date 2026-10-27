@@ -1,24 +1,25 @@
-/* Мини-приложение «Барахолка» — Material Design 3 (Material You), светлая схема.
-   Токены и компоненты по гайдлайну Google: цветовые роли, шкала типографики,
-   формы, тональная высота, state layers, navigation bar. */
+/* Мини-приложение «Барахолка» — Material Design 3, схема C: фиолетовый primary
+   на тёплой бумажной подложке, бирюзовые чипсы, лавандовые статусы.
+   Токены по гайдлайну Google: цветовые роли, шкала типографики, формы,
+   тональная высота, state layers, navigation bar. */
 
 @import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap");
 
 :root {
   /* Primary */
-  --md-primary: #6750a4;
+  --md-primary: #5b2bd6;
   --md-on-primary: #ffffff;
-  --md-primary-container: #eaddff;
-  --md-on-primary-container: #21005d;
+  --md-primary-container: #e7deff;
+  --md-on-primary-container: #1b0057;
 
   /* Secondary / Tertiary */
-  --md-secondary: #625b71;
+  --md-secondary: #00696e;
   --md-on-secondary: #ffffff;
-  --md-secondary-container: #e8def8;
-  --md-on-secondary-container: #1d192b;
-  --md-tertiary: #7d5260;
-  --md-tertiary-container: #ffd8e4;
-  --md-on-tertiary-container: #31111d;
+  --md-secondary-container: #9cf1f4;
+  --md-on-secondary-container: #002022;
+  --md-tertiary: #7c4dff;
+  --md-tertiary-container: #e9ddff;
+  --md-on-tertiary-container: #22005d;
 
   /* Error */
   --md-error: #b3261e;
@@ -27,20 +28,20 @@
   --md-on-error-container: #410e0b;
 
   /* Surface */
-  --md-surface: #fffbfe;
-  --md-on-surface: #1c1b1f;
-  --md-surface-variant: #e7e0ec;
-  --md-on-surface-variant: #49454f;
-  --md-surface-dim: #ded8e1;
+  --md-surface: #fff0f2;
+  --md-on-surface: #201a1b;
+  --md-surface-variant: #ffe8ec;
+  --md-on-surface-variant: #524345;
+  --md-surface-dim: #f2dde2;
   --md-surface-container-lowest: #ffffff;
-  --md-surface-container-low: #f7f2fa;
-  --md-surface-container: #f3edf7;
-  --md-surface-container-high: #ece6f0;
-  --md-surface-container-highest: #e6e0e9;
-  --md-outline: #79747e;
-  --md-outline-variant: #cac4d0;
-  --md-inverse-surface: #313033;
-  --md-inverse-on-surface: #f4eff4;
+  --md-surface-container-low: #ffffff;
+  --md-surface-container: #ffe8ec;
+  --md-surface-container-high: #ffdce2;
+  --md-surface-container-highest: #ffdce2;
+  --md-outline: #857375;
+  --md-outline-variant: #d8c2c4;
+  --md-inverse-surface: #201a1b;
+  --md-inverse-on-surface: #fff8f8;
 
   /* Shape */
   --md-corner-xs: 4px;

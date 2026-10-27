@@ -57,6 +57,48 @@ def photo_token(payload) -> Optional[dict]:
     return None
 
 
+def photo_display_url(payload) -> Optional[str]:
+    """Публичная ссылка на изображение — для превью в каталоге мини-приложения.
+
+    MAX отдаёт ссылку по-разному: плоско в `url`, вложенно в `photos.<id>.url`
+    или в списке `files[]`. Токен для отправки в браузере не откроется, поэтому
+    нужна именно http(s)-ссылка.
+    """
+    if isinstance(payload, dict):
+        url = payload.get("url")
+        if isinstance(url, str) and url.startswith("http"):
+            return url
+        photos = payload.get("photos")
+        if isinstance(photos, dict):
+            for value in photos.values():
+                nested = value.get("url") if isinstance(value, dict) else None
+                if isinstance(nested, str) and nested.startswith("http"):
+                    return nested
+        files = payload.get("files")
+        if isinstance(files, list):
+            for item in files:
+                nested = item.get("url") if isinstance(item, dict) else None
+                if isinstance(nested, str) and nested.startswith("http"):
+                    return nested
+    return None
+
+
+def photo_payload_for_storage(payload) -> Optional[dict]:
+    """Что сохранить в БД: `token` для отправки плюс `url` для превью.
+
+    Раньше хранили только `{"token": ...}` — API такое принимает, но в каталоге
+    мини-приложения нечего показать, и оставалась серая заглушка. Лишняя ссылка
+    отправке не мешает: `photos_to_attachments` берёт только token/url.
+    """
+    stored = photo_token(payload)
+    if stored is None:
+        return payload if isinstance(payload, dict) and payload else None
+    url = photo_display_url(payload)
+    if url and "url" not in stored:
+        stored["url"] = url
+    return stored
+
+
 def photos_to_attachments(photos: list) -> list[dict]:
     """Вложения изображений. Элементы — готовые payload-словари либо строковые id."""
     result: list[dict] = []
