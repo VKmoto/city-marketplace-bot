@@ -18,6 +18,7 @@ import ssl
 from pathlib import Path
 from typing import Optional
 
+from config import TLS_MAX_VERSION
 from utils.root_ca import ROOT_CA_PEM
 
 logger = logging.getLogger("bot.tls")
@@ -45,10 +46,53 @@ def ca_files() -> list[Path]:
     return paths
 
 
+_VERSIONS = {
+    "1.2": ssl.TLSVersion.TLSv1_2,
+    "tls1.2": ssl.TLSVersion.TLSv1_2,
+    "tlsv1_2": ssl.TLSVersion.TLSv1_2,
+    "1.3": ssl.TLSVersion.TLSv1_3,
+    "tls1.3": ssl.TLSVersion.TLSv1_3,
+    "tlsv1_3": ssl.TLSVersion.TLSv1_3,
+}
+
+
+def max_version_from_env() -> Optional[ssl.TLSVersion]:
+    """Верхняя граница версии TLS для наших исходящих соединений.
+
+    Зачем: на маршрутах через ТСПУ TLS 1.3 иногда «ломается» непредсказуемо, и
+    handshake обрывается. Прижать наши клиентские соединения к 1.2 — единственное,
+    что мы можем сделать со своей стороны: входящий TLS терминирует хостинг, и версию
+    для входящих задаёт только он.
+
+    Значение `TLS_MAX_VERSION`: `1.2` (по умолчанию), `1.3`, `default`/`off` —
+    не ограничивать (тогда действует выбор библиотеки, обычно 1.3).
+    """
+    raw = (TLS_MAX_VERSION or "1.2").strip().lower()
+    if raw in ("", "default", "off", "auto", "lib"):
+        return None
+    version = _VERSIONS.get(raw)
+    if version is None:
+        logger.warning(
+            "TLS_MAX_VERSION=%r не распознан — использую 1.2 (допустимо: 1.2, 1.3, default)",
+            raw,
+        )
+        return ssl.TLSVersion.TLSv1_2
+    return version
+
+
 def build_ssl_context(base: Optional[ssl.SSLContext] = None) -> ssl.SSLContext:
     """Системные доверенные центры + вшитый корневой сертификат Минцифры + certs/."""
     global _logged_once
     ctx = base if base is not None else ssl.create_default_context()
+
+    limit = max_version_from_env()
+    if limit is not None:
+        try:
+            ctx.maximum_version = limit
+            if ctx.minimum_version > limit:
+                ctx.minimum_version = limit
+        except (ValueError, ssl.SSLError):
+            logger.exception("Не удалось ограничить версию TLS значением %s", limit)
 
     bundled_ok = True
     try:
@@ -67,10 +111,14 @@ def build_ssl_context(base: Optional[ssl.SSLContext] = None) -> ssl.SSLContext:
 
     if not _logged_once:
         _logged_once = True
+        limit_name = (
+            "не ограничена" if limit is None else limit.name.replace("TLSv", "TLS ")
+        )
         logger.info(
-            "Доверенные сертификаты: вшитый корневой НУЦ Минцифры %s%s",
+            "Доверенные сертификаты: вшитый корневой НУЦ Минцифры %s%s; максимум TLS: %s",
             "загружен" if bundled_ok else "НЕ ЗАГРУЖЕН",
             f", дополнительно: {', '.join(extra)}" if extra else "",
+            limit_name,
         )
     return ctx
 

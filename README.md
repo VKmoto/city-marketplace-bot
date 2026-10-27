@@ -127,6 +127,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `PROMOTION_BASE_PRICE` | нет | Базовая цена продвижения: 3 дня = она, 7 = ×2, 30 = ×8 (99) |
 | `BACKUP_ENABLED` | нет | Ежедневная резервная копия базы файлом в MAX (`true`) |
 | `BACKUP_HOUR` | нет | Час отправки бэкапа по местному времени (2) |
+| `TLS_MAX_VERSION` | нет | Максимальная версия TLS для наших исходящих запросов: `1.2` (по умолчанию — обходит проблемы ТСПУ с TLS 1.3), `1.3` или `default` |
 | `LISTINGS_RETENTION_DAYS` | нет | Сколько дней хранить снятое объявление (30) |
 | `PAYMENTS_RETENTION_DAYS` | нет | Сколько дней хранить платёжные записи, минимум 7 (60) |
 | `MONTHLY_REPORT_ENABLED` | нет | Ежемесячная сводка по платежам 1-го числа (`true`) |
@@ -232,7 +233,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 767 тестов
+python -m pytest        # 772 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

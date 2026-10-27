@@ -134,6 +134,10 @@ PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa
 # публикации новой редакции: бот заново попросит согласие у тех, кто принял старую.
 LEGAL_VERSION = os.getenv("LEGAL_VERSION", "2026-10-25").strip() or "2026-10-25"
 
+# Максимальная версия TLS для наших исходящих запросов: ТСПУ на маршрутах
+# иногда ломает TLS 1.3, поэтому по умолчанию прижимаемся к 1.2.
+TLS_MAX_VERSION = (os.getenv("TLS_MAX_VERSION") or "1.2").strip()
+
 # Ежедневная резервная копия базы: приходит админу в MAX файлом JSON.
 # Час — местное время (TIMEZONE), по умолчанию 02:00.
 BACKUP_ENABLED = _env_bool("BACKUP_ENABLED", True)
