@@ -1,0 +1,190 @@
+# Переезд на свой VPS: пошагово
+
+Зачем: на Amvera недоступен наш TLS (терминирует хостинг), поэтому обрывы на маршрутах
+через ТСПУ лечатся только тикетом в поддержку. На своём VPS мы сами задаём
+`ssl_protocols TLSv1.2;` в nginx — и проблема закрывается без ожидания.
+
+Плюс к этому на одном сервере живут все боты: Postgres, Redis, nginx и контейнеры.
+Пятый бот не добавляет к счёту ничего, кроме десятков мегабайт памяти.
+
+## 0. Что понадобится
+
+- VPS 4 ГБ RAM / 2 vCPU / 40 ГБ NVMe в российском ЦОД (Timeweb, Reg.ru, Aeza, RUVDS,
+  Selectel — где дешевле в моменте).
+- Домен (или бесплатный поддомен на старте) — см. `docs/DOMAIN.md`.
+- Доступ к панели MAX для партнёров: там переключается вебхук и URL мини-приложения.
+
+## 1. Сервер: базовые настройки
+
+```bash
+# от root
+adduser --disabled-password --gecos "" deploy
+usermod -aG sudo deploy
+rsync --archive --chown=deploy:deploy ~/.ssh /home/deploy/
+
+apt update && apt upgrade -y
+apt install -y docker.io docker-compose-v2 git ufw fail2ban
+
+# SSH: только ключи, только deploy
+sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+systemctl restart ssh
+
+ufw allow OpenSSH
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw --force enable
+```
+
+Проверка: `docker run --rm hello-world` работает от пользователя `deploy`
+(добавьте его в группу `docker`: `usermod -aG docker deploy` и перелогиньтесь).
+
+## 2. Код на сервере
+
+```bash
+su - deploy
+git clone https://github.com/VKmoto/city-marketplace-bot.git /srv/bots/city-marketplace-bot
+```
+
+Каталог `deploy/` лежит в репозитории и содержит всё нужное:
+
+| Файл | Что делает |
+|---|---|
+| `deploy/Dockerfile` | образ бота (slim-Python, непривилегированный пользователь) |
+| `deploy/docker-compose.yml` | postgres, redis, nginx, certbot и контейнеры ботов |
+| `deploy/nginx.conf` | наш TLS (только 1.2), проксирование вебхука и мини-приложения |
+| `deploy/backup.sh` | ежедневный `pg_dump` + копия сертификатов |
+| `deploy/deploy.sh` | pull → сборка → запуск → проверка |
+
+## 3. Переменные окружения
+
+`.env` — тот же список, что на Amvera, но адреса базы и Redis теперь локальные:
+
+```ini
+MAX_BOT_TOKEN=...
+WEBHOOK_SECRET=...
+WEBHOOK_URL=https://market.example.ru
+ADMIN_USER_ID=...
+LEGAL_VERSION=2026-10-25
+
+# Локальные сервисы вместо Amvera
+DATABASE_URL=postgresql://bot:ПАРОЛЬ@postgres:5432/bot
+REDIS_URL=redis://redis:6379/0
+
+# Значения для docker-compose (пароль базы)
+POSTGRES_USER=bot
+POSTGRES_PASSWORD=ПАРОЛЬ
+POSTGRES_DB=bot
+
+# Для deploy.sh — наружная проверка после деплоя
+MINIAPP_DOMAIN=market.example.ru
+```
+
+`POSTGRES_PASSWORD` придумайте длинный; он же входит в `DATABASE_URL`.
+
+## 4. Домен и сертификат
+
+DNS: `A`-запись `market.example.ru` → IP сервера. Проверка: `dig +short market.example.ru`.
+
+Первый сертификат — до запуска nginx с HTTPS (nginx стартует без сертификата,
+поэтому выпускаем вручную через временный http-сервер):
+
+```bash
+cd /srv/bots/city-marketplace-bot
+mkdir -p deploy/certbot/www deploy/certbot/conf
+
+# временно: только HTTP, чтобы certbot прошёл проверку
+docker run --rm -p 80:80 \
+  -v "$PWD/deploy/certbot/www:/var/www/certbot" \
+  nginx:alpine sh -c "nginx -g 'daemon off;'" &
+sleep 3
+
+docker run --rm \
+  -v "$PWD/deploy/certbot/www:/var/www/certbot" \
+  -v "$PWD/deploy/certbot/conf:/etc/letsencrypt" \
+  certbot/certbot certonly --webroot -w /var/www/certbot \
+  -d market.example.ru --email ваш@email --agree-tos --no-eff-email
+
+kill %1
+```
+
+Дальше продление делает контейнер `certbot` из compose автоматически.
+
+## 5. Запуск
+
+```bash
+cd /srv/bots/city-marketplace-bot
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml logs -f bot-market
+```
+
+Что должно быть в логах: `Доверенные сертификаты: …; максимум TLS: TLS 1.2`,
+успешная установка вебхука, отсутствие ошибок базы.
+
+Проверки:
+
+```bash
+curl -I https://market.example.ru/                     # 200 bot is alive
+curl -s https://market.example.ru/api/miniapp/build    # {"build": "...", ...}
+curl -s --tlsv1.2 --tls-max 1.2 https://market.example.ru/ -o /dev/null -w '%{http_code}\n'
+```
+
+## 6. Перенос данных с Amvera
+
+Порядок важен: сначала данные, потом переключение вебхука, иначе бот на новом месте
+начнёт работать с пустой базой.
+
+```bash
+# на Amvera (через её консоль) или локально, где есть доступ к базе:
+pg_dump "$AMVERA_DATABASE_URL" --no-owner --clean --if-exists | gzip -9 > market.sql.gz
+
+# на VPS:
+gunzip -c market.sql.gz | docker compose -f deploy/docker-compose.yml exec -T postgres \
+    psql -U bot -d bot
+```
+
+Redis переносить не нужно: там состояния FSM и кэш, они восстанавливаются сами.
+
+## 7. Переключение MAX
+
+1. В панели MAX для партнёров: вебхук → `https://market.example.ru/webhook`.
+2. URL мини-приложения → `https://market.example.ru/app`.
+3. Написать боту «Начать», пройти меню, подать тестовое объявление.
+4. Проверить кнопки под постом в канале: «Подать объявление» ведёт в мини-приложение.
+
+После проверки — остановить приложение на Amvera (не удалять неделю: это страховка).
+
+## 8. Бэкапы
+
+```bash
+chmod +x deploy/backup.sh deploy/deploy.sh
+sudo mkdir -p /srv/backups && sudo chown deploy:deploy /srv/backups
+
+# cron: каждый день в 3:30
+(crontab -l 2>/dev/null; echo "30 3 * * * cd /srv/bots/city-marketplace-bot && ./deploy/backup.sh >> /var/log/bots-backup.log 2>&1") | crontab -
+```
+
+Восстановление из дампа:
+
+```bash
+gunzip -c /srv/backups/db-2026-10-27_03-30.sql.gz \
+  | docker compose -f deploy/docker-compose.yml exec -T postgres psql -U bot -d bot
+```
+
+## 9. Новый бот на том же сервере
+
+1. Скопировать каталог `deploy/` или добавить сервис `bot-<имя>` в `docker-compose.yml`
+   по образцу `bot-market` (свой `.env` через `env_file`).
+2. Добавить `server{}` в `nginx.conf` со своим поддоменом и сертификатом.
+3. Выпустить сертификат (как в шаге 4) и выполнить
+   `./deploy/deploy.sh bot-<имя>`.
+
+## Частые проблемы
+
+| Симптом | Причина и что делать |
+|---|---|
+| `502` от nginx | контейнер бота не поднялся: `docker compose logs bot-market` |
+| «Сертификат не найден» | не выпущен для этого домена или неверный путь в `nginx.conf` |
+| Вебхук MAX «FAIL» | домен недоступен снаружи либо `WEBHOOK_SECRET` не совпадает с тем, что в MAX |
+| Мини-апп «техническая заминка» | проверьте `curl https://<домен>/app` с телефона и с другого провайдера; при обрывах TLS — убедитесь, что в nginx стоит только `TLSv1.2` |
+| Фото из мини-аппа не грузятся | `client_max_body_size` меньше размера фото |
+| База «не инициализирована» | в `.env` остался адрес Amvera вместо `postgres:5432` |

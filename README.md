@@ -99,6 +99,8 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | [`docs/MINIAPP.md`](docs/MINIAPP.md) | мини-приложение «Предложить объявление»: разбор чужой формы, план внедрения по фазам, риски |
 | [`docs/ROLES.md`](docs/ROLES.md) | роли (админ, модератор канала, продавец, покупатель), права, схема, улучшения |
 | [`docs/AMVERA-DEPLOY.md`](docs/AMVERA-DEPLOY.md) | деплой и разбор причин «не подключается к базе» |
+| [`docs/VPS-DEPLOY.md`](docs/VPS-DEPLOY.md) | переезд на свой VPS: docker compose, nginx с TLS 1.2, перенос базы, бэкапы, деплой |
+| [`docs/DOMAIN.md`](docs/DOMAIN.md) | где купить домен недорого: регистраторы, цены, бесплатные поддомены |
 | [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | оплата, продвижение и платное размещение в разделах канала: как работает, как подключить провайдера |
 | [`docs/YOOKASSA-VERIFICATION.md`](docs/YOOKASSA-VERIFICATION.md) | подготовка к проверке ЮKassa: путь по кнопкам, чек-лист, что включить после одобрения |
 | [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
