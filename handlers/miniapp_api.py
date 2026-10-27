@@ -20,6 +20,7 @@ from models import (
     create_listing,
     get_active_channels,
     get_category,
+    get_category_path,
     get_listing,
     get_listing_cities,
     get_listing_channel_ids,
@@ -327,30 +328,55 @@ async def handle_photos(request: web.Request) -> web.Response:
 
 @api_view
 async def handle_listing_detail(request: web.Request) -> web.Response:
-    """Данные объявления для формы правки (только своё)."""
+    """Объявление для карточки в мини-приложении.
+
+    Своё отдаём всегда (форма правки), чужое — только если оно опубликовано или ждёт
+    модерации: иначе по номеру можно было бы вытащить отклонённое или снятое.
+    """
     info = _auth(request)
+    user_id = info["user_id"]
     listing_id = _int(request.match_info.get("id"))
     listing = get_listing(listing_id) if listing_id else None
-    if not listing or listing["seller_id"] != info["user_id"]:
+    if not listing:
         return _error("Объявление не найдено.", status=404, code="not_found")
+
+    is_owner = listing["seller_id"] == user_id
+    channel_ids = get_listing_channel_ids(listing_id)
+    if not is_owner and not channel_ids:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+
     photos = get_listing_photos(listing_id)
+    cities = get_listing_cities([listing_id]).get(listing_id, [])
     return _json({
         "listing": {
             "id": listing_id,
             "title": listing["title"],
             "price": float(listing["price"]) if listing.get("price") is not None else None,
+            "price_text": fmt_price(listing.get("price")),
             "description": listing.get("description") or "",
             "contact": listing.get("contact_info") or "",
             "category_id": listing.get("category_id"),
+            "category": _category_path_text(listing.get("category_id")),
             "status": listing["status"],
+            "status_text": STATUS_TEXT.get(listing["status"], listing["status"]),
+            "created_at": listing.get("created_at").isoformat() if listing.get("created_at") else None,
         },
-        "cities": get_listing_channel_ids(listing_id),
+        "cities": cities,
+        "city_ids": channel_ids,
         "photos": [
             {"payload": payload, "url": _photo_url(payload)} for payload in photos
         ],
-        "can_edit": True,
-        "can_repeat": listing["status"] in REPEATABLE_STATUSES,
+        "is_owner": is_owner,
+        "can_edit": is_owner,
+        "can_repeat": is_owner and listing["status"] in REPEATABLE_STATUSES,
     })
+
+
+def _category_path_text(category_id) -> str:
+    """Путь раздела строкой: «Недвижимость / Участки / Продать»."""
+    if not category_id:
+        return ""
+    return " / ".join(node["name"] for node in get_category_path(int(category_id)))
 
 
 @api_view

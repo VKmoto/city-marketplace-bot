@@ -107,6 +107,9 @@ def _no_db(monkeypatch):
          "is_active": True, "is_paused": False},
     ])
     monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"category_id": cid})
+    monkeypatch.setattr(
+        miniapp_api, "get_category_path", lambda cid: [{"category_id": cid, "name": "Раздел"}]
+    )
     monkeypatch.setattr(miniapp_api, "create_listing", lambda **kwargs: 555)
     monkeypatch.setattr(miniapp_api, "attach_listing_to_channel", lambda lid, cid: None)
     monkeypatch.setattr(miniapp_api, "add_listing_photo", lambda lid, payload, order: None)
@@ -302,14 +305,37 @@ def test_listing_detail_returns_own_listing():
 
     assert status == 200
     assert data["listing"]["id"] == 42
-    assert data["cities"] == [-100]
+    assert data["is_owner"] is True, "своё объявление приходит для правки"
+    assert data["can_edit"] is True
+    assert data["city_ids"] == [-100], "id каналов нужны форме правки"
+    assert data["listing"]["category"] == "Раздел"
+    assert data["listing"]["status_text"] == "Активно"
     assert data["can_repeat"] is False, "активное объявление заново не подают"
 
 
-def test_listing_detail_rejects_other_people(monkeypatch):
+def test_listing_detail_opens_published_listing_of_another_seller(monkeypatch):
+    """Чужое опубликованное объявление в каталоге должно открываться."""
     monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
         "listing_id": lid, "seller_id": 424242, "title": "Чужое", "status": "active",
+        "price": 990, "description": "Описание", "category_id": 11,
     })
+
+    status, data = request(
+        "GET", "/api/miniapp/listing/42", headers={"X-Init-Data": make_init_data()}
+    )
+
+    assert status == 200
+    assert data["is_owner"] is False
+    assert data["can_edit"] is False, "чужое объявление не редактируем"
+    assert data["listing"]["title"] == "Чужое"
+
+
+def test_listing_detail_hides_unpublished_listing_of_another_seller(monkeypatch):
+    """Отклонённое или снятое чужое объявление по номеру не достать."""
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": 424242, "title": "Чужое", "status": "rejected",
+    })
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [])
 
     status, data = request(
         "GET", "/api/miniapp/listing/42", headers={"X-Init-Data": make_init_data()}

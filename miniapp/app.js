@@ -120,7 +120,7 @@
   // === Вкладки ===
   function showView(name) {
     state.view = name;
-    ["create", "catalog", "mine"].forEach(function (view) {
+    ["create", "catalog", "mine", "detail"].forEach(function (view) {
       $("view-" + view).hidden = view !== name;
     });
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
@@ -760,9 +760,99 @@
 
     if (!withStatus) {
       node.classList.add("item--link");
-      node.addEventListener("click", function () { openSimilar(item.id); });
+      node.addEventListener("click", function () { openListing(item.id); });
     }
     return node;
+  }
+
+  // === Карточка объявления ===
+  function openListing(listingId) {
+    state.detailId = listingId;
+    showView("detail");
+    $("detailTitle").textContent = "Загружаем…";
+    $("detailPrice").textContent = "";
+    $("detailMeta").textContent = "";
+    $("detailDescription").textContent = "";
+    $("detailContact").hidden = true;
+    $("detailActions").innerHTML = "";
+    $("detailPhoto").hidden = true;
+    $("detailPhoto").innerHTML = "";
+    $("detailHint").hidden = true;
+
+    api("/api/miniapp/listing/" + encodeURIComponent(listingId))
+      .then(renderListing)
+      .catch(function (error) {
+        $("detailTitle").textContent = "Объявление недоступно";
+        $("detailPrice").textContent = "";
+        $("detailHint").textContent = error.message;
+        $("detailHint").hidden = false;
+      });
+  }
+
+  function renderListing(data) {
+    var listing = data.listing || {};
+    $("detailTitle").textContent = listing.title || "";
+    $("detailPrice").textContent = listing.price_text || "";
+    var meta = [];
+    if (data.cities && data.cities.length) meta.push(data.cities.join(", "));
+    if (listing.category) meta.push(listing.category);
+    $("detailMeta").textContent = meta.join(" · ");
+
+    var text = (listing.description || "").trim();
+    $("detailDescription").textContent = text || "Описание не указано";
+    $("detailDescription").className = "detail__text" + (text ? "" : " detail__text--muted");
+
+    var photoBox = $("detailPhoto");
+    var photos = (data.photos || []).filter(function (item) { return item.url; });
+    if (photos.length) {
+      photos.forEach(function (item) {
+        var img = document.createElement("img");
+        img.src = item.url;
+        img.alt = listing.title || "Фото объявления";
+        img.loading = "lazy";
+        photoBox.appendChild(img);
+      });
+      photoBox.hidden = false;
+    }
+
+    if (listing.contact) {
+      $("detailContactValue").textContent = listing.contact;
+      $("detailContact").hidden = false;
+    }
+
+    var actions = $("detailActions");
+    actions.innerHTML = "";
+
+    if (data.is_owner) {
+      var edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn btn--primary btn--wide";
+      edit.textContent = "Изменить";
+      edit.addEventListener("click", function () { startEdit(listing.id); });
+      actions.appendChild(edit);
+
+      if (data.can_repeat) {
+        var repeat = document.createElement("button");
+        repeat.type = "button";
+        repeat.className = "btn btn--ghost btn--wide";
+        repeat.textContent = "Подать заново";
+        repeat.addEventListener("click", function () { repeatListing(listing.id); });
+        actions.appendChild(repeat);
+      }
+
+      var statusText = listing.status_text || "";
+      if (statusText) {
+        $("detailHint").textContent = "Статус: " + statusText;
+        $("detailHint").hidden = false;
+      }
+    } else {
+      var similar = document.createElement("button");
+      similar.type = "button";
+      similar.className = "btn btn--ghost btn--wide";
+      similar.textContent = "Похожие объявления";
+      similar.addEventListener("click", function () { openSimilar(listing.id); });
+      actions.appendChild(similar);
+    }
   }
 
   // === Счётчики полей ===
@@ -788,6 +878,7 @@
         openLegal(link.dataset.legal);
       });
     });
+    $("detailBack").addEventListener("click", function () { showView("catalog"); });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
     $("editCancel").addEventListener("click", function () {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>Барахолка — подать объявление</title>
-  <link rel="stylesheet" href="/app/app.css?v=2026-10-28-d">
+  <link rel="stylesheet" href="/app/app.css?v=2026-10-28-e">
   <script src="https://st.max.ru/js/max-web-app.js"></script>
 </head>
 <body>
@@ -124,6 +124,26 @@
       <p class="empty" id="catalogEmpty" hidden>Пока ничего не нашлось. Попробуйте другие слова.</p>
     </section>
 
+    <!-- ОБЪЯВЛЕНИЕ -->
+    <section class="view" id="view-detail" hidden>
+      <div class="detail">
+        <button type="button" class="chip chip--back" id="detailBack">← Назад</button>
+        <article class="card detail__card">
+          <div class="detail__photo" id="detailPhoto" hidden></div>
+          <h2 class="detail__title" id="detailTitle"></h2>
+          <p class="detail__price" id="detailPrice"></p>
+          <p class="detail__meta" id="detailMeta"></p>
+          <p class="detail__text" id="detailDescription"></p>
+          <div class="detail__contact" id="detailContact" hidden>
+            <span class="detail__label">Контакт</span>
+            <b id="detailContactValue"></b>
+          </div>
+          <div class="detail__actions" id="detailActions"></div>
+        </article>
+        <p class="hint" id="detailHint" hidden></p>
+      </div>
+    </section>
+
     <!-- МОИ -->
     <section class="view" id="view-mine" hidden>
       <div id="mineList" class="list"></div>
@@ -148,6 +168,6 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="/app/app.js?v=2026-10-28-d"></script>
+  <script src="/app/app.js?v=2026-10-28-e"></script>
 </body>
 </html>
