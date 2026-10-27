@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>Барахолка — подать объявление</title>
+  <link rel="stylesheet" href="/app/app.css">
+  <script src="https://st.max.ru/js/max-web-app.js"></script>
+</head>
+<body>
+  <div class="glow glow--rose" aria-hidden="true"></div>
+  <div class="glow glow--mint" aria-hidden="true"></div>
+  <div class="glow glow--lav" aria-hidden="true"></div>
+
+  <header class="hero">
+    <div class="hero__row">
+      <div class="hero__badge">🧺</div>
+      <div>
+        <h1 class="hero__title">Барахолка</h1>
+        <p class="hero__hint" id="heroHint">Городские объявления рядом</p>
+      </div>
+    </div>
+  </header>
+
+  <main id="views">
+    <!-- ПОДАТЬ -->
+    <section class="view" id="view-create" hidden>
+      <div class="card" id="consentCard" hidden>
+        <h2 class="card__title">Подтвердите согласие</h2>
+        <p class="card__text">Без этого мы не сможем принять объявление. Документы откроются в браузере.</p>
+        <label class="check">
+          <input type="checkbox" id="consentPd">
+          <span>Согласие на обработку персональных данных</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="consentOffer">
+          <span>Условия оферты</span>
+        </label>
+        <div class="card__links">
+          <a href="#" data-legal="privacy">Политика</a>
+          <a href="#" data-legal="consent">Согласие</a>
+          <a href="#" data-legal="offer">Оферта</a>
+        </div>
+        <button class="btn btn--primary" id="consentSave">Подтвердить</button>
+      </div>
+
+      <form id="createForm" class="stack" autocomplete="off">
+        <div class="card">
+          <h2 class="card__title">Где показываем</h2>
+          <p class="card__text">Можно выбрать несколько городов — до <span id="citiesLimit">5</span>.</p>
+          <div class="chips" id="cityChips"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card__title">Раздел</h2>
+          <div class="chips" id="categoryChips"></div>
+          <p class="hint" id="categoryPath">Выберите категорию</p>
+        </div>
+
+        <div class="card">
+          <h2 class="card__title">Что продаёте</h2>
+          <label class="field">
+            <span class="field__label">Название</span>
+            <input class="input" id="title" maxlength="100" placeholder="Например, велосипед в хорошем состоянии">
+            <span class="field__note" id="titleNote">3–100 символов</span>
+          </label>
+          <label class="field">
+            <span class="field__label">Цена, ₽</span>
+            <input class="input" id="price" inputmode="decimal" placeholder="1 500 или оставьте пустым — бесплатно">
+          </label>
+          <label class="field">
+            <span class="field__label">Описание</span>
+            <textarea class="input input--area" id="description" maxlength="1000" rows="4"
+              placeholder="Пара деталей: размер, состояние, самовывоз"></textarea>
+            <span class="field__note" id="descNote">0 / 1000</span>
+          </label>
+          <label class="field">
+            <span class="field__label">Телефон или контакт</span>
+            <div class="field__row">
+              <input class="input" id="contact" maxlength="255" placeholder="+7 900 000-00-00">
+              <button type="button" class="btn btn--ghost" id="askContact">Взять из MAX</button>
+            </div>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2 class="card__title">Фото</h2>
+          <p class="card__text">До <span id="photosLimit">5</span> штук. Первое станет обложкой.</p>
+          <div class="photos" id="photoStrip"></div>
+          <input type="file" id="photoInput" accept="image/*" hidden>
+        </div>
+
+        <div class="card">
+          <button type="submit" class="btn btn--primary btn--wide" id="submitBtn">Отправить объявление</button>
+          <p class="hint">Отправим на проверку модератору города. Обычно это быстро.</p>
+        </div>
+      </form>
+    </section>
+
+    <!-- КАТАЛОГ -->
+    <section class="view" id="view-catalog" hidden>
+      <div class="card card--search">
+        <input class="input" id="searchInput" placeholder="Что ищете? Например, диван">
+        <div class="chips" id="cityFilter"></div>
+      </div>
+      <div id="catalogList" class="list"></div>
+      <p class="empty" id="catalogEmpty" hidden>Пока ничего не нашлось. Попробуйте другие слова.</p>
+    </section>
+
+    <!-- МОИ -->
+    <section class="view" id="view-mine" hidden>
+      <div id="mineList" class="list"></div>
+      <p class="empty" id="mineEmpty" hidden>Пока нет объявлений. Подайте первое — это займёт минуту.</p>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button class="tab" data-view="create"><span>➕</span>Подать</button>
+    <button class="tab" data-view="catalog"><span>🧺</span>Каталог</button>
+    <button class="tab" data-view="mine"><span>📋</span>Мои</button>
+  </nav>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app/app.js"></script>
+</body>
+</html>

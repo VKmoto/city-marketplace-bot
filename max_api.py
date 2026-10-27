@@ -17,6 +17,18 @@ from utils.tls import build_ssl_context
 logger = logging.getLogger("bot.api")
 
 
+def _image_mime(filename: str) -> str:
+    """MIME изображения по расширению: MAX принимает фото только как image/*."""
+    name = (filename or "").lower()
+    if name.endswith((".png",)):
+        return "image/png"
+    if name.endswith((".webp",)):
+        return "image/webp"
+    if name.endswith((".heic", ".heif")):
+        return "image/heic"
+    return "image/jpeg"
+
+
 def _extract_upload_token(data) -> Optional[str]:
     """Достаёт токен файла из ответа upload-хоста.
 
@@ -153,6 +165,27 @@ class MaxAPI:
             logger.debug("Ответ на callback %s не принят: %s", callback_id, result.get("error"))
         return ok
 
+    async def upload_image(self, filename: str, content: bytes) -> Optional[dict]:
+        """Загружает картинку и возвращает payload для вложения `{"token": ...}`.
+
+        Нужно мини-приложению: фото приходит к нам из браузера, а публикуется
+        постом в канал — значит его сначала надо залить в MAX. Тип загрузки
+        именно `image`, иначе MAX не примет вложение как фотографию.
+        """
+        meta = await self._request("POST", "/uploads", params={"type": "image"})
+        if meta.get("error"):
+            logger.error("Не удалось получить ссылку для изображения %s: %s", filename, meta)
+            return None
+        token = await self._upload_file(meta, filename, content, mime=_image_mime(filename))
+        if not token:
+            return None
+        payload: dict = {"token": token}
+        url = meta.get("url") if isinstance(meta, dict) else None
+        if isinstance(url, str) and url.startswith("http"):
+            payload["url"] = url
+        logger.info("Изображение %s загружено (токен %s символов)", filename, len(token))
+        return payload
+
     async def send_file(
         self, user_id: int, filename: str, content: bytes, caption: str = ""
     ) -> bool:
@@ -216,11 +249,14 @@ class MaxAPI:
             )
         return resp
 
-    async def _upload_file(self, meta: dict, filename: str, content: bytes) -> Optional[str]:
+    async def _upload_file(
+        self, meta: dict, filename: str, content: bytes, mime: str = "application/json"
+    ) -> Optional[str]:
         """Заливает файл и возвращает его токен.
 
         Для типа `file` токен приходит в JSON-ответе загрузки (поле `token`).
         Если его там нет — пробуем взять токен из ответа `POST /uploads`.
+        `mime` важен: изображения MAX принимает только с типом `image/*`.
         """
         token = meta.get("token") if isinstance(meta, dict) else None
         url = meta.get("url") if isinstance(meta, dict) else None
@@ -229,7 +265,7 @@ class MaxAPI:
             session = await self._get_session()
             form = aiohttp.FormData()
             form.add_field(
-                "data", content, filename=filename, content_type="application/json"
+                "data", content, filename=filename, content_type=mime
             )
             try:
                 async with session.post(url, data=form) as resp:

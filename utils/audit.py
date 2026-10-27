@@ -22,6 +22,7 @@ ACTION_OWNER_SET = "channel_owner_set"
 ACTION_QUIET_ON = "quiet_mode_on"
 ACTION_QUIET_OFF = "quiet_mode_off"
 ACTION_REPORT_CREATED = "report_created"
+ACTION_LISTING_CREATED = "listing_created"
 ACTION_LISTING_AUTOPAUSE = "listing_autopause"
 ACTION_LISTING_RESTORE = "listing_restore"
 ACTION_LISTING_DELETE = "listing_delete"
@@ -53,6 +54,7 @@ _TITLES = {
     ACTION_QUIET_ON: "🔕 Тихий режим включён",
     ACTION_QUIET_OFF: "🔔 Тихий режим выключен",
     ACTION_REPORT_CREATED: "🚩 Жалоба на объявление",
+    ACTION_LISTING_CREATED: "📥 Объявление подано",
     ACTION_LISTING_AUTOPAUSE: "⏸ Объявление скрыто по жалобам",
     ACTION_LISTING_RESTORE: "↩️ Объявление возвращено в каталог",
     ACTION_LISTING_DELETE: "🗑 Объявление удалено",

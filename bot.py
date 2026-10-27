@@ -1026,7 +1026,9 @@ async def _hourly_summary_loop() -> None:
 
 
 def create_app() -> web.Application:
-    app = web.Application()
+    from handlers import miniapp_api
+
+    app = web.Application(client_max_size=12 * 1024 * 1024)
     app.router.add_post("/webhook", handle_webhook)
     app.router.add_post("/payments/{provider}", handle_payment_notification)
     app.router.add_get("/pay/{result}", handle_pay_result)
@@ -1035,6 +1037,17 @@ def create_app() -> web.Application:
     app.router.add_get("/legal/{doc}", handle_legal_doc)
     app.router.add_get("/guide", handle_guide)
     app.router.add_get("/moderator-guide", handle_guide)
+    # Мини-приложение «Подать объявление»: страница и её API на том же домене
+    app.router.add_get("/app", miniapp_api.handle_index)
+    app.router.add_get("/app/", miniapp_api.handle_index)
+    app.router.add_get("/app/{file}", miniapp_api.handle_static)
+    app.router.add_get("/api/miniapp/ping", miniapp_api.handle_ping)
+    app.router.add_get("/api/miniapp/dicts", miniapp_api.handle_dicts)
+    app.router.add_get("/api/miniapp/catalog", miniapp_api.handle_catalog)
+    app.router.add_get("/api/miniapp/my", miniapp_api.handle_my)
+    app.router.add_post("/api/miniapp/photos", miniapp_api.handle_photos)
+    app.router.add_post("/api/miniapp/consent", miniapp_api.handle_consent)
+    app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)

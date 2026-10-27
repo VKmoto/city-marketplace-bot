@@ -1674,6 +1674,32 @@ def mark_listing_reports_reviewed(listing_id: int, reviewer_id: int) -> int:
         return cur.rowcount
 
 
+def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
+    """Города публикации для набора объявлений — одним запросом.
+
+    Нужно каталогу мини-приложения: иначе на каждую карточку шёл бы свой запрос.
+    """
+    if not listing_ids:
+        return {}
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT lc.listing_id, c.city
+            FROM listing_channels lc
+            JOIN channels c ON c.channel_id = lc.channel_id
+            WHERE lc.listing_id = ANY(%s)
+              AND lc.status IN ('active', 'pending', 'publishing')
+            ORDER BY c.city
+            """,
+            (list(listing_ids),),
+        )
+        rows = cur.fetchall()
+    result: dict[int, list[str]] = {}
+    for row in rows:
+        result.setdefault(row["listing_id"], []).append(row["city"])
+    return result
+
+
 def get_listing_channel_ids(listing_id: int) -> list[int]:
     """Каналы, в которых объявление было опубликовано или ждёт модерации."""
     with db_cursor() as cur:

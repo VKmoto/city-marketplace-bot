@@ -1,0 +1,291 @@
+"""Мини-приложение: подпись initData и HTTP API.
+
+Подпись — единственная защита API: без неё любой мог бы подать объявление от
+чужого имени. Поэтому проверяем и валидный случай, и подделку, и просрочку.
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+from urllib.parse import quote
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+import handlers.miniapp_api as miniapp_api
+from config import BOT_TOKEN
+from utils import miniapp
+
+USER_ID = 777777
+
+
+# ==================== Вспомогательное ====================
+
+def make_init_data(
+    user_id: int = USER_ID,
+    *,
+    bot_token: str = None,
+    auth_date: int = None,
+    query_id: str = "q-1",
+    extra: dict = None,
+) -> str:
+    """Собирает подписанную строку так, как её присылает MAX."""
+    token = bot_token if bot_token is not None else BOT_TOKEN
+    fields = {
+        "auth_date": str(auth_date if auth_date is not None else int(time.time())),
+        "user": json.dumps({"id": user_id, "first_name": "Тест", "language_code": "ru"}),
+        "query_id": query_id,
+    }
+    fields.update(extra or {})
+    launch = "\n".join(f"{key}={fields[key]}" for key in sorted(fields))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    signature = hmac.new(secret, launch.encode(), hashlib.sha256).hexdigest()
+    body = "&".join(f"{key}={quote(fields[key], safe='')}" for key in sorted(fields))
+    return f"{body}&hash={signature}"
+
+
+def _routes(app: web.Application) -> None:
+    app.router.add_get("/app", miniapp_api.handle_index)
+    app.router.add_get("/app/{file}", miniapp_api.handle_static)
+    app.router.add_get("/api/miniapp/dicts", miniapp_api.handle_dicts)
+    app.router.add_get("/api/miniapp/catalog", miniapp_api.handle_catalog)
+    app.router.add_get("/api/miniapp/my", miniapp_api.handle_my)
+    app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
+
+
+def request(method: str, path: str, *, headers=None, json_body=None, setup=None):
+    """Один запрос к тестовому серверу (сервер поднимается на время запроса)."""
+
+    async def runner():
+        app = web.Application()
+        app["max_api"] = None
+        if setup:
+            setup(app)
+        _routes(app)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            kwargs = {"headers": headers or {}}
+            if json_body is not None:
+                kwargs["json"] = json_body
+            response = await client.request(method, path, **kwargs)
+            text = await response.text()
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                data = {"raw": text}
+            return response.status, data
+        finally:
+            await client.close()
+
+    return asyncio.run(runner())
+
+
+@pytest.fixture(autouse=True)
+def _reset_queries():
+    miniapp.reset_queries()
+    yield
+    miniapp.reset_queries()
+
+
+@pytest.fixture(autouse=True)
+def _no_db(monkeypatch):
+    """API не должно ходить в базу в тестах: подменяем модели безопасными заглушками."""
+    monkeypatch.setattr(miniapp_api, "_remember_user", lambda user_id: None)
+    monkeypatch.setattr(miniapp_api, "is_user_blocked", lambda uid: False)
+    monkeypatch.setattr(miniapp_api, "can_create_listing", lambda uid: True)
+    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: True)
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: [
+        {"channel_id": -100, "title": "Тестовый городок", "city": "Геленджик",
+         "is_active": True, "is_paused": False},
+    ])
+    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"category_id": cid})
+    monkeypatch.setattr(miniapp_api, "create_listing", lambda **kwargs: 555)
+    monkeypatch.setattr(miniapp_api, "attach_listing_to_channel", lambda lid, cid: None)
+    monkeypatch.setattr(miniapp_api, "add_listing_photo", lambda lid, payload, order: None)
+    yield
+
+
+# ==================== Подпись ====================
+
+def test_valid_signature_is_accepted():
+    info = miniapp.validate_init_data(make_init_data(), BOT_TOKEN)
+
+    assert info["user_id"] == USER_ID
+    assert info["query_id"] == "q-1"
+
+
+def test_signature_with_other_token_is_rejected():
+    with pytest.raises(miniapp.MiniAppAuthError):
+        miniapp.validate_init_data(make_init_data(), "другой-токен")
+
+
+def test_tampered_user_id_is_rejected():
+    """Подмена user_id ломает подпись — это и есть защита."""
+    init_data = make_init_data(user_id=USER_ID).replace(
+        quote(json.dumps({"id": USER_ID, "first_name": "Тест", "language_code": "ru"}), safe=""),
+        quote(json.dumps({"id": 1, "first_name": "Тест", "language_code": "ru"}), safe=""),
+    )
+
+    with pytest.raises(miniapp.MiniAppAuthError):
+        miniapp.validate_init_data(init_data, BOT_TOKEN)
+
+
+def test_expired_signature_is_rejected():
+    old = make_init_data(auth_date=int(time.time()) - miniapp.INIT_DATA_MAX_AGE - 60)
+
+    with pytest.raises(miniapp.MiniAppAuthError):
+        miniapp.validate_init_data(old, BOT_TOKEN)
+
+
+def test_signature_without_hash_is_rejected():
+    with pytest.raises(miniapp.MiniAppAuthError):
+        miniapp.validate_init_data("auth_date=1&user=%7B%7D", BOT_TOKEN)
+
+
+def test_empty_init_data_is_rejected():
+    with pytest.raises(miniapp.MiniAppAuthError):
+        miniapp.validate_init_data("", BOT_TOKEN)
+
+
+def test_query_id_is_claimed_once():
+    assert miniapp.claim_query("q-42") is True
+    assert miniapp.claim_query("q-42") is False
+
+
+# ==================== API ====================
+
+def test_api_requires_signature():
+    status, data = request("POST", "/api/miniapp/submit", json_body={})
+
+    assert status == 401
+    assert data["error"] == "unauthorized"
+
+
+def test_dicts_returns_cities_and_limits(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: [
+        {"channel_id": -100, "title": "Тестовый городок", "city": "Геленджик",
+         "is_active": True, "is_paused": False},
+    ])
+    monkeypatch.setattr(miniapp_api, "get_root_categories", lambda: [
+        {"category_id": 1, "name": "Транспорт"},
+    ])
+    monkeypatch.setattr(miniapp_api, "get_subcategories", lambda parent: [])
+
+    status, data = request(
+        "GET", "/api/miniapp/dicts", headers={"X-Init-Data": make_init_data()}
+    )
+
+    assert status == 200
+    assert data["cities"][0]["city"] == "Геленджик"
+    assert data["categories"][0]["name"] == "Транспорт"
+    assert data["limits"]["photos"] == 5
+
+
+def test_submit_requires_consent(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: False)
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-consent")},
+        json_body={"cities": [-100], "category_id": 1, "title": "Велосипед"},
+    )
+
+    assert status == 403
+    assert data["error"] == "consent_required"
+
+
+def test_submit_creates_listing(monkeypatch):
+    created = {}
+
+    def fake_create(**kwargs):
+        created.update(kwargs)
+        return 555
+
+    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: True)
+    monkeypatch.setattr(miniapp_api, "is_user_blocked", lambda uid: False)
+    monkeypatch.setattr(miniapp_api, "can_create_listing", lambda uid: True)
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: [
+        {"channel_id": -100, "title": "Тестовый городок", "city": "Геленджик",
+         "is_active": True, "is_paused": False},
+    ])
+    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"category_id": 1})
+    monkeypatch.setattr(miniapp_api, "create_listing", fake_create)
+    attached = []
+    monkeypatch.setattr(miniapp_api, "attach_listing_to_channel",
+                        lambda lid, cid: attached.append((lid, cid)))
+    photos = []
+    monkeypatch.setattr(miniapp_api, "add_listing_photo",
+                        lambda lid, payload, order: photos.append((lid, order)))
+    monkeypatch.setattr(miniapp_api, "audit", type("A", (), {
+        "ACTION_LISTING_CREATED": "listing_created",
+        "log_action": staticmethod(lambda *a, **k: None),
+    })())
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-create")},
+        json_body={
+            "cities": [-100],
+            "category_id": 1,
+            "title": "Велосипед в хорошем состоянии",
+            "price": "1500",
+            "description": "Почти новый",
+            "contact": "+7 900 000-00-00",
+            "photos": [{"token": "photo-token"}],
+        },
+    )
+
+    assert status == 200, data
+    assert data["listing_id"] == 555
+    assert created["title"] == "Велосипед в хорошем состоянии"
+    assert created["price"] == 1500.0
+    assert attached == [(555, -100)]
+    assert photos == [(555, 0)]
+
+
+def test_submit_rejects_bad_title(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: True)
+    monkeypatch.setattr(miniapp_api, "is_user_blocked", lambda uid: False)
+    monkeypatch.setattr(miniapp_api, "can_create_listing", lambda uid: True)
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-bad")},
+        json_body={"cities": [-100], "category_id": 1, "title": "ок"},
+    )
+
+    assert status == 400
+    assert "Название" in data["message"]
+
+
+def test_submit_rejects_duplicate_query(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: True)
+    monkeypatch.setattr(miniapp_api, "is_user_blocked", lambda uid: False)
+    monkeypatch.setattr(miniapp_api, "can_create_listing", lambda uid: True)
+    headers = {"X-Init-Data": make_init_data(query_id="q-dup")}
+
+    request("POST", "/api/miniapp/submit", headers=headers,
+            json_body={"cities": [-100], "category_id": 1, "title": "Велосипед"})
+    status, data = request("POST", "/api/miniapp/submit", headers=headers,
+                           json_body={"cities": [-100], "category_id": 1, "title": "Велосипед"})
+
+    assert status == 409
+    assert data["error"] == "duplicate"
+
+
+# ==================== Страница ====================
+
+def test_index_page_is_served():
+    status, data = request("GET", "/app")
+
+    assert status == 200
+    assert "Барахолка" in data["raw"]
+
+
+def test_unknown_static_file_is_not_served():
+    status, _data = request("GET", "/app/../bot.py")
+
+    assert status in (404, 400)

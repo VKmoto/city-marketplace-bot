@@ -37,7 +37,10 @@ utils/            # fsm (Redis, с резервом в памяти), redis_guar
                   # payout_text (объяснение формулы владельцу), timefmt, tls,
                   # root_ca, search_parser, money
 tools/            # диагностика и проверки: check_connections.py (БД, Redis, TLS),
-                  # check_names.py (неопределённые имена), check_docs.py (документация ↔ код)
+                  # check_names.py (неопределённые имена), check_docs.py (документация ↔ код),
+                  # check_ephemeral.py («вечные» уведомления мимо notify)
+miniapp/          # мини-приложение «Подать объявление»: index.html, app.css, app.js
+                  # (без сборки; открывается как /app, API — /api/miniapp/*)
 legal/            # тексты документов (Политика, Согласие, Оферта) — отдаются на /legal/*
 static/guide.html # гайд для владельцев каналов (/guide) и памятка модератора (/moderator-guide)
 certs/            # корневые сертификаты НУЦ Минцифры (нужны для TLS до MAX Bot API)
@@ -53,7 +56,17 @@ certs/            # корневые сертификаты НУЦ Минциф�
 | GET | `/legal`, `/legal/`, `/legal/{doc}` | документы из `legal/` (белый список файлов) |
 | GET | `/guide` | гайд для владельцев каналов |
 | GET | `/moderator-guide` | памятка модератора |
+| GET | `/app`, `/app/`, `/app/{file}` | мини-приложение «Подать объявление» (страница и её файлы) |
+| GET | `/api/miniapp/ping`, `/api/miniapp/dicts` | проверка запуска и справочники (города, категории, лимиты) |
+| GET | `/api/miniapp/catalog` | каталог с поиском: `q`, `city`, `category` |
+| GET | `/api/miniapp/my` | мои объявления со статусами |
+| POST | `/api/miniapp/photos` | загрузка фото из мини-приложения в MAX |
+| POST | `/api/miniapp/consent` | отметки согласия (ПДн и оферта — по отдельности) |
+| POST | `/api/miniapp/submit` | создание объявления: модерация, города, фото |
 | GET | `/` | `bot is alive` — проверка, что контейнер поднялся |
+
+Все `/api/miniapp/*` требуют подписанный `X-Init-Data` от MAX: без него API отвечает
+`401` (см. [docs/MINIAPP.md](docs/MINIAPP.md)).
 
 ## Запуск локально
 
@@ -214,7 +227,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 738 тестов
+python -m pytest        # 753 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

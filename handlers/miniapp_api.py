@@ -1,0 +1,416 @@
+"""HTTP API мини-приложения «Подать объявление» (MAX WebApp).
+
+Мини-приложение — это обычная веб-страница, открытая внутри MAX: она присылает
+подписанные данные запуска (`X-Init-Data`) и работает с нашим API. Здесь только
+HTTP-слой: валидация, проверка согласия и передача в те же модели, что использует
+бот, чтобы модерация и публикация оставались едиными.
+"""
+import logging
+from functools import wraps
+from pathlib import Path
+from typing import Optional
+
+from aiohttp import web
+
+from config import BOT_TOKEN, LEGAL_VERSION, MAX_CITIES_PER_LISTING, MAX_PHOTOS_PER_LISTING, WEBHOOK_URL
+from models import (
+    add_listing_photo,
+    attach_listing_to_channel,
+    can_create_listing,
+    create_listing,
+    get_active_channels,
+    get_category,
+    get_listing_cities,
+    get_listing_photos,
+    get_root_categories,
+    get_seller_listings,
+    get_subcategories,
+    has_full_consent,
+    is_user_blocked,
+    set_user_consent,
+    upsert_user,
+)
+from utils import audit, miniapp, notify
+from utils.common import fmt_price
+from utils.search_parser import parse_search_query
+from utils.validation import (
+    DESCRIPTION_MAX,
+    TITLE_MAX,
+    TITLE_MIN,
+    clean_query,
+    clean_text,
+    parse_price,
+    valid_contact,
+    valid_description,
+    valid_title,
+)
+
+logger = logging.getLogger("bot.miniapp")
+
+MINIAPP_DIR = Path(__file__).resolve().parent.parent / "miniapp"
+STATIC_FILES = {"app.css", "app.js"}
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+MAX_PHOTOS = MAX_PHOTOS_PER_LISTING
+CATALOG_PAGE = 20
+
+STATUS_TEXT = {
+    "pending": "На модерации",
+    "active": "Активно",
+    "paused": "На паузе",
+    "sold": "Продано",
+    "rejected": "Отклонено",
+    "deleted": "Удалено",
+}
+
+
+def _json(data, status: int = 200) -> web.Response:
+    return web.json_response(data, status=status, dumps=lambda obj: __import__("json").dumps(obj, ensure_ascii=False))
+
+
+def _error(message: str, status: int = 400, code: str = "invalid") -> web.Response:
+    return _json({"error": code, "message": message}, status=status)
+
+
+def api_view(func):
+    """Общая обёртка: подпись, ошибки и логи — в одном месте."""
+
+    @wraps(func)
+    async def wrapper(request: web.Request) -> web.Response:
+        try:
+            return await func(request)
+        except miniapp.MiniAppAuthError as exc:
+            logger.info("Мини-приложение: отказ авторизации (%s)", exc)
+            return _error("Не удалось подтвердить данные запуска. Откройте приложение заново.",
+                          status=401, code="unauthorized")
+        except web.HTTPException:
+            raise
+        except Exception:
+            logger.exception("Ошибка API мини-приложения: %s", request.path)
+            return _error("Внутренняя ошибка. Попробуйте позже.", status=500, code="server")
+
+    return wrapper
+
+
+def _auth(request: web.Request) -> dict:
+    """Проверяет подпись и возвращает данные пользователя."""
+    init_data = request.headers.get("X-Init-Data") or request.query.get("init_data") or ""
+    return miniapp.validate_init_data(init_data, BOT_TOKEN)
+
+
+def _remember_user(user_id: int) -> None:
+    try:
+        upsert_user(user_id, None)
+    except Exception:
+        logger.exception("Не удалось обновить пользователя %s из мини-приложения", user_id)
+
+
+def _photo_url(payload) -> Optional[str]:
+    """Ссылка на фото для превью в каталоге (если MAX её отдал)."""
+    if isinstance(payload, dict):
+        url = payload.get("url")
+        if isinstance(url, str) and url.startswith("http"):
+            return url
+        photos = payload.get("photos")
+        if isinstance(photos, dict):
+            for item in photos.values():
+                if isinstance(item, dict):
+                    nested = item.get("url")
+                    if isinstance(nested, str) and nested.startswith("http"):
+                        return nested
+    return None
+
+
+def _category_tree(limit_depth: int = 3) -> list[dict]:
+    """Дерево категорий для формы: вложенность ограничена, чтобы JSON был лёгким."""
+
+    def node(row: dict, depth: int) -> dict:
+        children = []
+        if depth < limit_depth:
+            children = [node(child, depth + 1) for child in get_subcategories(row["category_id"])]
+        return {
+            "id": row["category_id"],
+            "name": row["name"],
+            "children": children,
+        }
+
+    return [node(row, 1) for row in get_root_categories()]
+
+
+# ==================== Роуты ====================
+
+async def handle_index(request: web.Request) -> web.Response:
+    """Отдаёт страницу мини-приложения (тот же домен, что и API)."""
+    index = MINIAPP_DIR / "index.html"
+    if not index.exists():
+        return web.Response(status=404, text="miniapp not built")
+    return web.FileResponse(index, headers={"Cache-Control": "no-store"})
+
+
+async def handle_static(request: web.Request) -> web.Response:
+    name = request.match_info.get("file", "")
+    if name not in STATIC_FILES:
+        return web.Response(status=404, text="not found")
+    path = MINIAPP_DIR / name
+    if not path.exists():
+        return web.Response(status=404, text="not found")
+    return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+@api_view
+async def handle_ping(request: web.Request) -> web.Response:
+    info = _auth(request)
+    _remember_user(info["user_id"])
+    return _json({
+        "ok": True,
+        "user_id": info["user_id"],
+        "chat_type": info["chat_type"],
+        "consent": has_full_consent(info["user_id"], LEGAL_VERSION),
+        "legal_version": LEGAL_VERSION,
+    })
+
+
+@api_view
+async def handle_dicts(request: web.Request) -> web.Response:
+    _auth(request)
+    cities = [
+        {"id": ch["channel_id"], "title": ch["title"], "city": ch["city"]}
+        for ch in get_active_channels()
+        if ch["is_active"] and not ch["is_paused"]
+    ]
+    return _json({
+        "cities": cities,
+        "categories": _category_tree(),
+        "limits": {
+            "cities": MAX_CITIES_PER_LISTING,
+            "photos": MAX_PHOTOS,
+            "title_min": TITLE_MIN,
+            "title_max": TITLE_MAX,
+            "description_max": DESCRIPTION_MAX,
+        },
+    })
+
+
+@api_view
+async def handle_catalog(request: web.Request) -> web.Response:
+    _auth(request)
+    query = clean_query(request.query.get("q") or "")
+    category_id = _int(request.query.get("category"))
+    city_title = clean_text(request.query.get("city") or "", 80)
+    words, exclude = parse_search_query(query) if query else ([], [])
+
+    channels = [ch for ch in get_active_channels() if ch["is_active"] and not ch["is_paused"]]
+    if city_title:
+        channels = [ch for ch in channels if ch["city"] == city_title]
+
+    from models import search_listings_across_channels, search_listings_in_channel
+
+    rows: list[dict] = []
+    if channels and city_title:
+        rows = search_listings_in_channel(
+            channels[0]["channel_id"], category_id, words or None, exclude or None,
+            limit=CATALOG_PAGE,
+        )
+    else:
+        rows = search_listings_across_channels(
+            category_id, words or None, exclude or None, limit=CATALOG_PAGE,
+        )
+
+    cities_map = get_listing_cities([row["listing_id"] for row in rows])
+    items = []
+    for row in rows:
+        photos = get_listing_photos(row["listing_id"])
+        items.append({
+            "id": row["listing_id"],
+            "title": row["title"],
+            "price": float(row["price"]) if row.get("price") is not None else None,
+            "price_text": fmt_price(row.get("price")),
+            "description": (row.get("description") or "")[:200],
+            "cities": cities_map.get(row["listing_id"], []),
+            "photo": _photo_url(photos[0]) if photos else None,
+            "promoted": bool(row.get("is_promoted")),
+        })
+    return _json({"items": items, "query": query, "city": city_title})
+
+
+@api_view
+async def handle_my(request: web.Request) -> web.Response:
+    info = _auth(request)
+    _remember_user(info["user_id"])
+    cities_map = get_listing_cities([
+        row["listing_id"] for row in get_seller_listings(info["user_id"])
+    ])
+    items = []
+    for row in get_seller_listings(info["user_id"]):
+        if row["status"] == "deleted":
+            continue
+        photos = get_listing_photos(row["listing_id"])
+        items.append({
+            "id": row["listing_id"],
+            "title": row["title"],
+            "price_text": fmt_price(row.get("price")),
+            "status": row["status"],
+            "status_text": STATUS_TEXT.get(row["status"], row["status"]),
+            "cities": cities_map.get(row["listing_id"], []),
+            "photo": _photo_url(photos[0]) if photos else None,
+        })
+    return _json({"items": items})
+
+
+@api_view
+async def handle_photos(request: web.Request) -> web.Response:
+    _auth(request)
+    reader = await request.multipart()
+    field = await reader.next()
+    if field is None or field.name != "file":
+        return _error("Пришлите файл в поле file.")
+    filename = clean_text(field.filename or "photo.jpg", 80) or "photo.jpg"
+    content = await field.read(decode=False)
+    if not content:
+        return _error("Пустой файл.")
+    if len(content) > MAX_PHOTO_BYTES:
+        return _error("Фото больше 10 МБ — пришлите файл поменьше.")
+    api = request.app.get("max_api")
+    if api is None:
+        return _error("Загрузка фото временно недоступна.", status=503, code="unavailable")
+    payload = await api.upload_image(filename, content)
+    if not payload:
+        return _error("Не удалось загрузить фото. Попробуйте ещё раз.", status=502, code="upload")
+    return _json({"payload": payload, "url": _photo_url(payload)})
+
+
+@api_view
+async def handle_consent(request: web.Request) -> web.Response:
+    """Отметки согласия из мини-приложения (те же две галочки, что в боте)."""
+    info = _auth(request)
+    _remember_user(info["user_id"])
+    body = await request.json()
+    kind = (body.get("kind") or "").strip()
+    if kind not in ("pd", "offer"):
+        return _error("Неизвестный тип согласия.")
+    accepted = bool(body.get("accepted"))
+    if accepted:
+        set_user_consent(info["user_id"], kind, LEGAL_VERSION)
+    else:
+        from models import clear_user_consent
+
+        clear_user_consent(info["user_id"], kind)
+    return _json({
+        "kind": kind,
+        "accepted": accepted,
+        "consent": has_full_consent(info["user_id"], LEGAL_VERSION),
+    })
+
+
+@api_view
+async def handle_submit(request: web.Request) -> web.Response:
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+
+    if not miniapp.claim_query(info.get("query_id") or ""):
+        return _error("Объявление уже отправлено — не нужно нажимать ещё раз.",
+                      status=409, code="duplicate")
+    if is_user_blocked(user_id):
+        return _error("Подача объявлений заблокирована администратором.", status=403,
+                      code="blocked")
+    if not has_full_consent(user_id, LEGAL_VERSION):
+        return _error("Нужно согласие на обработку данных и принятие оферты.",
+                      status=403, code="consent_required")
+    if not can_create_listing(user_id):
+        return _error("Достигнут лимит активных объявлений. Удалите одно из них.",
+                      status=409, code="limit")
+
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+
+    channel_ids = body.get("cities") or []
+    if not isinstance(channel_ids, list) or not channel_ids:
+        return _error("Выберите хотя бы один город.")
+    channel_ids = [int(cid) for cid in channel_ids[:MAX_CITIES_PER_LISTING]]
+    available = {
+        ch["channel_id"]: ch for ch in get_active_channels()
+        if ch["is_active"] and not ch["is_paused"]
+    }
+    if any(cid not in available for cid in channel_ids):
+        return _error("Выбранный город сейчас не принимает объявления.")
+
+    category_id = _int(body.get("category_id"))
+    if not category_id or not get_category(category_id):
+        return _error("Выберите категорию.")
+
+    title, title_error = valid_title(body.get("title"))
+    if title_error:
+        return _error(title_error)
+    price, price_error = parse_price(body.get("price"))
+    if price_error:
+        return _error(price_error)
+    description, _note = valid_description(body.get("description"))
+    contact, contact_error = valid_contact(body.get("contact"))
+    if contact_error:
+        return _error(contact_error)
+
+    photos = body.get("photos") or []
+    if not isinstance(photos, list) or len(photos) > MAX_PHOTOS:
+        return _error(f"Фото может быть не больше {MAX_PHOTOS}.")
+    photo_payloads = [p for p in photos if isinstance(p, dict) and p.get("token")]
+
+    listing_id = create_listing(
+        seller_id=user_id,
+        category_id=category_id,
+        title=title,
+        description=description,
+        price=price,
+        contact_info=contact,
+        contact_shared=False,
+    )
+    if not listing_id:
+        return _error("Не удалось сохранить объявление. Попробуйте ещё раз.", status=500,
+                      code="save")
+    for channel_id in channel_ids:
+        attach_listing_to_channel(listing_id, channel_id)
+    for index, payload in enumerate(photo_payloads):
+        add_listing_photo(listing_id, payload, index)
+
+    audit.log_action(user_id, audit.ACTION_LISTING_CREATED, "listing", listing_id,
+                     details="мини-приложение")
+    await _notify_staff(request, listing_id, title, price, channel_ids)
+    logger.info("Мини-приложение: объявление %s создано пользователем %s", listing_id, user_id)
+    return _json({"ok": True, "listing_id": listing_id})
+
+
+async def _notify_staff(request, listing_id: int, title: str, price, channel_ids: list[int]) -> None:
+    """Сообщает владельцу и модераторам города, что в очереди новое объявление."""
+    api = request.app.get("max_api")
+    if api is None:
+        return
+    from config import ADMIN_USER_ID
+
+    text = (
+        "📥 Новое объявление в очереди (из мини-приложения)\n\n"
+        f"📦 {title}\n💰 {fmt_price(price)}"
+    )
+    for channel_id in channel_ids:
+        try:
+            await notify.notify_channel_staff(api, channel_id, text)
+        except Exception:
+            logger.exception("Не удалось уведомить персонал канала %s", channel_id)
+    if ADMIN_USER_ID:
+        try:
+            await notify.send_warning(api, ADMIN_USER_ID, text)
+        except Exception:
+            logger.exception("Не удалось уведомить админа о новом объявлении")
+
+
+def _int(value) -> Optional[int]:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def public_base_url() -> str:
+    """Базовый адрес мини-приложения — его регистрируют в настройках бота."""
+    base = (WEBHOOK_URL or "").rstrip("/")
+    return f"{base}/app" if base else "/app"
