@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import pathlib
 import time
 from urllib.parse import quote
 
@@ -496,3 +497,25 @@ def test_unknown_static_file_is_not_served():
     status, _data = request("GET", "/app/../bot.py")
 
     assert status in (404, 400)
+
+
+def test_catalog_nav_helps_walk_categories():
+    """Разделы каталога: выбранный остаётся видимым, подразделы рядом, есть «Назад».
+
+    Проверяем разметку и скрипт, потому что поведение живёт в браузере: так регрессия
+    (например, случайно удалённая подсказка или кнопка возврата) видна сразу в тестах.
+    """
+    html_status, html = request("GET", "/app")
+    css_status, css = request("GET", "/app/app.css")
+
+    assert html_status == 200
+    assert 'id="catalogHint"' in html["raw"], "подсказка под разделами"
+    assert css_status == 200
+    assert ".chip--back" in css["raw"], "стиль кнопки «Назад»"
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
+    assert "function setCatalogPath" in script
+    assert "setCatalogPath(path.slice(0, -1))" in script, "снятие выбора поднимает на уровень выше"
+    assert "chip--back" in script
+    assert "← Назад" in script

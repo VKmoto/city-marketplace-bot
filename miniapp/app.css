@@ -184,6 +184,12 @@ main { padding: 12px var(--pad) 0; }
   font-weight: 500;
 }
 .chip--cat { border-color: var(--md-outline-variant); }
+.chip--back {
+  border-style: dashed;
+  color: var(--md-on-surface-variant);
+}
+.chip--back::before { content: ""; }
+#catalogHint { margin: 10px 0 0; }
 .chip--cat.chip--on { background: var(--md-secondary-container); }
 .chip:active { background: rgba(28, 27, 31, 0.12); }
 

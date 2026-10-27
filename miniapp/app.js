@@ -567,68 +567,90 @@
     return findNode(state.dicts.categories, path);
   }
 
+  function setCatalogPath(path) {
+    state.catalogPath = path.slice();
+    state.catalogCategory = path.length ? path[path.length - 1] : null;
+    renderCatalogCategories();
+    loadCatalog();
+  }
+
   function renderCatalogCategories() {
     var wrap = $("catalogCategories");
     var nav = $("catalogNav");
+    var hint = $("catalogHint");
     nav.hidden = state.similarMode;
     if (state.similarMode) return;
-    wrap.innerHTML = "";
 
-    var parentPath = state.catalogPath.slice(0, -1);
-    var parent = parentPath.length ? catalogNode(parentPath) : null;
-    var nodes = parent ? (parent.children || []) : state.dicts.categories;
-
-    var all = document.createElement("button");
-    all.type = "button";
-    all.className = "chip" + (state.catalogPath.length ? "" : " chip--on");
-    all.textContent = "Все";
-    all.addEventListener("click", function () {
+    var path = state.catalogPath.slice();
+    var current = path.length ? catalogNode(path) : null;
+    // Раздел мог исчезнуть из словаря — тогда сбрасываем выбор, а не висим в пустоте.
+    if (path.length && !current) {
+      path = [];
       state.catalogPath = [];
       state.catalogCategory = null;
-      renderCatalogCategories();
-      loadCatalog();
-    });
-    wrap.appendChild(all);
+    }
+    wrap.innerHTML = "";
 
-    nodes.forEach(function (node) {
+    // Выбранный раздел остаётся видимым и подсвеченным, рядом — его подразделы.
+    // На верхнем уровне выбранного нет: показываем все разделы, ничего не подсвечено.
+    var entries = [];
+    if (current) entries.push({ node: current, selected: true });
+    (current ? current.children || [] : state.dicts.categories || []).forEach(function (child) {
+      entries.push({ node: child, selected: false });
+    });
+
+    entries.forEach(function (entry) {
+      var node = entry.node;
       var button = document.createElement("button");
       button.type = "button";
-      var chosen = state.catalogCategory === node.id;
-      button.className = "chip chip--cat" + (chosen ? " chip--on" : "");
+      button.className = "chip chip--cat" + (entry.selected ? " chip--on" : "");
       button.textContent = node.name;
+      if (entry.selected) button.setAttribute("aria-pressed", "true");
       button.addEventListener("click", function () {
-        state.catalogPath = state.catalogPath.concat([node.id]);
-        state.catalogCategory = node.id;
-        renderCatalogCategories();
-        loadCatalog();
+        if (entry.selected) {
+          // Повторное нажатие на выбранный раздел — снимаем выбор, поднимаемся выше.
+          setCatalogPath(path.slice(0, -1));
+          return;
+        }
+        setCatalogPath(path.concat([node.id]));
       });
       wrap.appendChild(button);
     });
 
-    if (state.catalogPath.length) {
+    if (path.length) {
       var back = document.createElement("button");
       back.type = "button";
-      back.className = "chip";
+      back.className = "chip chip--back";
       back.textContent = "← Назад";
       back.addEventListener("click", function () {
-        state.catalogPath = state.catalogPath.slice(0, -1);
-        state.catalogCategory = state.catalogPath.length
-          ? state.catalogPath[state.catalogPath.length - 1]
-          : null;
-        renderCatalogCategories();
-        loadCatalog();
+        setCatalogPath(path.slice(0, -1));
       });
       wrap.appendChild(back);
     }
 
+    if (hint) {
+      if (current && (current.children || []).length) {
+        hint.textContent = "Выберите подраздел в «" + current.name + "»";
+        hint.hidden = false;
+      } else if (current) {
+        hint.textContent = "Показаны объявления раздела «" + current.name + "»";
+        hint.hidden = false;
+      } else {
+        hint.hidden = true;
+        hint.textContent = "";
+      }
+    }
+
     var labels = [];
-    (function collect(path, list, acc) {
-      if (!path.length) return;
-      var node = (list || []).filter(function (item) { return item.id === path[0]; })[0];
+    (function collect(labelPath, list, acc) {
+      if (!labelPath.length) return;
+      var node = (list || []).filter(function (item) {
+        return item.id === labelPath[0];
+      })[0];
       if (!node) return;
       acc.push(node.name);
-      collect(path.slice(1), node.children, acc);
-    })(state.catalogPath, state.dicts.categories, labels);
+      collect(labelPath.slice(1), node.children, acc);
+    })(path, state.dicts.categories, labels);
     $("catalogCrumb").textContent = labels.length ? labels.join(" / ") : "Все разделы";
   }
 
