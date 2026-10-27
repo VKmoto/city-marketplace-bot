@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Барахолка — варианты палитры M3</title>
+<style>
+  @import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap");
+
+  :root {
+    --primary: #c2185b;
+    --on-primary: #ffffff;
+    --primary-container: #ffd9e1;
+    --on-primary-container: #40001b;
+    --secondary: #00696e;
+    --on-secondary: #ffffff;
+    --secondary-container: #9cf1f4;
+    --on-secondary-container: #002022;
+    --tertiary: #7c4dff;
+    --tertiary-container: #e9ddff;
+    --on-tertiary-container: #22005d;
+    --surface: #fff8f8;
+    --surface-low: #fff0f2;
+    --surface-container: #ffe8ec;
+    --surface-high: #ffdce2;
+    --surface-highest: #ffd0d8;
+    --on-surface: #201a1b;
+    --on-surface-variant: #524345;
+    --outline: #857375;
+    --outline-variant: #d8c2c4;
+    --error: #ba1a1a;
+    --error-container: #ffdad6;
+    --on-error-container: #410e0b;
+    --inverse-surface: #201a1b;
+    --inverse-on-surface: #fff8f8;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px;
+    background: #e9e4ee;
+    font-family: Roboto, -apple-system, "Segoe UI", Arial, sans-serif;
+    color: #1c1b1f;
+  }
+
+  .head { max-width: 1240px; margin: 0 auto 20px; }
+  .head h1 { font-size: 24px; font-weight: 500; margin: 0 0 6px; }
+  .head p { margin: 0; font-size: 14px; color: #49454f; }
+  .swatches { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .sw { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #313033; }
+  .sw i { width: 28px; height: 28px; border-radius: 8px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+
+  .row { display: flex; gap: 24px; justify-content: center; align-items: flex-start; flex-wrap: nowrap; zoom: 0.78; }
+  .phone {
+    width: 390px; height: 844px;
+    background: var(--surface);
+    border-radius: 32px;
+    overflow: hidden;
+    box-shadow: 0 18px 40px rgba(0,0,0,.18), 0 2px 8px rgba(0,0,0,.12);
+    display: flex; flex-direction: column;
+    position: relative;
+  }
+  .bar {
+    background: var(--surface-container);
+    padding: 14px 16px 12px;
+  }
+  .bar h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 400; color: var(--on-surface); }
+  .bar p { margin: 2px 0 0; font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+
+  .screen { flex: 1; padding: 12px 16px 0; overflow: hidden; }
+  .card {
+    background: var(--surface-low);
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 10px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15);
+  }
+  .label {
+    margin: 0 0 8px; font-size: 11px; line-height: 16px; font-weight: 500;
+    letter-spacing: .5px; text-transform: uppercase; color: var(--on-surface-variant);
+  }
+  .note { margin: 0 0 10px; font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    height: 32px; padding: 0 12px; display: inline-flex; align-items: center;
+    border: 1px solid var(--outline-variant); border-radius: 8px;
+    font-size: 13px; color: var(--on-surface-variant);
+  }
+  .chip.on { background: var(--secondary-container); border-color: transparent; color: var(--on-secondary-container); font-weight: 500; }
+
+  .field {
+    background: var(--surface-highest);
+    border-bottom: 1px solid var(--on-surface-variant);
+    border-radius: 4px 4px 0 0;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .field span { display: block; font-size: 11px; letter-spacing: .4px; color: var(--on-surface-variant); margin-bottom: 2px; }
+  .field b { font-weight: 400; font-size: 16px; color: var(--on-surface); }
+  .field.muted b { color: var(--on-surface-variant); }
+
+  .btn {
+    height: 40px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 24px; font-size: 14px; font-weight: 500; letter-spacing: .1px;
+  }
+  .btn.filled { background: var(--primary); color: var(--on-primary); width: 100%; }
+  .btn.outlined { border: 1px solid var(--outline); color: var(--primary); background: transparent; }
+  .btn.tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+  .item {
+    display: flex; gap: 12px; padding: 12px; margin-bottom: 10px;
+    background: var(--surface-low); border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15);
+  }
+  .thumb {
+    width: 76px; height: 76px; flex: 0 0 76px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--primary-container), var(--tertiary-container));
+  }
+  .item b { display: block; font-size: 15px; line-height: 22px; font-weight: 500; color: var(--on-surface); }
+  .price { font-size: 15px; font-weight: 500; color: var(--primary); margin: 2px 0 0; }
+  .meta { font-size: 12px; color: var(--on-surface-variant); margin: 2px 0 0; }
+  .badge {
+    display: inline-block; margin-top: 6px; height: 24px; line-height: 24px;
+    padding: 0 10px; border-radius: 8px; font-size: 11px; font-weight: 500; letter-spacing: .5px;
+  }
+  .badge.active { background: var(--primary-container); color: var(--on-primary-container); }
+  .badge.pending { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+  .badge.sold { background: var(--surface-high); color: var(--on-surface-variant); }
+
+  .nav {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    background: var(--surface-container);
+    border-top: 1px solid var(--outline-variant);
+    padding: 8px 0 14px;
+  }
+  .nav div { display: grid; justify-items: center; gap: 4px; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+  .nav .pill {
+    width: 64px; height: 30px; border-radius: 999px; display: grid; place-items: center;
+  }
+  .nav .on { color: var(--on-surface); }
+  .nav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+  .toast {
+    position: absolute; left: 16px; right: 16px; bottom: 92px;
+    background: var(--inverse-surface); color: var(--inverse-on-surface);
+    border-radius: 4px; padding: 12px 14px; font-size: 13px;
+    box-shadow: 0 4px 8px 3px rgba(0,0,0,.15);
+  }
+  .ic { width: 20px; height: 20px; display: block; }
+</style>
+</head>
+<body>
+<div class="head">
+  <h1 id="title">Схема</h1>
+  <p id="subtitle"></p>
+  <div class="swatches" id="swatches"></div>
+</div>
+
+<div class="row" id="frames"></div>
+
+<script>
+  var SCHEMES = {
+    a: {
+      title: "Схема A — «Коралл и индиго»",
+      subtitle: "Тёплая яркая: кораллово-малиновый primary, бирюзовый accent для выбранных чипсов, индиго для статусов.",
+      tokens: {
+        "primary": "#c2185b", "on-primary": "#ffffff",
+        "primary-container": "#ffd9e1", "on-primary-container": "#40001b",
+        "secondary": "#00696e", "on-secondary": "#ffffff",
+        "secondary-container": "#9cf1f4", "on-secondary-container": "#002022",
+        "tertiary": "#7c4dff", "tertiary-container": "#e9ddff", "on-tertiary-container": "#22005d",
+        "surface": "#fff8f8", "surface-low": "#fff0f2", "surface-container": "#ffe8ec",
+        "surface-high": "#ffdce2", "surface-highest": "#ffd0d8",
+        "on-surface": "#201a1b", "on-surface-variant": "#524345",
+        "outline": "#857375", "outline-variant": "#d8c2c4",
+        "error": "#ba1a1a", "error-container": "#ffdad6", "on-error-container": "#410e0b",
+        "inverse-surface": "#201a1b", "inverse-on-surface": "#fff8f8"
+      }
+    },
+    b: {
+      title: "Схема B — «Электрик и лайм»",
+      subtitle: "Холодная яркая: насыщенный фиолетовый primary, мятный accent для выбранных чипсов, фуксия для статусов.",
+      tokens: {
+        "primary": "#5b2bd6", "on-primary": "#ffffff",
+        "primary-container": "#e7deff", "on-primary-container": "#1b0057",
+        "secondary": "#006c4c", "on-secondary": "#ffffff",
+        "secondary-container": "#8cf8c6", "on-secondary-container": "#002114",
+        "tertiary": "#b3005e", "tertiary-container": "#ffd9e4", "on-tertiary-container": "#3f0020",
+        "surface": "#fbf8ff", "surface-low": "#f4efff", "surface-container": "#ede6ff",
+        "surface-high": "#e5dcff", "surface-highest": "#ddd2ff",
+        "on-surface": "#1b1b22", "on-surface-variant": "#46414f",
+        "outline": "#777280", "outline-variant": "#c9c3d4",
+        "error": "#ba1a1a", "error-container": "#ffdad6", "on-error-container": "#410e0b",
+        "inverse-surface": "#1b1b22", "inverse-on-surface": "#fbf8ff"
+      }
+    }
+  };
+
+  var key = (location.search.match(/s=([ab])/) || [])[1] || "a";
+  var scheme = SCHEMES[key];
+  var root = document.documentElement;
+  Object.keys(scheme.tokens).forEach(function (name) {
+    root.style.setProperty("--" + name, scheme.tokens[name]);
+  });
+  document.getElementById("title").textContent = scheme.title;
+  document.getElementById("subtitle").textContent = scheme.subtitle;
+
+  var pairs = [
+    ["primary", "on-primary"], ["primary-container", "on-primary-container"],
+    ["secondary", "on-secondary"], ["secondary-container", "on-secondary-container"],
+    ["tertiary-container", "on-tertiary-container"], ["surface", "on-surface"]
+  ];
+  document.getElementById("swatches").innerHTML = pairs.map(function (p) {
+    return '<span class="sw"><i style="background:' + scheme.tokens[p[0]] + '"></i>' +
+      p[0] + " " + scheme.tokens[p[0]] + "</span>";
+  }).join("");
+
+  function icon(path) {
+    return '<svg class="ic" viewBox="0 0 24 24" fill="currentColor"><path d="' + path + '"/></svg>';
+  }
+
+  var nav = function (active) {
+    var items = [
+      ["Подать", "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"],
+      ["Каталог", "M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z"],
+      ["Мои", "M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z"]
+    ];
+    return '<div class="nav">' + items.map(function (it) {
+      var on = it[0] === active ? " on" : "";
+      return '<div class="' + (on ? "on" : "") + '"><span class="pill">' + icon(it[1]) + "</span>" + it[0] + "</div>";
+    }).join("") + "</div>";
+  };
+
+  var createScreen =
+    '<div class="bar"><h2>Барахолка</h2><p>Городские объявления · Новороссийск · Анапа</p></div>' +
+    '<div class="screen">' +
+      '<div class="card"><p class="label">Где показываем</p>' +
+        '<div class="chips"><span class="chip on">Геленджик</span><span class="chip">Новороссийск</span><span class="chip">Анапа</span></div></div>' +
+      '<div class="card"><p class="label">Раздел</p>' +
+        '<div class="chips"><span class="chip on">Дом</span><span class="chip">Гардероб</span><span class="chip">Техника</span></div>' +
+        '<p class="note" style="margin-top:10px">Дом / Мебель</p></div>' +
+      '<div class="card"><p class="label">Что продаёте</p>' +
+        '<div class="field"><span>Название</span><b>Диван-кровать, лён</b></div>' +
+        '<div class="field"><span>Цена, ₽</span><b>12 000</b></div>' +
+        '<div class="field muted"><span>Описание</span><b>Состояние хорошее, 200×90</b></div>' +
+        '<span class="btn filled">Отправить объявление</span></div>' +
+    '</div>' + nav("Подать") +
+    '<div class="toast">Объявление отправлено на проверку</div>';
+
+  var catalogScreen =
+    '<div class="bar"><h2>Каталог</h2><p>Тестовый городок · 128 объявлений</p></div>' +
+    '<div class="screen">' +
+      '<div class="card"><div class="field muted" style="margin-bottom:10px"><span>Поиск</span><b>диван</b></div>' +
+        '<div class="chips"><span class="chip on">Все города</span><span class="chip">Геленджик</span><span class="chip">Анапа</span></div></div>' +
+      '<div class="card"><p class="label">Разделы</p>' +
+        '<div class="chips"><span class="chip on">Все</span><span class="chip">Дом</span><span class="chip">Гардероб</span></div></div>' +
+      '<div class="item"><div class="thumb"></div><div><b>Диван-кровать, лён</b>' +
+        '<p class="price">12 000 ₽</p><p class="meta">Геленджик</p></div></div>' +
+      '<div class="item"><div class="thumb"></div><div><b>Ваза, керамика</b>' +
+        '<p class="price">1 800 ₽</p><p class="meta">Новороссийск</p>' +
+        '<span class="badge pending">Поднято</span></div></div>' +
+    '</div>' + nav("Каталог");
+
+  var mineScreen =
+    '<div class="bar"><h2>Мои объявления</h2><p>3 объявления</p></div>' +
+    '<div class="screen">' +
+      '<div class="item"><div class="thumb"></div><div><b>Плед, шерсть мериноса</b>' +
+        '<p class="price">2 400 ₽</p><p class="meta">Геленджик</p>' +
+        '<span class="badge active">Активно</span><div style="margin-top:8px"><span class="btn outlined">Изменить</span></div></div></div>' +
+      '<div class="item"><div class="thumb"></div><div><b>Стол письменный, дуб</b>' +
+        '<p class="price">4 500 ₽</p><p class="meta">Геленджик</p>' +
+        '<span class="badge pending">На модерации</span></div></div>' +
+      '<div class="item"><div class="thumb"></div><div><b>Лыжи детские</b>' +
+        '<p class="price">3 000 ₽</p><p class="meta">Анапа</p>' +
+        '<span class="badge sold">Продано</span><div style="margin-top:8px"><span class="btn tonal">Подать заново</span></div></div></div>' +
+    '</div>' + nav("Мои");
+
+  document.getElementById("frames").innerHTML =
+    '<div class="phone">' + createScreen + '</div>' +
+    '<div class="phone">' + catalogScreen + '</div>' +
+    '<div class="phone">' + mineScreen + '</div>';
+</script>
+</body>
+</html>
