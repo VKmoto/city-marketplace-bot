@@ -193,10 +193,27 @@
         "error": "#ba1a1a", "error-container": "#ffdad6", "on-error-container": "#410e0b",
         "inverse-surface": "#1b1b22", "inverse-on-surface": "#fbf8ff"
       }
+    },
+    c: {
+      title: "Схема C — «Фиолетовый на тёплой бумаге»",
+      subtitle: "Смесь: фиолетовый primary из B, но чипсы и статусы из A и тёплая бумажная подложка A.",
+      tokens: {
+        "primary": "#5b2bd6", "on-primary": "#ffffff",
+        "primary-container": "#e7deff", "on-primary-container": "#1b0057",
+        "secondary": "#00696e", "on-secondary": "#ffffff",
+        "secondary-container": "#9cf1f4", "on-secondary-container": "#002022",
+        "tertiary": "#7c4dff", "tertiary-container": "#e9ddff", "on-tertiary-container": "#22005d",
+        "surface": "#fff8f8", "surface-low": "#fff0f2", "surface-container": "#ffe8ec",
+        "surface-high": "#ffdce2", "surface-highest": "#ffd0d8",
+        "on-surface": "#201a1b", "on-surface-variant": "#524345",
+        "outline": "#857375", "outline-variant": "#d8c2c4",
+        "error": "#ba1a1a", "error-container": "#ffdad6", "on-error-container": "#410e0b",
+        "inverse-surface": "#201a1b", "inverse-on-surface": "#fff8f8"
+      }
     }
   };
 
-  var key = (location.search.match(/s=([ab])/) || [])[1] || "a";
+  var key = (location.search.match(/s=([abc])/) || [])[1] || "a";
   var scheme = SCHEMES[key];
   var root = document.documentElement;
   Object.keys(scheme.tokens).forEach(function (name) {
