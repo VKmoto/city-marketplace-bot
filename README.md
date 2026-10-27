@@ -38,7 +38,8 @@ utils/            # fsm (Redis, с резервом в памяти), redis_guar
                   # root_ca, search_parser, money
 tools/            # диагностика и проверки: check_connections.py (БД, Redis, TLS),
                   # check_names.py (неопределённые имена), check_docs.py (документация ↔ код),
-                  # check_ephemeral.py («вечные» уведомления мимо notify)
+                  # check_ephemeral.py («вечные» уведомления мимо notify), refresh_post_buttons.py
+                  # пересборка кнопок в уже опубликованных постах (--apply)
 miniapp/          # мини-приложение «Подать объявление»: index.html, app.css, app.js
                   # (без сборки; открывается как /app, API — /api/miniapp/*)
 legal/            # тексты документов (Политика, Согласие, Оферта) — отдаются на /legal/*
@@ -230,7 +231,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 760 тестов
+python -m pytest        # 764 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

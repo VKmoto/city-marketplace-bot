@@ -842,6 +842,29 @@ def update_listing_field(listing_id: int, field: str, value) -> None:
             )
 
 
+def get_published_posts(limit: int = 1000) -> list[dict]:
+    """Опубликованные посты: объявление, канал и id сообщения.
+
+    Нужно для пересборки кнопок: клавиатура — часть сообщения, поэтому старые посты
+    приходится переписывать после смены набора кнопок.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT lc.listing_id, lc.channel_id, lc.message_id
+            FROM listing_channels lc
+            JOIN listings l ON l.listing_id = lc.listing_id
+            WHERE lc.status = 'active'
+              AND lc.message_id IS NOT NULL
+              AND l.status = 'active'
+            ORDER BY lc.listing_id, lc.channel_id
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
 def get_listing_post_targets(listing_id: int) -> list[dict]:
     """Каналы с опубликованным постом объявления — чтобы обновить пост после правки."""
     with db_cursor() as cur:

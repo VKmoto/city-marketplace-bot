@@ -4,6 +4,7 @@
 оплата (когда продавец заплатил за размещение). Раньше код был продублирован в
 `handlers.admin` и `handlers.moderator`, и любая правка поста расходилась между ними.
 """
+import asyncio
 import logging
 from typing import Optional
 
@@ -88,6 +89,66 @@ async def publish_listing_to_channel(
     log_action(moderator_id, audit.ACTION_APPROVE, "listing", listing_id, channel_id)
     logger.info("Объявление %s опубликовано в канале %s", listing_id, channel_id)
     return {"ok": True, "mid": channel_msg_id, "error": ""}
+
+
+async def refresh_post_buttons(
+    api: MaxAPI, *, apply: bool = True, limit: int = 1000
+) -> dict:
+    """Пересобирает текст и клавиатуру в уже опубликованных постах.
+
+    Нужно после смены набора кнопок: они часть сообщения, поэтому старые посты
+    сохраняют прежние кнопки. Пост собирается из тех же данных, что при публикации
+    (текст объявления + сохранённые фото + актуальная клавиатура), поэтому фото и
+    форматирование не теряются.
+
+    `apply=False` — только посчитать, ничего не менять.
+    """
+    from models import get_published_posts
+
+    posts = get_published_posts(limit=limit)
+    try:
+        bot_username = await api.get_username()
+    except Exception:
+        logger.exception("Не удалось получить username бота для пересборки кнопок")
+        bot_username = ""
+    submit_link = mini_app_link(bot_username, "create")
+
+    report = {"total": len(posts), "updated": 0, "failed": 0, "errors": []}
+    for row in posts:
+        listing = get_listing(row["listing_id"])
+        if not listing:
+            report["failed"] += 1
+            report["errors"].append(f"объявление {row['listing_id']} не найдено")
+            continue
+        text, post_format = listing_post(listing)
+        keyboard = kb_listing_post(
+            listing,
+            submit_link,
+            mini_app_link(bot_username, f"similar_{listing['listing_id']}"),
+        )
+        attachments = photos_to_attachments(
+            get_listing_photos(listing["listing_id"])
+        ) + [keyboard]
+        if not apply:
+            continue
+        ok = await api.update_message(
+            row["message_id"], text, attachments=attachments, format=post_format
+        )
+        if ok:
+            report["updated"] += 1
+        else:
+            report["failed"] += 1
+            report["errors"].append(
+                f"пост {row['message_id']} в канале {row['channel_id']}"
+            )
+        # Не частим: MAX ограничивает частоту правок
+        await asyncio.sleep(0.15)
+
+    logger.info(
+        "Пересборка кнопок постов: всего %s, обновлено %s, ошибок %s (apply=%s)",
+        report["total"], report["updated"], report["failed"], apply,
+    )
+    return report
 
 
 async def requires_payment(

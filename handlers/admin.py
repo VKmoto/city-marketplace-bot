@@ -1018,6 +1018,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _send_summary_now(user_id, api, msg_id)
         return
 
+    if payload == "admin_refresh_posts":
+        await _refresh_posts_buttons(user_id, api, msg_id)
+        return
+
     if payload == "admin_backup":
         from handlers import menu as menu_handler
 
@@ -1590,6 +1594,44 @@ async def _send_summary_now(user_id: int, api: MaxAPI, msg_id: Optional[str]) ->
         logger.exception("Не удалось собрать сводку по кнопке")
         await notify.send_warning(api, user_id, "⚠️ Не удалось собрать сводку — смотри лог.")
         return
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id, text,
+        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+        kb_settings(get_hourly_summary(user_id)),
+    )
+
+
+async def _refresh_posts_buttons(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Пересобирает кнопки в уже опубликованных постах — по кнопке в настройках.
+
+    Клавиатура — часть сообщения, поэтому после смены набора кнопок старые посты
+    нужно переписать. Текст и фото берём из объявления, как при публикации.
+    """
+    import asyncio
+
+    from handlers import menu as menu_handler
+    from handlers.publishing import refresh_post_buttons
+    from utils import notify
+
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id,
+        "🔁 Пересобираю кнопки в опубликованных постах — это займёт несколько секунд.",
+        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+        kb_settings(get_hourly_summary(user_id)),
+    )
+    try:
+        report = await refresh_post_buttons(api, apply=True)
+    except Exception:
+        logger.exception("Не удалось пересобрать кнопки в постах")
+        await notify.send_warning(api, user_id, "⚠️ Не удалось обновить кнопки — смотри лог.")
+        return
+    text = (
+        f"🔁 Готово: обновлено постов — {report['updated']}, ошибок — {report['failed']}."
+    )
+    if report["total"] == 0:
+        text = "🔁 Опубликованных постов нет — обновлять нечего."
+    if report["failed"]:
+        text += "\n\nНе удалось обновить:\n" + "\n".join(report["errors"][:5])
     await menu_handler.notify_and_render(
         user_id, api, msg_id, text,
         breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
