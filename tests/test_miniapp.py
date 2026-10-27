@@ -49,6 +49,7 @@ def make_init_data(
 def _routes(app: web.Application) -> None:
     app.router.add_get("/app", miniapp_api.handle_index)
     app.router.add_get("/app/{file}", miniapp_api.handle_static)
+    app.router.add_get("/api/miniapp/build", miniapp_api.handle_build)
     app.router.add_get("/api/miniapp/dicts", miniapp_api.handle_dicts)
     app.router.add_get("/api/miniapp/catalog", miniapp_api.handle_catalog)
     app.router.add_get("/api/miniapp/my", miniapp_api.handle_my)
@@ -472,6 +473,23 @@ def test_index_page_is_served():
 
     assert status == 200
     assert "Барахолка" in data["raw"]
+
+
+def test_build_endpoint_reports_frontend_build():
+    """По этой метке видно, какая версия страницы реально работает на сервере."""
+    status, data = request("GET", "/api/miniapp/build")
+
+    assert status == 200
+    assert data["build"] == miniapp_api.BUILD
+    assert data["app_version"]
+
+
+def test_static_file_works_with_version_query():
+    """Ссылки в странице идут с ?v=... — маршрут должен их отдавать."""
+    status, data = request("GET", "/app/app.css?v=2026-10-27-m3")
+
+    assert status == 200
+    assert "--md-primary" in data["raw"], "должен отдаваться CSS Material 3"
 
 
 def test_unknown_static_file_is_not_served():

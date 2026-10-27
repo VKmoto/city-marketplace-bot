@@ -1041,6 +1041,7 @@ def create_app() -> web.Application:
     app.router.add_get("/app", miniapp_api.handle_index)
     app.router.add_get("/app/", miniapp_api.handle_index)
     app.router.add_get("/app/{file}", miniapp_api.handle_static)
+    app.router.add_get("/api/miniapp/build", miniapp_api.handle_build)
     app.router.add_get("/api/miniapp/ping", miniapp_api.handle_ping)
     app.router.add_get("/api/miniapp/dicts", miniapp_api.handle_dicts)
     app.router.add_get("/api/miniapp/catalog", miniapp_api.handle_catalog)

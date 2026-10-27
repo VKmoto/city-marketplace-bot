@@ -72,6 +72,11 @@ STATUS_TEXT = {
 # «Подать заново» доступно только для завершённых объявлений
 REPEATABLE_STATUSES = ("sold", "rejected")
 
+# Метка сборки страницы. Меняется при заметных правках фронтенда и попадает
+# в адреса CSS/JS как `?v=...`, чтобы MAX не показывал старые файлы из кеша,
+# а также отдаётся на /api/miniapp/build — по ней видно, какой код реально живёт.
+BUILD = "2026-10-27-m3"
+
 
 def _json(data, status: int = 200) -> web.Response:
     return web.json_response(data, status=status, dumps=lambda obj: __import__("json").dumps(obj, ensure_ascii=False))
@@ -164,6 +169,13 @@ async def handle_static(request: web.Request) -> web.Response:
     if not path.exists():
         return web.Response(status=404, text="not found")
     return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+async def handle_build(request: web.Request) -> web.Response:
+    """Какая сборка страницы сейчас в работе — без подписи, это не данные человека."""
+    from config import APP_VERSION
+
+    return _json({"build": BUILD, "app_version": APP_VERSION})
 
 
 @api_view

@@ -58,7 +58,8 @@ certs/            # корневые сертификаты НУЦ Минциф�
 | GET | `/guide` | гайд для владельцев каналов |
 | GET | `/moderator-guide` | памятка модератора |
 | GET | `/app`, `/app/`, `/app/{file}` | мини-приложение «Подать объявление» (страница и её файлы) |
-| GET | `/api/miniapp/ping`, `/api/miniapp/dicts` | проверка запуска и справочники (города, категории, лимиты) |
+| GET | `/api/miniapp/build`, `/api/miniapp/ping` | метка сборки страницы и проверка запуска |
+| GET | `/api/miniapp/dicts` | справочники: города, категории, лимиты |
 | GET | `/api/miniapp/catalog` | каталог с поиском: `q`, `city`, `category`; `similar_to` — «Похожие объявления» |
 | GET | `/api/miniapp/my` | мои объявления со статусами |
 | GET | `/api/miniapp/listing/{id}` | объявление для формы правки (только своё) |
@@ -231,7 +232,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 765 тестов
+python -m pytest        # 767 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```
