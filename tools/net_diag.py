@@ -72,6 +72,30 @@ def _https_get(host: str, path: str = "/", timeout: float = 8.0) -> str:
         sock.close()
 
 
+
+def _raw_probe(host: str, timeout: float = 6.0) -> str:
+    """Проверка «сервер вообще говорит?» — шлём мусор и ждём хоть один байт.
+
+    Если TCP подключился, а в ответ на мусор не приходит даже короткий TLS-alert
+    (7–9 байт), значит после рукопожатия TCP пакеты от сервера не доходят: это не
+    MTU (alert прошёл бы) и не TLS-версия, а чёрная дыра на пути или фильтр по IP.
+    """
+    sock = socket.socket()
+    sock.settimeout(timeout)
+    try:
+        sock.connect((host, 443))
+        sock.sendall(b"GET / HTTP/1.1\r\nHost: probe\r\n\r\n")
+        try:
+            data = sock.recv(64)
+            return f"ответил {len(data)} байт"
+        except socket.timeout:
+            return "тишина: TCP есть, ответа нет ни байта"
+    except Exception as exc:  # noqa: BLE001
+        return f"ОШИБКА {type(exc).__name__}"
+    finally:
+        sock.close()
+
+
 def _dns(host: str) -> str:
     try:
         infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
@@ -90,6 +114,7 @@ def report(host: str) -> None:
     print(f"{'TLS по умолчанию (1.2/1.3)':38} {_tls(host)}")
     print(f"{'HTTPS GET /':38} {_https_get(host)}")
     print(f"{'HTTPS GET /api/miniapp/build':38} {_https_get(host, '/api/miniapp/build')}")
+    print(f"{'мусор в 443 (ответит ли хоть чем-то)':38} {_raw_probe(host)}")
     print()
     print(f"Контроль: {CONTROL_HOST} (заведомо рабочий хост того же провайдера)")
     print(f"{'TLS по умолчанию':38} {_tls(CONTROL_HOST)}")
