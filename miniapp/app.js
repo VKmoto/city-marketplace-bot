@@ -27,6 +27,10 @@
 
   var bridge = window.WebApp || null;
 
+  var ICON_EDIT = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:18px;height:18px;margin-right:8px;vertical-align:-4px"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
+  var ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:18px;height:18px;margin-right:8px;vertical-align:-4px"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+
+
   // === Утилиты ===
   function $(id) { return document.getElementById(id); }
 
@@ -673,7 +677,8 @@
       img.loading = "lazy";
       thumb.appendChild(img);
     } else {
-      thumb.textContent = "Б";
+      thumb.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+        '<path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 11.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/></svg>';
     }
     node.appendChild(thumb);
 
@@ -709,7 +714,7 @@
         var edit = document.createElement("button");
         edit.type = "button";
         edit.className = "btn btn--ghost btn--small";
-        edit.textContent = "✏️ Изменить";
+        edit.innerHTML = ICON_EDIT + "Изменить";
         edit.addEventListener("click", function () { startEdit(item.id); });
         actions.appendChild(edit);
       }
@@ -717,7 +722,7 @@
         var again = document.createElement("button");
         again.type = "button";
         again.className = "btn btn--ghost btn--small";
-        again.textContent = "🔁 Подать заново";
+        again.innerHTML = ICON_REFRESH + "Подать заново";
         again.addEventListener("click", function () { repeatListing(item.id); });
         actions.appendChild(again);
       }
@@ -725,7 +730,7 @@
     } else if (item.promoted) {
       var promo = document.createElement("span");
       promo.className = "badge badge--promo";
-      promo.textContent = "🔥 Поднято";
+      promo.textContent = "Продвигается";
       body.appendChild(promo);
     }
 
