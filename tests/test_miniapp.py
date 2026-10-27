@@ -116,6 +116,7 @@ def _no_db(monkeypatch):
     })
     monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
     monkeypatch.setattr(miniapp_api, "get_listing_photos", lambda lid: [])
+    monkeypatch.setattr(miniapp_api, "get_listing_cities", lambda ids: {})
     monkeypatch.setattr(miniapp_api, "get_listing_post_targets", lambda lid: [
         {"channel_id": -100, "message_id": "m-1"},
     ])
@@ -436,6 +437,32 @@ def test_catalog_similar_excludes_source(monkeypatch):
     assert [item["id"] for item in data["items"]] == [43]
     assert data["header"]["title"] == "Похожие объявления"
     assert data["header"]["subtitle"] == "Спорт"
+
+
+# ==================== Каталог по разделам ====================
+
+def test_catalog_category_includes_subcategories(monkeypatch):
+    """Выбрали «Одежда» — видно и «Женское», и «Детское»: фильтр по всему разделу."""
+    monkeypatch.setattr("models.get_category_descendants", lambda cid: [cid, 21, 22])
+    called = {}
+
+    def fake_across(category_id=None, words=None, exclude=None, limit=10, offset=0,
+                    category_ids=None):
+        called["category_id"] = category_id
+        called["category_ids"] = category_ids
+        return [{"listing_id": 7, "title": "Пальто", "price": 7400}]
+
+    monkeypatch.setattr("models.search_listings_across_channels", fake_across)
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?category=2",
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert called["category_ids"] == [2, 21, 22], "раздел целиком, а не только узел"
+    assert called["category_id"] is None
+    assert [item["id"] for item in data["items"]] == [7]
 
 
 # ==================== Страница ====================

@@ -9,18 +9,11 @@
   <script src="https://st.max.ru/js/max-web-app.js"></script>
 </head>
 <body>
-  <div class="glow glow--rose" aria-hidden="true"></div>
-  <div class="glow glow--mint" aria-hidden="true"></div>
-  <div class="glow glow--lav" aria-hidden="true"></div>
-
   <header class="hero">
     <div class="hero__row">
-      <div class="hero__badge">🧺</div>
-      <div>
-        <h1 class="hero__title">Барахолка</h1>
-        <p class="hero__hint" id="heroHint">Городские объявления рядом</p>
-      </div>
+      <h1 class="hero__title">Барахолка</h1>
     </div>
+    <p class="hero__hint" id="heroHint">Городские объявления · Новороссийск · Анапа · Геленджик</p>
   </header>
 
   <main id="views">
@@ -119,6 +112,13 @@
         <input class="input" id="searchInput" placeholder="Что ищете? Например, диван">
         <div class="chips" id="cityFilter"></div>
       </div>
+
+      <div class="card" id="catalogNav">
+        <h2 class="card__title">Разделы</h2>
+        <p class="crumb" id="catalogCrumb">Все разделы</p>
+        <div class="chips" id="catalogCategories"></div>
+      </div>
+
       <div id="catalogList" class="list"></div>
       <p class="empty" id="catalogEmpty" hidden>Пока ничего не нашлось. Попробуйте другие слова.</p>
     </section>
@@ -131,9 +131,9 @@
   </main>
 
   <nav class="tabbar" id="tabbar">
-    <button class="tab" data-view="create"><span>➕</span>Подать</button>
-    <button class="tab" data-view="catalog"><span>🧺</span>Каталог</button>
-    <button class="tab" data-view="mine"><span>📋</span>Мои</button>
+    <button class="tab" data-view="create"><span>＋</span>Подать</button>
+    <button class="tab" data-view="catalog"><span>▤</span>Каталог</button>
+    <button class="tab" data-view="mine"><span>≡</span>Мои</button>
   </nav>
 
   <div class="toast" id="toast" hidden></div>

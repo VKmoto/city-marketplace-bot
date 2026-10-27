@@ -238,14 +238,25 @@ async def handle_catalog(request: web.Request) -> web.Response:
         if city_title:
             channels = [ch for ch in channels if ch["city"] == city_title]
 
+        # Категория-раздел: показываем и сам узел, и всё вложенное — как «всё в разделе»
+        # в боте, иначе выбрав «Одежда» человек не увидит «Женское» и «Детское»
+        category_ids = None
+        if category_id:
+            from models import get_category_descendants
+
+            category_ids = get_category_descendants(category_id) or [category_id]
+
         if channels and city_title:
             rows = search_listings_in_channel(
-                channels[0]["channel_id"], category_id, words or None, exclude or None,
-                limit=CATALOG_PAGE,
+                channels[0]["channel_id"], None if category_ids else category_id,
+                words or None, exclude or None,
+                limit=CATALOG_PAGE, category_ids=category_ids,
             )
         else:
             rows = search_listings_across_channels(
-                category_id, words or None, exclude or None, limit=CATALOG_PAGE,
+                None if category_ids else category_id,
+                words or None, exclude or None,
+                limit=CATALOG_PAGE, category_ids=category_ids,
             )
 
     cities_map = get_listing_cities([row["listing_id"] for row in rows])

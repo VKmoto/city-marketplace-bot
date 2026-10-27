@@ -17,6 +17,8 @@
     categoryPath: [],
     photos: [],
     catalogCity: "",
+    catalogPath: [],
+    catalogCategory: null,
     similarMode: false,
     similarId: null,
     editId: null,
@@ -120,7 +122,10 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
       tab.classList.toggle("tab--on", tab.dataset.view === name);
     });
-    if (name === "catalog") loadCatalog();
+    if (name === "catalog") {
+      renderCatalogCategories();
+      loadCatalog();
+    }
     if (name === "mine") loadMine();
     window.scrollTo(0, 0);
   }
@@ -501,6 +506,7 @@
     } else {
       if (query) params.set("q", query);
       if (state.catalogCity) params.set("city", state.catalogCity);
+      if (state.catalogCategory) params.set("category", state.catalogCategory);
     }
     api("/api/miniapp/catalog?" + params.toString())
       .then(function (data) {
@@ -551,11 +557,83 @@
     });
   }
 
+  // === Разделы каталога ===
+  function catalogNode(path) {
+    if (!path.length) return null;
+    return findNode(state.dicts.categories, path);
+  }
+
+  function renderCatalogCategories() {
+    var wrap = $("catalogCategories");
+    var nav = $("catalogNav");
+    nav.hidden = state.similarMode;
+    if (state.similarMode) return;
+    wrap.innerHTML = "";
+
+    var parentPath = state.catalogPath.slice(0, -1);
+    var parent = parentPath.length ? catalogNode(parentPath) : null;
+    var nodes = parent ? (parent.children || []) : state.dicts.categories;
+
+    var all = document.createElement("button");
+    all.type = "button";
+    all.className = "chip" + (state.catalogPath.length ? "" : " chip--on");
+    all.textContent = "Все";
+    all.addEventListener("click", function () {
+      state.catalogPath = [];
+      state.catalogCategory = null;
+      renderCatalogCategories();
+      loadCatalog();
+    });
+    wrap.appendChild(all);
+
+    nodes.forEach(function (node) {
+      var button = document.createElement("button");
+      button.type = "button";
+      var chosen = state.catalogCategory === node.id;
+      button.className = "chip chip--cat" + (chosen ? " chip--on" : "");
+      button.textContent = node.name;
+      button.addEventListener("click", function () {
+        state.catalogPath = state.catalogPath.concat([node.id]);
+        state.catalogCategory = node.id;
+        renderCatalogCategories();
+        loadCatalog();
+      });
+      wrap.appendChild(button);
+    });
+
+    if (state.catalogPath.length) {
+      var back = document.createElement("button");
+      back.type = "button";
+      back.className = "chip";
+      back.textContent = "← Назад";
+      back.addEventListener("click", function () {
+        state.catalogPath = state.catalogPath.slice(0, -1);
+        state.catalogCategory = state.catalogPath.length
+          ? state.catalogPath[state.catalogPath.length - 1]
+          : null;
+        renderCatalogCategories();
+        loadCatalog();
+      });
+      wrap.appendChild(back);
+    }
+
+    var labels = [];
+    (function collect(path, list, acc) {
+      if (!path.length) return;
+      var node = (list || []).filter(function (item) { return item.id === path[0]; })[0];
+      if (!node) return;
+      acc.push(node.name);
+      collect(path.slice(1), node.children, acc);
+    })(state.catalogPath, state.dicts.categories, labels);
+    $("catalogCrumb").textContent = labels.length ? labels.join(" / ") : "Все разделы";
+  }
+
   function openSimilar(listingId) {
     state.similarMode = true;
     state.similarId = listingId;
     $("searchInput").value = "";
     renderCityFilter();
+    renderCatalogCategories();
     showView("catalog");
   }
 
@@ -564,6 +642,7 @@
     state.similarId = null;
     $("catalogHeader").hidden = true;
     renderCityFilter();
+    renderCatalogCategories();
   }
 
   // === Мои объявления ===
@@ -594,7 +673,7 @@
       img.loading = "lazy";
       thumb.appendChild(img);
     } else {
-      thumb.textContent = "🧺";
+      thumb.textContent = "Б";
     }
     node.appendChild(thumb);
 
@@ -653,8 +732,8 @@
     node.appendChild(body);
 
     if (!withStatus) {
+      node.classList.add("item--link");
       node.addEventListener("click", function () { openSimilar(item.id); });
-      node.style.cursor = "pointer";
     }
     return node;
   }
@@ -764,6 +843,7 @@
         renderCategories();
         renderPhotos();
         renderCityFilter();
+        renderCatalogCategories();
         renderConsent();
         updateCounters();
         routeStart();
