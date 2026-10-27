@@ -38,7 +38,9 @@ utils/            # fsm (Redis, с резервом в памяти), redis_guar
                   # root_ca, search_parser, money
 tools/            # диагностика и проверки: check_connections.py (БД, Redis, TLS),
                   # check_names.py (неопределённые имена), check_docs.py (документация ↔ код),
-                  # check_ephemeral.py («вечные» уведомления мимо notify), refresh_post_buttons.py
+                  # net_diag.py (DNS → TCP → TLS 1.2/1.3 → HTTPS до своего домена
+                  # и до контрольного хоста), check_ephemeral.py («вечные» уведомления
+                  # мимо notify), refresh_post_buttons.py
                   # пересборка кнопок в уже опубликованных постах (--apply)
 miniapp/          # мини-приложение «Подать объявление»: index.html, app.css, app.js
                   # (без сборки; открывается как /app, API — /api/miniapp/*)
