@@ -28,21 +28,32 @@ docker compose -f deploy/docker-compose.yml exec -T postgres \
     pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --clean --if-exists \
     | gzip -9 > "$BACKUP_DIR/db-$STAMP.sql.gz"
 
-# 2. Сертификаты и конфиги (маленькие, но восстанавливать их вручную больно)
+# 2. MySQL — только если контейнер поднят (боты на Node.js, профиль mysql)
+if docker compose -f deploy/docker-compose.yml ps mysql 2>/dev/null | grep -q "Up"; then
+    MYSQL_ROOT_PASSWORD="$(grep -E '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)"
+    docker compose -f deploy/docker-compose.yml exec -T mysql \
+        mysqldump --single-transaction --quick --routines -uroot -p"$MYSQL_ROOT_PASSWORD" \
+        --all-databases 2>/dev/null | gzip -9 > "$BACKUP_DIR/mysql-$STAMP.sql.gz"
+    echo "MySQL: mysqldump-$STAMP.sql.gz"
+fi
+
+# 3. Сертификаты и конфиги (маленькие, но восстанавливать их вручную больно)
 tar czf "$BACKUP_DIR/certs-$STAMP.tar.gz" -C deploy certbot/conf 2>/dev/null || true
 
-# 3. Офсайт-копия, если задана
+# 4. Офсайт-копия, если задана
 if [ -n "$OFFSITE_DIR" ]; then
     mkdir -p "$OFFSITE_DIR"
-    cp -f "$BACKUP_DIR/db-$STAMP.sql.gz" "$OFFSITE_DIR/"
+    cp -f "$BACKUP_DIR"/db-*.sql.gz "$OFFSITE_DIR/" 2>/dev/null || true
+    cp -f "$BACKUP_DIR"/mysql-*.sql.gz "$OFFSITE_DIR/" 2>/dev/null || true
     cp -f "$BACKUP_DIR/certs-$STAMP.tar.gz" "$OFFSITE_DIR/" 2>/dev/null || true
 fi
 
-# 4. Ротация: оставляем KEEP последних дампов
+# 5. Ротация: оставляем KEEP последних дампов
 ls -1t "$BACKUP_DIR"/db-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+ls -1t "$BACKUP_DIR"/mysql-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
 ls -1t "$BACKUP_DIR"/certs-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
 
-# 5. Проверка, что дамп не пустой
+# 6. Проверка, что дамп не пустой
 size="$(stat -c %s "$BACKUP_DIR/db-$STAMP.sql.gz")"
 if [ "$size" -lt 1000 ]; then
     echo "ОШИБКА: дамп подозрительно маленький ($size байт)" >&2

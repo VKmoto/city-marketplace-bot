@@ -37,6 +37,29 @@ services:
       timeout: 3s
       retries: 5
 
+  # MySQL для ботов на Node.js. Не поднимается по умолчанию: включить так —
+  #   docker compose -f deploy/docker-compose.yml --profile mysql up -d
+  # Так на одной машине могут жить боты на разных стеках и разных базах.
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    profiles: ["mysql"]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?задайте MYSQL_ROOT_PASSWORD в .env}
+      MYSQL_DATABASE: ${MYSQL_DB:-botjs}
+      MYSQL_USER: ${MYSQL_USER:-botjs}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?задайте MYSQL_PASSWORD в .env}
+    volumes:
+      - mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # Порт наружу не публикуем: доступ только по имени сервиса внутри compose
+
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -90,6 +113,22 @@ services:
       retries: 3
       start_period: 40s
 
+  # Пример второго бота на Node.js: раскомментируйте и поправьте путь к его репозиторию
+  # bot-js:
+  #   build:
+  #     context: ../../second-bot
+  #     dockerfile: deploy/Dockerfile     # FROM node:22-alpine
+  #   restart: unless-stopped
+  #   env_file:
+  #     - ../../second-bot/.env
+  #   environment:
+  #     MYSQL_URL: mysql://:@mysql:3306/
+  #     PORT: 8080
+  #   depends_on:
+  #     mysql:
+  #       condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:
+  mysqldata:

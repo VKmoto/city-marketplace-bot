@@ -223,7 +223,46 @@ gunzip -c /srv/backups/db-2026-10-27_03-30.sql.gz \
   | docker compose -f deploy/docker-compose.yml exec -T postgres psql -U bot -d bot
 ```
 
-## 9. Новый бот на том же сервере
+## 9. Боты на разных стеках: Python и Node.js
+
+«Приложение на Python в своём образе» — это текущий маркетплейс: deploy/Dockerfile,
+образ на python:3.12-slim. Новые боты на JavaScript — это отдельные образы на `node:22-alpine` (шаблон: `deploy/node.Dockerfile`), и они прекрасно живут на той же
+машине: у каждого свой контейнер, свои переменные и свой порт внутри сети Docker.
+
+| Что | Текущий бот | Новые боты |
+|---|---|---|
+| Язык | Python 3.12 / aiohttp | Node.js 22 |
+| Образ | deploy/Dockerfile | deploy/node.Dockerfile в каталоге бота |
+| База | PostgreSQL 16 (контейнер postgres) | MySQL 8.4 (контейнер mysql, профиль mysql) |
+| Кэш/состояние | Redis | Redis или MySQL — на выбор бота |
+| Точка входа | python bot.py | 
+ode index.js |
+
+**Почему MySQL отдельным контейнером, а не пакетом из панели хостера:** версию,
+кодировку и пароли задаём мы, обновление не ломает соседей, и всё это попадает в наши
+бэкапы (deploy/backup.sh делает pg_dump и mysqldump, если MySQL поднят).
+
+Запуск MySQL только когда он нужен:
+
+`ash
+docker compose -f deploy/docker-compose.yml --profile mysql up -d
+`
+
+В .env появятся:
+
+`ini
+MYSQL_ROOT_PASSWORD=длинный-пароль
+MYSQL_DATABASE=botjs
+MYSQL_USER=botjs
+MYSQL_PASSWORD=другой-длинный-пароль
+`
+
+Второй бот добавляется сервисом в compose (в файле есть закомментированный пример
+ot-js) и блоком server{} в nginx. Память: каждый Node-бот 80–150 МБ, MySQL
+300–500 МБ — на 4 ГБ вместе с Postgres и Redis остаётся запас, но если ботов станет
+больше пяти, лучше смотреть на 8 ГБ.
+
+## 10. Новый бот на том же сервере (кратко)
 
 1. Скопировать каталог `deploy/` или добавить сервис `bot-<имя>` в `docker-compose.yml`
    по образцу `bot-market` (свой `.env` через `env_file`).
