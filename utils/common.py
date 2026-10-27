@@ -57,6 +57,19 @@ def photo_token(payload) -> Optional[dict]:
     return None
 
 
+def _is_display_url(url) -> bool:
+    """Похоже ли на ссылку самой картинки, а не на адрес загрузки.
+
+    При загрузке через `/uploads?type=image` MAX возвращает адрес приёмника
+    (`.../upload...`), открывать его в браузере бессмысленно — получится битая
+    картинка. Настоящая ссылка приходит только в отправленном сообщении.
+    """
+    if not isinstance(url, str) or not url.startswith("http"):
+        return False
+    lowered = url.lower()
+    return "/upload" not in lowered and "upload." not in lowered
+
+
 def photo_display_url(payload) -> Optional[str]:
     """Публичная ссылка на изображение — для превью в каталоге мини-приложения.
 
@@ -66,19 +79,19 @@ def photo_display_url(payload) -> Optional[str]:
     """
     if isinstance(payload, dict):
         url = payload.get("url")
-        if isinstance(url, str) and url.startswith("http"):
+        if _is_display_url(url):
             return url
         photos = payload.get("photos")
         if isinstance(photos, dict):
             for value in photos.values():
                 nested = value.get("url") if isinstance(value, dict) else None
-                if isinstance(nested, str) and nested.startswith("http"):
+                if _is_display_url(nested):
                     return nested
         files = payload.get("files")
         if isinstance(files, list):
             for item in files:
                 nested = item.get("url") if isinstance(item, dict) else None
-                if isinstance(nested, str) and nested.startswith("http"):
+                if _is_display_url(nested):
                     return nested
     return None
 
@@ -97,6 +110,42 @@ def photo_payload_for_storage(payload) -> Optional[dict]:
     if url and "url" not in stored:
         stored["url"] = url
     return stored
+
+
+def published_photo_urls(resp) -> dict[str, str]:
+    """Сопоставление «токен → ссылка» из ответа MAX на отправку сообщения.
+
+    Нужно после публикации поста: только в ответе появляется настоящая ссылка на
+    картинку, по которой её можно показать в каталоге мини-приложения.
+    """
+    result: dict[str, str] = {}
+    if not isinstance(resp, dict):
+        return result
+    message = resp.get("message")
+    body = message.get("body") if isinstance(message, dict) else None
+    if not isinstance(body, dict):
+        body = resp.get("body") if isinstance(resp.get("body"), dict) else resp
+    for att in body.get("attachments") or []:
+        if not isinstance(att, dict) or att.get("type") not in ("image", "photo"):
+            continue
+        payload = att.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        url = photo_display_url(payload)
+        if not url:
+            continue
+        token = payload.get("token")
+        if not isinstance(token, str) or not token:
+            photos = payload.get("photos")
+            if isinstance(photos, dict):
+                for value in photos.values():
+                    inner = value.get("token") if isinstance(value, dict) else None
+                    if isinstance(inner, str) and inner:
+                        token = inner
+                        break
+        if isinstance(token, str) and token:
+            result[token] = url
+    return result
 
 
 def photos_to_attachments(photos: list) -> list[dict]:

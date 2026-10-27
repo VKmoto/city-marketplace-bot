@@ -179,12 +179,11 @@ class MaxAPI:
         token = await self._upload_file(meta, filename, content, mime=_image_mime(filename))
         if not token:
             return None
-        payload: dict = {"token": token}
-        url = meta.get("url") if isinstance(meta, dict) else None
-        if isinstance(url, str) and url.startswith("http"):
-            payload["url"] = url
+        # Ссылку из ответа на /uploads не сохраняем: это адрес приёмника, а не
+        # картинки. Настоящая ссылка появится в ответе на отправку сообщения, и её
+        # подхватит published_photo_urls().
         logger.info("Изображение %s загружено (токен %s символов)", filename, len(token))
-        return payload
+        return {"token": token}
 
     async def send_file(
         self, user_id: int, filename: str, content: bytes, caption: str = ""
@@ -317,10 +316,14 @@ class MaxAPI:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
-    async def update_message(
+    async def update_message_result(
         self, message_id, text, attachments=None, format: Optional[str] = None
-    ) -> bool:
-        """Редактирует сообщение бота. message_id — строка Message.body.mid."""
+    ) -> dict:
+        """Редактирует сообщение и возвращает его тело (пустой словарь при ошибке).
+
+        Тело нужно после правки: MAX присылает в ответе настоящие ссылки на вложения,
+        и по ним мини-приложение показывает фото вместо заглушки.
+        """
         body: dict = {"text": text}
         if format:
             body["format"] = format
@@ -331,8 +334,17 @@ class MaxAPI:
         )
         if "error" in result:
             logger.warning("update_message(%s) failed: %s", message_id, result.get("error"))
-            return False
-        return True
+            return {}
+        message = result.get("message")
+        if isinstance(message, dict):
+            return message
+        return {"mid": str(message_id)}
+
+    async def update_message(
+        self, message_id, text, attachments=None, format: Optional[str] = None
+    ) -> bool:
+        """Редактирует сообщение бота. message_id — строка Message.body.mid."""
+        return bool(await self.update_message_result(message_id, text, attachments, format))
 
     async def delete_message(self, message_id) -> bool:
         result = await self._request(
