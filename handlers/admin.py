@@ -1022,6 +1022,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _refresh_posts_buttons(user_id, api, msg_id)
         return
 
+    if payload == "admin_photo_diag":
+        await _photo_diagnostics(user_id, api, msg_id)
+        return
+
     if payload == "admin_backup":
         from handlers import menu as menu_handler
 
@@ -1596,6 +1600,73 @@ async def _send_summary_now(user_id: int, api: MaxAPI, msg_id: Optional[str]) ->
         return
     await menu_handler.notify_and_render(
         user_id, api, msg_id, text,
+        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
+        kb_settings(get_hourly_summary(user_id)),
+    )
+
+
+async def _photo_diagnostics(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Показывает, что именно возвращает MAX про фото опубликованных объявлений.
+
+    Нужна, когда в мини-приложении вместо фотографий заглушки: по отчёту видно, есть
+    ли у объявления посты, сколько в них вложений и приходят ли ссылки на картинки.
+    """
+    from handlers import menu as menu_handler
+    from models import get_listing_mids, get_listing_photos, get_published_posts
+    from utils.common import photo_display_url, published_photo_urls
+
+    posts = get_published_posts(limit=5)
+    listing_ids = []
+    for row in posts:
+        if row["listing_id"] not in listing_ids:
+            listing_ids.append(row["listing_id"])
+
+    lines: list[str] = [f"Постов опубликовано: {len(posts)}"]
+    mids_map = get_listing_mids(listing_ids)
+    all_mids = sorted({str(mid) for mids in mids_map.values() for mid in mids})
+    lines.append(f"id сообщений: {len(all_mids)}")
+
+    result = await api.get_messages_result(all_mids)
+    messages = result.get("messages") if isinstance(result, dict) else None
+    if "error" in (result or {}):
+        lines.append(f"Ответ MAX с ошибкой: {str(result.get('error'))[:200]}")
+    lines.append(f"Сообщений от MAX: {len(messages or [])}")
+
+    urls_by_mid: dict[str, list[str]] = {}
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        body = message.get("message")
+        body = body.get("body") if isinstance(body, dict) else None
+        mid = body.get("mid") if isinstance(body, dict) else None
+        urls = []
+        for attachment in (body or {}).get("attachments") or []:
+            if not isinstance(attachment, dict):
+                continue
+            if attachment.get("type") not in ("image", "photo"):
+                continue
+            url = photo_display_url(attachment.get("payload"))
+            if url:
+                urls.append(url)
+        if mid:
+            urls_by_mid[str(mid)] = urls
+        found = published_photo_urls(message)
+        if found:
+            lines.append(f"  {mid}: ссылок по токену {len(found)}")
+
+    for listing_id in listing_ids[:3]:
+        photos = get_listing_photos(listing_id)
+        keys = [sorted(p.keys())[:4] if isinstance(p, dict) else "строка" for p in photos]
+        from_attachments = sum(len(urls_by_mid.get(str(mid), [])) for mid in mids_map.get(listing_id, []))
+        lines.append(
+            f"#{listing_id}: фото {len(photos)}, ключи {keys[:2]}, "
+            f"ссылок во вложениях {from_attachments}"
+        )
+
+    text = "🔍 Диагностика фото\n" + "\n".join(lines)
+    await menu_handler.notify_and_render(
+        user_id, api, msg_id,
+        text[:3500],
         breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
         kb_settings(get_hourly_summary(user_id)),
     )

@@ -29,7 +29,7 @@ def _run(coro):
 def _patch(monkeypatch, photos, mids):
     monkeypatch.setattr(miniapp_api, "get_listing_photos", lambda lid: photos.get(lid, []))
     monkeypatch.setattr(miniapp_api, "get_listing_mids", lambda ids: mids)
-    monkeypatch.setattr(miniapp_api, "_photo_url_cache", {})
+    monkeypatch.setattr(miniapp_api, "_listing_photo_cache", {})
 
 
 def _message(mid: str, token: str, url: str) -> dict:
@@ -70,9 +70,36 @@ def test_second_call_uses_cache(monkeypatch):
     assert len(api.calls) == 1, "ссылку не запрашиваем повторно в пределах TTL"
 
 
-def test_missing_photo_means_placeholder(monkeypatch):
+def test_unknown_token_falls_back_to_attachment_order(monkeypatch):
+    """Токен в базе мог не сохраниться — тогда берём ссылку по порядку вложений."""
     _patch(monkeypatch, {5: [{"token": "t-unknown"}]}, {5: ["mid-5"]})
     api = _FakeApi([_message("mid-5", "t-other", "https://i.oneme.ru/i?r=x")])
+
+    urls = _run(miniapp_api._fresh_photo_urls(api, [5]))
+
+    assert urls == {5: ["https://i.oneme.ru/i?r=x"]}
+
+
+def test_photo_without_token_resolves_by_order(monkeypatch):
+    """У фото, присланных пользователем, иногда остаётся только ссылка."""
+    _patch(monkeypatch, {5: [{"url": "https://fu.oneme.ru/upload.do"}], }, {5: ["mid-5"]})
+    api = _FakeApi([
+        {"message": {"body": {"mid": "mid-5", "attachments": [
+            {"type": "image", "payload": {"token": "t-5", "url": "https://i.oneme.ru/i?r=one"}},
+            {"type": "image", "payload": {"token": "t-6", "url": "https://i.oneme.ru/i?r=two"}},
+        ]}}},
+    ])
+
+    urls = _run(miniapp_api._fresh_photo_urls(api, [5]))
+
+    assert urls == {5: ["https://i.oneme.ru/i?r=one"]}
+
+
+def test_photos_without_any_links_keep_placeholder(monkeypatch):
+    _patch(monkeypatch, {5: [{"token": "t-unknown"}]}, {5: ["mid-5"]})
+    api = _FakeApi([{"message": {"body": {"mid": "mid-5", "attachments": [
+        {"type": "inline_keyboard", "payload": {"buttons": []}},
+    ]}}}])
 
     urls = _run(miniapp_api._fresh_photo_urls(api, [5]))
 

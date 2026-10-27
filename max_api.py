@@ -316,6 +316,15 @@ class MaxAPI:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
+    async def get_messages_result(self, message_ids) -> dict:
+        """Сырой ответ GET /messages — для диагностики (там видно текст ошибки)."""
+        ids = [str(mid) for mid in (message_ids or []) if mid]
+        if not ids:
+            return {"messages": []}
+        return await self._request(
+            "GET", "/messages", params={"message_ids": ",".join(ids)}
+        )
+
     async def get_messages(self, message_ids) -> list[dict]:
         """Сообщения по их mid: нужны свежие ссылки на фото.
 
@@ -323,12 +332,7 @@ class MaxAPI:
         (в ответе бывает поле `expires`), поэтому держать её в базе бессмысленно —
         запрашиваем актуальную перед показом в мини-приложении.
         """
-        ids = [str(mid) for mid in (message_ids or []) if mid]
-        if not ids:
-            return []
-        result = await self._request(
-            "GET", "/messages", params={"message_ids": ",".join(ids)}
-        )
+        result = await self.get_messages_result(message_ids)
         if "error" in result:
             logger.warning("get_messages failed: %s", result.get("error"))
             return []

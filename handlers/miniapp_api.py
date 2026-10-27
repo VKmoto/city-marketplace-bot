@@ -124,59 +124,97 @@ def _remember_user(user_id: int) -> None:
 
 # Ссылки на изображения в MAX временные, поэтому их нельзя хранить в базе:
 # запрашиваем актуальные у API и держим недолго в памяти.
-_photo_url_cache: dict[str, tuple[str, float]] = {}
+_listing_photo_cache: dict[int, tuple[list[str], float]] = {}
 PHOTO_URL_TTL = 600.0  # секунд
+
+
+def _message_image_urls(message) -> list[str]:
+    """Ссылки на изображения в порядке вложений одного сообщения."""
+    urls: list[str] = []
+    if not isinstance(message, dict):
+        return urls
+    body = message.get("message")
+    body = body.get("body") if isinstance(body, dict) else None
+    if not isinstance(body, dict):
+        body = message.get("body") if isinstance(message.get("body"), dict) else message
+    for attachment in body.get("attachments") or []:
+        if not isinstance(attachment, dict):
+            continue
+        if attachment.get("type") not in ("image", "photo"):
+            continue
+        url = photo_display_url(attachment.get("payload"))
+        if url:
+            urls.append(url)
+    return urls
 
 
 async def _fresh_photo_urls(api, listing_ids: list[int]) -> dict[int, list[str]]:
     """Свежие ссылки на фото по объявлениям: {listing_id: [url, url, ...]}.
 
-    Порядок ссылок совпадает с порядком сохранённых фото. Если ссылку получить не
-    удалось (объявление ещё не опубликовано, MAX не ответил), объявление просто
-    останется без фото — мини-приложение покажет заглушку.
+    Порядок ссылок совпадает с порядком сохранённых фото. Сопоставляем сначала по
+    токену, а если токена в базе нет — по порядку вложений в опубликованном посте:
+    у фото, присланных пользователем, иногда сохраняется только ссылка.
     """
     if not listing_ids or api is None:
+        logger.info("Ссылки на фото: API недоступен, пропускаю (%s)", bool(api))
         return {}
     now = time.monotonic()
-    photos_by_listing = {lid: get_listing_photos(lid) for lid in listing_ids}
-    tokens = {
-        _payload_token(payload)
-        for photos in photos_by_listing.values()
-        for payload in photos
-    }
-    tokens.discard("")
-
-    # В сеть идём только за теми ссылками, которых нет в кэше
-    need_lookup = [
-        token for token in tokens
-        if not (_photo_url_cache.get(token) and _photo_url_cache[token][1] > now)
-    ]
-    if need_lookup:
-        mids: list[str] = []
-        for mids_list in get_listing_mids(listing_ids).values():
-            mids.extend(mids_list)
-        if mids:
-            try:
-                messages = await api.get_messages(sorted(set(mids)))
-            except Exception:
-                logger.exception("Не удалось получить сообщения для ссылок на фото")
-                messages = []
-            token_to_url: dict[str, str] = {}
-            for message in messages:
-                token_to_url.update(published_photo_urls(message))
-            for token in need_lookup:
-                url = token_to_url.get(token)
-                if url:
-                    _photo_url_cache[token] = (url, now + PHOTO_URL_TTL)
-
     result: dict[int, list[str]] = {}
-    for listing_id, photos in photos_by_listing.items():
+    need: list[int] = []
+    for listing_id in listing_ids:
+        cached = _listing_photo_cache.get(listing_id)
+        if cached and cached[1] > now:
+            result[listing_id] = list(cached[0])
+        else:
+            need.append(listing_id)
+    if not need:
+        return result
+
+    mids_map = get_listing_mids(need)
+    all_mids = sorted({str(mid) for mids in mids_map.values() for mid in mids})
+    messages: list[dict] = []
+    if all_mids:
+        try:
+            messages = await api.get_messages(all_mids)
+        except Exception:
+            logger.exception("Не удалось получить сообщения для ссылок на фото")
+            messages = []
+    token_to_url: dict[str, str] = {}
+    urls_by_mid: dict[str, list[str]] = {}
+    for message in messages:
+        token_to_url.update(published_photo_urls(message))
+        body = message.get("message") if isinstance(message, dict) else None
+        body = body.get("body") if isinstance(body, dict) else None
+        mid = body.get("mid") if isinstance(body, dict) else None
+        if mid:
+            urls_by_mid[str(mid)] = _message_image_urls(message)
+    logger.info(
+        "Ссылки на фото: объявлений %s, постов %s, сообщений %s, ссылок по токену %s",
+        len(need), len(all_mids), len(messages), len(token_to_url),
+    )
+
+    for listing_id in need:
+        photos = get_listing_photos(listing_id)
+        ordered: list[str] = []
+        for mid in mids_map.get(listing_id, []):
+            for url in urls_by_mid.get(str(mid), []):
+                if url not in ordered:
+                    ordered.append(url)
         urls: list[str] = []
-        for payload in photos:
+        for index, payload in enumerate(photos):
             token = _payload_token(payload)
-            cached = _photo_url_cache.get(token) if token else None
-            urls.append(cached[0] if cached and cached[1] > now else "")
+            url = token_to_url.get(token, "") if token else ""
+            if not url and index < len(ordered):
+                url = ordered[index]
+            urls.append(url)
         result[listing_id] = urls
+        if photos:
+            _listing_photo_cache[listing_id] = (list(urls), now + PHOTO_URL_TTL)
+        if photos and not any(urls):
+            logger.warning(
+                "Ссылки на фото: у объявления %s %s фото, но ссылок нет (ключи payload: %s)",
+                listing_id, len(photos), [sorted(p)[:4] for p in photos if isinstance(p, dict)][:2],
+            )
     return result
 
 
