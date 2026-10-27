@@ -1,19 +1,25 @@
-/* Мини-приложение «Барахолка»: подача объявления, каталог, «Мои».
+/* Мини-приложение «Барахолка»: подача и правка объявления, каталог, «Мои».
    Без сборки и зависимостей: только fetch к нашему API и MAX Bridge. */
 
 (function () {
   "use strict";
 
   var DRAFT_KEY = "baraholka_draft_v1";
+  var EDITABLE = ["pending", "active", "paused"];
+  var REPEATABLE = ["sold", "rejected"];
 
   var state = {
     initData: "",
+    startParam: "",
     consent: false,
     dicts: { cities: [], categories: [], limits: {} },
     selectedCities: [],
     categoryPath: [],
     photos: [],
     catalogCity: "",
+    similarMode: false,
+    similarId: null,
+    editId: null,
     view: "create",
   };
 
@@ -31,7 +37,7 @@
     node._timer = setTimeout(function () {
       node.className = "toast" + (isError ? " toast--error" : "");
       setTimeout(function () { node.hidden = true; }, 220);
-    }, 2800);
+    }, 3000);
   }
 
   function api(path, options) {
@@ -58,14 +64,23 @@
     return match ? decodeURIComponent(match[1]) : "";
   }
 
+  function readStartParam() {
+    if (bridge && bridge.initDataUnsafe && bridge.initDataUnsafe.start_param) {
+      return String(bridge.initDataUnsafe.start_param);
+    }
+    var match = /[?&]startapp=([A-Za-z0-9_-]+)/.exec(window.location.search);
+    return match ? match[1] : "";
+  }
+
   function openLegal(name) {
     var url = "/legal/" + name;
     if (bridge && bridge.openLink) bridge.openLink(url);
     else window.open(url, "_blank");
   }
 
-  // === Черновик ===
+  // === Черновик (только для новой подачи) ===
   function saveDraft() {
+    if (state.editId) return;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
         title: $("title").value,
@@ -107,7 +122,7 @@
     });
     if (name === "catalog") loadCatalog();
     if (name === "mine") loadMine();
-    window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    window.scrollTo(0, 0);
   }
 
   // === Согласие ===
@@ -132,7 +147,8 @@
     });
     Promise.all(requests)
       .then(function (results) {
-        state.consent = !!(results[results.length - 1] && results[results.length - 1].consent);
+        var last = results[results.length - 1] || {};
+        state.consent = !!last.consent;
         renderConsent();
         toast(state.consent ? "Спасибо! Теперь можно подавать" : "Не удалось сохранить согласие", !state.consent);
       })
@@ -150,22 +166,30 @@
     state.dicts.cities.forEach(function (city) {
       var button = document.createElement("button");
       button.type = "button";
-      button.className = "chip chip--city" + (state.selectedCities.indexOf(city.id) >= 0 ? " chip--on" : "");
+      var chosen = state.selectedCities.indexOf(city.id) >= 0;
+      button.className = "chip chip--city" + (chosen ? " chip--on" : "");
       button.textContent = city.title;
-      button.addEventListener("click", function () {
-        var index = state.selectedCities.indexOf(city.id);
-        if (index >= 0) {
-          state.selectedCities.splice(index, 1);
-        } else {
-          if (state.selectedCities.length >= (state.dicts.limits.cities || 5)) {
-            toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
-            return;
+      if (state.editId) {
+        // Города при правке не меняем: пост уже опубликован в этих каналах
+        button.disabled = true;
+        button.style.opacity = chosen ? "1" : "0.45";
+        button.style.cursor = "default";
+      } else {
+        button.addEventListener("click", function () {
+          var index = state.selectedCities.indexOf(city.id);
+          if (index >= 0) {
+            state.selectedCities.splice(index, 1);
+          } else {
+            if (state.selectedCities.length >= (state.dicts.limits.cities || 5)) {
+              toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
+              return;
+            }
+            state.selectedCities.push(city.id);
           }
-          state.selectedCities.push(city.id);
-        }
-        renderCities();
-        saveDraft();
-      });
+          renderCities();
+          saveDraft();
+        });
+      }
       wrap.appendChild(button);
     });
   }
@@ -179,6 +203,21 @@
       list = current.children;
     }
     return current;
+  }
+
+  function pathToCategory(categoryId, nodes, prefix) {
+    var path = prefix || [];
+    var list = nodes || [];
+    for (var i = 0; i < list.length; i += 1) {
+      var node = list[i];
+      var next = path.concat([node.id]);
+      if (node.id === categoryId) return next;
+      if (node.children && node.children.length) {
+        var found = pathToCategory(categoryId, node.children, next);
+        if (found) return found;
+      }
+    }
+    return null;
   }
 
   function renderCategories() {
@@ -199,18 +238,14 @@
       button.textContent = node.name;
       button.addEventListener("click", function () {
         state.categoryPath = path.slice(0, -1).concat([node.id]);
-        if (node.children && node.children.length) {
-          state.categoryPath = state.categoryPath;
-        }
         renderCategories();
         saveDraft();
       });
       wrap.appendChild(button);
     });
 
-    var back = null;
     if (path.length) {
-      back = document.createElement("button");
+      var back = document.createElement("button");
       back.type = "button";
       back.className = "chip";
       back.textContent = "← Назад";
@@ -242,9 +277,7 @@
     var path = state.categoryPath;
     if (!path.length) return null;
     var node = findNode(state.dicts.categories, path);
-    if (node && node.children && node.children.length) {
-      return null; // выбран родитель с подкатегориями — нужен лист
-    }
+    if (node && node.children && node.children.length) return null;
     return path[path.length - 1];
   }
 
@@ -302,7 +335,82 @@
       });
   }
 
-  // === Отправка ===
+  function photoPayloads() {
+    return state.photos.map(function (photo) { return photo.payload; }).filter(Boolean);
+  }
+
+  // === Правка и «подать заново» ===
+  function resetForm() {
+    state.editId = null;
+    state.photos = [];
+    state.selectedCities = [];
+    state.categoryPath = [];
+    $("title").value = "";
+    $("price").value = "";
+    $("description").value = "";
+    $("contact").value = "";
+    $("editBanner").hidden = true;
+    $("citiesHint").hidden = true;
+    $("submitBtn").textContent = "Отправить объявление";
+    $("heroHint").textContent = "Подать объявление — за минуту";
+    renderCities();
+    renderCategories();
+    renderPhotos();
+    updateCounters();
+  }
+
+  function setEditMode() {
+    $("editBanner").hidden = false;
+    $("citiesHint").hidden = false;
+    $("submitBtn").textContent = "Сохранить изменения";
+    $("heroHint").textContent = "Изменяем объявление";
+  }
+
+  function startEdit(listingId) {
+    return api("/api/miniapp/listing/" + listingId)
+      .then(function (data) {
+        resetForm();
+        state.editId = listingId;
+        state.selectedCities = (data.cities || []).slice();
+        state.categoryPath = pathToCategory(data.listing.category_id, state.dicts.categories) || [];
+        $("title").value = data.listing.title || "";
+        $("price").value = data.listing.price == null ? "" : String(data.listing.price);
+        $("description").value = data.listing.description || "";
+        $("contact").value = data.listing.contact || "";
+        state.photos = (data.photos || []).map(function (item) {
+          return { preview: item.url, uploading: false, payload: item.payload };
+        });
+        setEditMode();
+        renderCities();
+        renderCategories();
+        renderPhotos();
+        updateCounters();
+        showView("create");
+      })
+      .catch(function (error) { toast(error.message, true); });
+  }
+
+  function repeatListing(listingId) {
+    return api("/api/miniapp/repeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listing_id: listingId }),
+    })
+      .then(function () {
+        toast("Объявление подано заново 🎉");
+        loadMine();
+      })
+      .catch(function (error) {
+        if (error.code === "consent_required") {
+          state.consent = false;
+          renderConsent();
+          showView("create");
+        }
+        toast(error.message, true);
+      });
+  }
+
+  // === Отправка / сохранение ===
   function submitForm(event) {
     event.preventDefault();
     if (!state.consent) {
@@ -310,51 +418,65 @@
       renderConsent();
       return;
     }
-    if (!state.selectedCities.length) { toast("Выберите хотя бы один город", true); return; }
     var categoryId = selectedCategoryId();
     if (!categoryId) { toast("Выберите раздел до конца — нужен конкретный пункт", true); return; }
     var title = $("title").value.trim();
     if (title.length < 3 || title.length > 100) { toast("Название: от 3 до 100 символов", true); return; }
     var contact = $("contact").value.trim();
     if (contact.length < 3) { toast("Нужен телефон или контакт для связи", true); return; }
+    if (!state.editId && !state.selectedCities.length) {
+      toast("Выберите хотя бы один город", true);
+      return;
+    }
     if (state.photos.some(function (photo) { return photo.uploading; })) {
       toast("Фото ещё загружаются — подождите пару секунд", true);
       return;
     }
 
     var button = $("submitBtn");
+    var isEdit = !!state.editId;
     button.disabled = true;
-    button.textContent = "Отправляем…";
-    api("/api/miniapp/submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cities: state.selectedCities,
-        category_id: categoryId,
-        title: title,
-        price: $("price").value.trim(),
-        description: $("description").value.trim(),
-        contact: contact,
-        photos: state.photos.map(function (photo) { return photo.payload; }).filter(Boolean),
-        query_id: (bridge && bridge.initDataUnsafe && bridge.initDataUnsafe.query_id) || "",
-      }),
-    })
-      .then(function () {
+    button.textContent = isEdit ? "Сохраняем…" : "Отправляем…";
+
+    var payload = {
+      category_id: categoryId,
+      title: title,
+      price: $("price").value.trim(),
+      description: $("description").value.trim(),
+      contact: contact,
+      photos: photoPayloads(),
+    };
+    var request;
+    if (isEdit) {
+      payload.listing_id = state.editId;
+      request = api("/api/miniapp/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(function (data) {
+        resetForm();
         clearDraft();
-        state.photos = [];
-        state.selectedCities = [];
-        state.categoryPath = [];
-        $("title").value = "";
-        $("price").value = "";
-        $("description").value = "";
-        $("contact").value = "";
-        renderCities();
-        renderCategories();
-        renderPhotos();
-        updateCounters();
+        toast(data.remoderated
+          ? "Изменения сохранены и отправлены на проверку"
+          : "Изменения сохранены");
+        showView("mine");
+      });
+    } else {
+      payload.cities = state.selectedCities;
+      payload.query_id = (bridge && bridge.initDataUnsafe && bridge.initDataUnsafe.query_id) || "";
+      request = api("/api/miniapp/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(function () {
+        resetForm();
+        clearDraft();
         toast("Объявление отправлено на проверку 🎉");
         showView("mine");
-      })
+      });
+    }
+
+    request
       .catch(function (error) {
         if (error.code === "consent_required") {
           state.consent = false;
@@ -364,7 +486,7 @@
       })
       .finally(function () {
         button.disabled = false;
-        button.textContent = "Отправить объявление";
+        button.textContent = state.editId ? "Сохранить изменения" : "Отправить объявление";
       });
   }
 
@@ -374,11 +496,21 @@
     var list = $("catalogList");
     list.innerHTML = '<p class="hint">Ищем…</p>';
     var params = new URLSearchParams();
-    if (query) params.set("q", query);
-    if (state.catalogCity) params.set("city", state.catalogCity);
+    if (state.similarMode && state.similarId) {
+      params.set("similar_to", state.similarId);
+    } else {
+      if (query) params.set("q", query);
+      if (state.catalogCity) params.set("city", state.catalogCity);
+    }
     api("/api/miniapp/catalog?" + params.toString())
       .then(function (data) {
         list.innerHTML = "";
+        var header = data.header;
+        $("catalogHeader").hidden = !header;
+        if (header) {
+          $("catalogTitle").textContent = header.title || "";
+          $("catalogSubtitle").textContent = header.subtitle || "";
+        }
         if (!data.items.length) {
           list.innerHTML = '<p class="empty">Пока ничего не нашлось.</p>';
           return;
@@ -393,6 +525,8 @@
   function renderCityFilter() {
     var wrap = $("cityFilter");
     wrap.innerHTML = "";
+    wrap.hidden = state.similarMode;
+    if (state.similarMode) return;
     var all = document.createElement("button");
     all.type = "button";
     all.className = "chip" + (state.catalogCity ? "" : " chip--on");
@@ -415,6 +549,21 @@
       });
       wrap.appendChild(button);
     });
+  }
+
+  function openSimilar(listingId) {
+    state.similarMode = true;
+    state.similarId = listingId;
+    $("searchInput").value = "";
+    renderCityFilter();
+    showView("catalog");
+  }
+
+  function leaveSimilar() {
+    state.similarMode = false;
+    state.similarId = null;
+    $("catalogHeader").hidden = true;
+    renderCityFilter();
   }
 
   // === Мои объявления ===
@@ -474,8 +623,27 @@
       badge.className = "badge badge--" + (item.status || "pending");
       badge.textContent = item.status_text || item.status || "";
       body.appendChild(badge);
-    }
-    if (item.promoted) {
+
+      var actions = document.createElement("div");
+      actions.className = "item__actions";
+      if (EDITABLE.indexOf(item.status) >= 0) {
+        var edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "btn btn--ghost btn--small";
+        edit.textContent = "✏️ Изменить";
+        edit.addEventListener("click", function () { startEdit(item.id); });
+        actions.appendChild(edit);
+      }
+      if (REPEATABLE.indexOf(item.status) >= 0) {
+        var again = document.createElement("button");
+        again.type = "button";
+        again.className = "btn btn--ghost btn--small";
+        again.textContent = "🔁 Подать заново";
+        again.addEventListener("click", function () { repeatListing(item.id); });
+        actions.appendChild(again);
+      }
+      if (actions.children.length) body.appendChild(actions);
+    } else if (item.promoted) {
       var promo = document.createElement("span");
       promo.className = "badge badge--promo";
       promo.textContent = "🔥 Поднято";
@@ -483,6 +651,11 @@
     }
 
     node.appendChild(body);
+
+    if (!withStatus) {
+      node.addEventListener("click", function () { openSimilar(item.id); });
+      node.style.cursor = "pointer";
+    }
     return node;
   }
 
@@ -490,14 +663,18 @@
   function updateCounters() {
     var description = $("description");
     if (description) {
-      $("descNote").textContent = description.value.length + " / " + (state.dicts.limits.description_max || 1000);
+      $("descNote").textContent = description.value.length + " / " +
+        (state.dicts.limits.description_max || 1000);
     }
   }
 
   // === Запуск ===
   function bindEvents() {
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
-      tab.addEventListener("click", function () { showView(tab.dataset.view); });
+      tab.addEventListener("click", function () {
+        if (tab.dataset.view === "catalog") leaveSimilar();
+        showView(tab.dataset.view);
+      });
     });
     Array.prototype.forEach.call(document.querySelectorAll("[data-legal]"), function (link) {
       link.addEventListener("click", function (event) {
@@ -507,6 +684,11 @@
     });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
+    $("editCancel").addEventListener("click", function () {
+      resetForm();
+      clearDraft();
+      showView("mine");
+    });
     $("photoInput").addEventListener("change", function (event) {
       Array.prototype.forEach.call(event.target.files || [], uploadPhoto);
       event.target.value = "";
@@ -520,7 +702,7 @@
     });
     $("askContact").addEventListener("click", function () {
       if (!bridge || !bridge.requestContact) {
-        toast("Возьмите номер можно вручную — поле уже открыто");
+        toast("Введите номер вручную — поле открыто");
         return;
       }
       bridge.requestContact().then(function (result) {
@@ -539,9 +721,27 @@
     });
   }
 
+  function routeStart() {
+    var param = state.startParam || "";
+    if (param.indexOf("similar_") === 0) {
+      var listingId = parseInt(param.split("_")[1], 10);
+      if (listingId) {
+        openSimilar(listingId);
+        return;
+      }
+    }
+    if (param === "catalog") {
+      showView("catalog");
+      return;
+    }
+    showView("create");
+  }
+
   function boot() {
     state.initData = readInitData();
+    state.startParam = readStartParam();
     bindEvents();
+    renderCityFilter();
 
     if (!state.initData) {
       $("heroHint").textContent = "Откройте приложение из чата с ботом — тогда всё заработает";
@@ -559,7 +759,6 @@
       })
       .then(function (ping) {
         state.consent = !!ping.consent;
-        $("heroHint").textContent = "Подать объявление — за минуту";
         loadDraft();
         renderCities();
         renderCategories();
@@ -567,7 +766,7 @@
         renderCityFilter();
         renderConsent();
         updateCounters();
-        showView("create");
+        routeStart();
       })
       .catch(function (error) {
         $("heroHint").textContent = "Не удалось запустить: " + error.message;
@@ -575,13 +774,11 @@
       });
 
     if (bridge && bridge.enableClosingConfirmation) {
-      // Предупреждение, если закрывают с заполненной формой
-      var checkDirty = function () {
-        var filled = $("title").value || $("description").value || $("photos").length;
+      setInterval(function () {
+        var filled = $("title").value || $("description").value || state.photos.length;
         if (filled) bridge.enableClosingConfirmation();
         else bridge.disableClosingConfirmation();
-      };
-      setInterval(checkDirty, 4000);
+      }, 4000);
     }
   }
 

@@ -20,9 +20,9 @@ from models import (
 )
 from utils import audit
 from utils.common import (
-    bot_deep_link,
     extract_message_id,
     listing_post,
+    mini_app_link,
     photos_to_attachments,
 )
 
@@ -48,17 +48,18 @@ async def publish_listing_to_channel(
     except Exception:
         logger.exception("Не удалось получить username бота")
         bot_username = ""
-    report_link = bot_deep_link(bot_username, f"report_{listing_id}")
-    similar_link = bot_deep_link(bot_username, f"similar_{listing_id}")
+    # Обе кнопки ведут в мини-приложение: подача и подборка похожих
+    submit_link = mini_app_link(bot_username, "create")
+    similar_link = mini_app_link(bot_username, f"similar_{listing_id}")
     post_text, post_format = listing_post(listing)
 
     attachments = photos_to_attachments(photos) + [
-        kb_listing_post(listing, report_link, similar_link)
+        kb_listing_post(listing, submit_link, similar_link)
     ]
     resp = await api.send_message(
         chat_id=channel_id, text=post_text, format=post_format, attachments=attachments,
     )
-    if isinstance(resp, dict) and "error" in resp and report_link:
+    if isinstance(resp, dict) and "error" in resp and submit_link:
         # Ссылка в кнопке могла не понравиться MAX — публикуем с кнопками-действиями
         logger.warning(
             "Пост %s с кнопками-ссылками отклонён (%s) — публикую с действиями",

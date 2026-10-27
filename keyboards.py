@@ -371,13 +371,14 @@ def kb_confirm_leave() -> dict:
 
 
 def kb_listing_post(
-    listing: dict, report_link: str = "", similar_link: str = ""
+    listing: dict, submit_link: str = "", similar_link: str = ""
 ) -> dict:
     """Клавиатура поста в канале.
 
-    «Похожие объявления» и «Пожаловаться» — ссылки в бота с параметром запуска
-    (`?start=similar_<id>` / `?start=report_<id>`): колбэки из постов канала ведут себя
-    ненадёжно, а ссылка работает всегда.
+    Обе кнопки ведут в мини-приложение: «Подать объявление» — на вкладку подачи,
+    «Похожие объявления» — на вкладку каталога с подборкой по этому объявлению
+    (`?startapp=...`). Ссылка работает всегда, колбэки из постов канала ведут себя
+    ненадёжно, поэтому ссылка — основной вариант, колбэк — запасной.
     Телефоны печатаются в тексте: кнопкой-ссылкой звонок сделать нельзя
     (MAX принимает в `link` только http/https).
     """
@@ -388,14 +389,15 @@ def kb_listing_post(
     else:
         similar_button = {"type": "callback", "text": "📌 Похожие объявления",
                           "payload": f"similar:{listing_id}"}
-    if report_link:
-        report_button = {"type": "link", "text": "🚩 Пожаловаться", "url": report_link}
+    if submit_link:
+        submit_button = {"type": "link", "text": "➕ Подать объявление",
+                         "url": submit_link}
     else:
-        report_button = {"type": "callback", "text": "🚩 Пожаловаться",
-                         "payload": f"report:{listing_id}"}
+        submit_button = {"type": "callback", "text": "➕ Подать объявление",
+                         "payload": "seller_start"}
     return {
         "type": "inline_keyboard",
-        "payload": {"buttons": [[similar_button], [report_button]]},
+        "payload": {"buttons": [[similar_button], [submit_button]]},
     }
 
 

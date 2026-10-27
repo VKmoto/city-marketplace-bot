@@ -52,7 +52,10 @@ def _routes(app: web.Application) -> None:
     app.router.add_get("/api/miniapp/dicts", miniapp_api.handle_dicts)
     app.router.add_get("/api/miniapp/catalog", miniapp_api.handle_catalog)
     app.router.add_get("/api/miniapp/my", miniapp_api.handle_my)
+    app.router.add_get("/api/miniapp/listing/{id}", miniapp_api.handle_listing_detail)
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
+    app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
+    app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
 
 
 def request(method: str, path: str, *, headers=None, json_body=None, setup=None):
@@ -105,6 +108,21 @@ def _no_db(monkeypatch):
     monkeypatch.setattr(miniapp_api, "create_listing", lambda **kwargs: 555)
     monkeypatch.setattr(miniapp_api, "attach_listing_to_channel", lambda lid, cid: None)
     monkeypatch.setattr(miniapp_api, "add_listing_photo", lambda lid, payload, order: None)
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": USER_ID, "title": "Велосипед",
+        "price": 1500, "description": "Почти новый", "contact_info": "+7 900 000-00-00",
+        "category_id": 11, "status": "active", "contact_shared": False,
+        "is_promoted": False,
+    })
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(miniapp_api, "get_listing_photos", lambda lid: [])
+    monkeypatch.setattr(miniapp_api, "get_listing_post_targets", lambda lid: [
+        {"channel_id": -100, "message_id": "m-1"},
+    ])
+    monkeypatch.setattr(miniapp_api, "update_listing_field", lambda *a, **k: None)
+    monkeypatch.setattr(miniapp_api, "replace_listing_photos", lambda lid, payloads: None)
+    monkeypatch.setattr(miniapp_api, "send_listing_to_moderation", lambda lid: None)
+    monkeypatch.setattr(miniapp_api, "log_action", lambda *a, **k: None)
     yield
 
 
@@ -219,10 +237,6 @@ def test_submit_creates_listing(monkeypatch):
     photos = []
     monkeypatch.setattr(miniapp_api, "add_listing_photo",
                         lambda lid, payload, order: photos.append((lid, order)))
-    monkeypatch.setattr(miniapp_api, "audit", type("A", (), {
-        "ACTION_LISTING_CREATED": "listing_created",
-        "log_action": staticmethod(lambda *a, **k: None),
-    })())
 
     status, data = request(
         "POST", "/api/miniapp/submit",
@@ -274,6 +288,154 @@ def test_submit_rejects_duplicate_query(monkeypatch):
 
     assert status == 409
     assert data["error"] == "duplicate"
+
+
+# ==================== Правка и «подать заново» ====================
+
+def test_listing_detail_returns_own_listing():
+    status, data = request(
+        "GET", "/api/miniapp/listing/42", headers={"X-Init-Data": make_init_data()}
+    )
+
+    assert status == 200
+    assert data["listing"]["id"] == 42
+    assert data["cities"] == [-100]
+    assert data["can_repeat"] is False, "активное объявление заново не подают"
+
+
+def test_listing_detail_rejects_other_people(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": 424242, "title": "Чужое", "status": "active",
+    })
+
+    status, data = request(
+        "GET", "/api/miniapp/listing/42", headers={"X-Init-Data": make_init_data()}
+    )
+
+    assert status == 404
+    assert data["error"] == "not_found"
+
+
+def test_update_changes_fields_and_resends_for_moderation(monkeypatch):
+    updated = []
+    monkeypatch.setattr(miniapp_api, "update_listing_field",
+                        lambda lid, field, value: updated.append((field, value)))
+    hidden = []
+    monkeypatch.setattr(
+        "handlers.seller._hide_channel_posts",
+        lambda api, lid: asyncio.sleep(0, result=hidden.append(lid)),
+    )
+    monkeypatch.setattr(
+        "handlers.seller._notify_moderators_about_edit",
+        lambda api, lid, title: asyncio.sleep(0),
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body={
+            "listing_id": 42, "category_id": 11, "title": "Велосипед новый",
+            "price": "2000", "description": "Обновлённое описание",
+            "contact": "+7 900 111-11-11", "photos": [],
+        },
+    )
+
+    assert status == 200, data
+    assert data["remoderated"] is True
+    fields = dict(updated)
+    assert fields["title"] == "Велосипед новый"
+    assert fields["price"] == 2000.0
+    assert fields["category_id"] == 11
+    assert hidden == [42], "опубликованный пост снимаем до повторной проверки"
+
+
+def test_update_rejects_bad_price(monkeypatch):
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={
+            "listing_id": 42, "category_id": 11, "title": "Велосипед",
+            "price": "дорого", "contact": "+7 900 000-00-00",
+        },
+    )
+
+    assert status == 400
+    assert "Цена" in data["message"]
+
+
+def test_repeat_copies_sold_listing(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": USER_ID, "title": "Велосипед",
+        "price": 1500, "description": "Почти новый", "contact_info": "+7 900 000-00-00",
+        "category_id": 11, "status": "sold", "contact_shared": False,
+    })
+    monkeypatch.setattr(miniapp_api, "get_listing_photos",
+                        lambda lid: [{"token": "photo-1"}])
+    created = {}
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.update(kwargs) or 777)
+    attached = []
+    monkeypatch.setattr(miniapp_api, "attach_listing_to_channel",
+                        lambda lid, cid: attached.append((lid, cid)))
+    photos = []
+    monkeypatch.setattr(miniapp_api, "add_listing_photo",
+                        lambda lid, payload, order: photos.append((lid, order)))
+
+    status, data = request(
+        "POST", "/api/miniapp/repeat",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 200, data
+    assert data["listing_id"] == 777
+    assert created["title"] == "Велосипед"
+    assert created["price"] == 1500
+    assert attached == [(777, -100)]
+    assert photos == [(777, 0)]
+
+
+def test_repeat_rejects_active_listing(monkeypatch):
+    status, data = request(
+        "POST", "/api/miniapp/repeat",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 409
+    assert data["error"] == "status"
+
+
+def test_catalog_similar_excludes_source(monkeypatch):
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": USER_ID, "title": "Велосипед",
+        "category_id": 11, "status": "active",
+    })
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"name": "Спорт"})
+    monkeypatch.setattr(
+        miniapp_api, "get_listing_cities", lambda ids: {},
+    )
+    import handlers.miniapp_api as module
+
+    def fake_search(channel_id, category_id=None, words=None, exclude=None, limit=50):
+        return [
+            {"listing_id": 42, "title": "Велосипед", "price": 1500},
+            {"listing_id": 43, "title": "Самокат", "price": 2000},
+        ]
+
+    monkeypatch.setattr("models.search_listings_in_channel", fake_search)
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?similar_to=42",
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert [item["id"] for item in data["items"]] == [43]
+    assert data["header"]["title"] == "Похожие объявления"
+    assert data["header"]["subtitle"] == "Спорт"
 
 
 # ==================== Страница ====================

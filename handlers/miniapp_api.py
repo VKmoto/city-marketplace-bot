@@ -20,14 +20,21 @@ from models import (
     create_listing,
     get_active_channels,
     get_category,
+    get_listing,
     get_listing_cities,
+    get_listing_channel_ids,
     get_listing_photos,
+    get_listing_post_targets,
     get_root_categories,
     get_seller_listings,
     get_subcategories,
     has_full_consent,
     is_user_blocked,
+    log_action,
+    replace_listing_photos,
+    send_listing_to_moderation,
     set_user_consent,
+    update_listing_field,
     upsert_user,
 )
 from utils import audit, miniapp, notify
@@ -61,6 +68,9 @@ STATUS_TEXT = {
     "rejected": "Отклонено",
     "deleted": "Удалено",
 }
+
+# «Подать заново» доступно только для завершённых объявлений
+REPEATABLE_STATUSES = ("sold", "rejected")
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -196,24 +206,47 @@ async def handle_catalog(request: web.Request) -> web.Response:
     query = clean_query(request.query.get("q") or "")
     category_id = _int(request.query.get("category"))
     city_title = clean_text(request.query.get("city") or "", 80)
+    similar_to = _int(request.query.get("similar_to"))
     words, exclude = parse_search_query(query) if query else ([], [])
-
-    channels = [ch for ch in get_active_channels() if ch["is_active"] and not ch["is_paused"]]
-    if city_title:
-        channels = [ch for ch in channels if ch["city"] == city_title]
 
     from models import search_listings_across_channels, search_listings_in_channel
 
+    header = None
     rows: list[dict] = []
-    if channels and city_title:
-        rows = search_listings_in_channel(
-            channels[0]["channel_id"], category_id, words or None, exclude or None,
-            limit=CATALOG_PAGE,
-        )
+    if similar_to:
+        # Та же логика, что у кнопки «Похожие объявления» в боте: канал объявления
+        # плюс его категория, само объявление из подборки исключаем
+        source = get_listing(similar_to)
+        if not source:
+            return _error("Объявление не найдено.", status=404, code="not_found")
+        channel_ids = get_listing_channel_ids(similar_to)
+        if channel_ids:
+            rows = search_listings_in_channel(
+                channel_ids[0], source.get("category_id"), limit=CATALOG_PAGE,
+            )
+        else:
+            rows = search_listings_across_channels(
+                source.get("category_id"), limit=CATALOG_PAGE,
+            )
+        rows = [row for row in rows if row["listing_id"] != similar_to]
+        category = get_category(source.get("category_id")) or {}
+        header = {"title": "Похожие объявления", "subtitle": category.get("name") or ""}
     else:
-        rows = search_listings_across_channels(
-            category_id, words or None, exclude or None, limit=CATALOG_PAGE,
-        )
+        channels = [
+            ch for ch in get_active_channels() if ch["is_active"] and not ch["is_paused"]
+        ]
+        if city_title:
+            channels = [ch for ch in channels if ch["city"] == city_title]
+
+        if channels and city_title:
+            rows = search_listings_in_channel(
+                channels[0]["channel_id"], category_id, words or None, exclude or None,
+                limit=CATALOG_PAGE,
+            )
+        else:
+            rows = search_listings_across_channels(
+                category_id, words or None, exclude or None, limit=CATALOG_PAGE,
+            )
 
     cities_map = get_listing_cities([row["listing_id"] for row in rows])
     items = []
@@ -229,7 +262,9 @@ async def handle_catalog(request: web.Request) -> web.Response:
             "photo": _photo_url(photos[0]) if photos else None,
             "promoted": bool(row.get("is_promoted")),
         })
-    return _json({"items": items, "query": query, "city": city_title})
+    return _json({
+        "items": items, "query": query, "city": city_title, "header": header,
+    })
 
 
 @api_view
@@ -276,6 +311,158 @@ async def handle_photos(request: web.Request) -> web.Response:
     if not payload:
         return _error("Не удалось загрузить фото. Попробуйте ещё раз.", status=502, code="upload")
     return _json({"payload": payload, "url": _photo_url(payload)})
+
+
+@api_view
+async def handle_listing_detail(request: web.Request) -> web.Response:
+    """Данные объявления для формы правки (только своё)."""
+    info = _auth(request)
+    listing_id = _int(request.match_info.get("id"))
+    listing = get_listing(listing_id) if listing_id else None
+    if not listing or listing["seller_id"] != info["user_id"]:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+    photos = get_listing_photos(listing_id)
+    return _json({
+        "listing": {
+            "id": listing_id,
+            "title": listing["title"],
+            "price": float(listing["price"]) if listing.get("price") is not None else None,
+            "description": listing.get("description") or "",
+            "contact": listing.get("contact_info") or "",
+            "category_id": listing.get("category_id"),
+            "status": listing["status"],
+        },
+        "cities": get_listing_channel_ids(listing_id),
+        "photos": [
+            {"payload": payload, "url": _photo_url(payload)} for payload in photos
+        ],
+        "can_edit": True,
+        "can_repeat": listing["status"] in REPEATABLE_STATUSES,
+    })
+
+
+@api_view
+async def handle_update(request: web.Request) -> web.Response:
+    """Правка своего объявления.
+
+    Как и в боте: опубликованное объявление снимается с канала и уходит на повторную
+    модерацию — иначе можно подменить цену или текст уже одобренного поста.
+    """
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+
+    listing_id = _int(body.get("listing_id"))
+    listing = get_listing(listing_id) if listing_id else None
+    if not listing or listing["seller_id"] != user_id:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+    if listing["status"] == "deleted":
+        return _error("Объявление удалено — правка невозможна.", status=409, code="deleted")
+
+    title, title_error = valid_title(body.get("title"))
+    if title_error:
+        return _error(title_error)
+    price, price_error = parse_price(body.get("price"))
+    if price_error:
+        return _error(price_error)
+    description, _note = valid_description(body.get("description"))
+    contact, contact_error = valid_contact(body.get("contact"))
+    if contact_error:
+        return _error(contact_error)
+    category_id = _int(body.get("category_id")) or listing.get("category_id")
+    if not category_id or not get_category(category_id):
+        return _error("Выберите категорию.")
+
+    update_listing_field(listing_id, "title", title)
+    update_listing_field(listing_id, "price", price)
+    update_listing_field(listing_id, "description", description)
+    update_listing_field(listing_id, "contact_info", contact)
+    update_listing_field(listing_id, "category_id", category_id)
+
+    photos = body.get("photos")
+    if isinstance(photos, list):
+        payloads = [p for p in photos if isinstance(p, dict) and p.get("token")]
+        if len(payloads) > MAX_PHOTOS:
+            return _error(f"Фото может быть не больше {MAX_PHOTOS}.")
+        replace_listing_photos(listing_id, payloads)
+
+    was_published = bool(get_listing_post_targets(listing_id))
+    try:
+        from handlers.seller import _hide_channel_posts, _notify_moderators_about_edit
+
+        api = request.app.get("max_api")
+        if api is not None:
+            await _hide_channel_posts(api, listing_id)
+            if was_published:
+                send_listing_to_moderation(listing_id)
+            await _notify_moderators_about_edit(api, listing_id, title)
+    except Exception:
+        logger.exception("Не удалось отправить правку %s на повторную модерацию", listing_id)
+
+    log_action(user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
+                     details="мини-приложение")
+    return _json({"ok": True, "listing_id": listing_id, "remoderated": was_published})
+
+
+@api_view
+async def handle_repeat(request: web.Request) -> web.Response:
+    """«Подать заново»: копия проданного или отклонённого объявления."""
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+    if is_user_blocked(user_id):
+        return _error("Подача объявлений заблокирована администратором.", status=403,
+                      code="blocked")
+    if not has_full_consent(user_id, LEGAL_VERSION):
+        return _error("Нужно согласие на обработку данных и принятие оферты.",
+                      status=403, code="consent_required")
+    if not can_create_listing(user_id):
+        return _error("Достигнут лимит активных объявлений. Удалите одно из них.",
+                      status=409, code="limit")
+
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+    listing_id = _int(body.get("listing_id"))
+    listing = get_listing(listing_id) if listing_id else None
+    if not listing or listing["seller_id"] != user_id:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+    if listing["status"] not in REPEATABLE_STATUSES:
+        return _error("Заново можно подать только проданное или отклонённое объявление.",
+                      status=409, code="status")
+
+    channel_ids = get_listing_channel_ids(listing_id)
+    if not channel_ids:
+        return _error("У объявления нет городов — подайте новое.", status=409, code="cities")
+
+    new_id = create_listing(
+        seller_id=user_id,
+        category_id=listing.get("category_id"),
+        title=listing["title"],
+        description=listing.get("description"),
+        price=listing.get("price"),
+        contact_info=listing.get("contact_info") or "",
+        contact_shared=bool(listing.get("contact_shared")),
+    )
+    if not new_id:
+        return _error("Не удалось сохранить объявление. Попробуйте ещё раз.", status=500,
+                      code="save")
+    for channel_id in channel_ids:
+        attach_listing_to_channel(new_id, channel_id)
+    for index, payload in enumerate(get_listing_photos(listing_id)):
+        add_listing_photo(new_id, payload, index)
+
+    log_action(user_id, audit.ACTION_LISTING_CREATED, "listing", new_id,
+                     details=f"повтор объявления {listing_id}")
+    await _notify_staff(request, new_id, listing["title"], listing.get("price"), channel_ids)
+    logger.info("Мини-приложение: объявление %s подано заново (копия %s)",
+                new_id, listing_id)
+    return _json({"ok": True, "listing_id": new_id})
 
 
 @api_view
@@ -373,7 +560,7 @@ async def handle_submit(request: web.Request) -> web.Response:
     for index, payload in enumerate(photo_payloads):
         add_listing_photo(listing_id, payload, index)
 
-    audit.log_action(user_id, audit.ACTION_LISTING_CREATED, "listing", listing_id,
+    log_action(user_id, audit.ACTION_LISTING_CREATED, "listing", listing_id,
                      details="мини-приложение")
     await _notify_staff(request, listing_id, title, price, channel_ids)
     logger.info("Мини-приложение: объявление %s создано пользователем %s", listing_id, user_id)

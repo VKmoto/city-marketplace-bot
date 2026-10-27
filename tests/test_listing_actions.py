@@ -1,4 +1,4 @@
-"""Кнопки поста: «Похожие объявления» (действие) и «Пожаловаться» (ссылка)."""
+"""Кнопки поста: обе ведут в мини-приложение — подача и похожие объявления."""
 import asyncio
 from unittest.mock import AsyncMock
 
@@ -7,7 +7,7 @@ import handlers.buyer as buyer
 from config import ADMIN_USER_ID
 from keyboards import kb_catalog_listing, kb_similar_listings
 from utils import fsm
-from utils.common import extract_phone, listing_post_text, phone_text
+from utils.common import extract_phone, listing_post_text, mini_app_link, phone_text
 from utils.fsm import S
 
 UID = 94001
@@ -51,23 +51,30 @@ def test_all_contacts_stay_in_the_text():
 
 # ==================== Кнопки ====================
 
-def test_post_has_similar_button_and_report_link():
-    kb = admin._listing_post_keyboard(
-        {"listing_id": 5}, "https://max.ru/bot?start=report_5",
-        "https://max.ru/bot?start=similar_5",
-    )
+def test_post_has_submit_and_similar_links():
+    create_link = mini_app_link("bot", "create")
+    similar_link = mini_app_link("bot", "similar_5")
+    kb = admin._listing_post_keyboard({"listing_id": 5}, create_link, similar_link)
     rows = _buttons(kb)
     assert rows[0][0]["type"] == "link", "из канала надёжнее ссылка, а не колбэк"
-    assert rows[0][0]["url"] == "https://max.ru/bot?start=similar_5"
+    assert rows[0][0]["url"] == "https://max.ru/bot?startapp=similar_5"
     assert "Похожие" in rows[0][0]["text"]
     assert rows[1][0]["type"] == "link"
-    assert rows[1][0]["url"] == "https://max.ru/bot?start=report_5"
+    assert rows[1][0]["url"] == "https://max.ru/bot?startapp=create"
+    assert "Подать" in rows[1][0]["text"]
+
+
+def test_deep_link_opens_mini_app():
+    """Кнопка «Подать объявление» должна открывать мини-приложение, а не чат."""
+    assert mini_app_link("bot", "create") == "https://max.ru/bot?startapp=create"
+    assert mini_app_link("bot") == "https://max.ru/bot?startapp"
+    assert mini_app_link("", "create") == ""
 
 
 def test_post_falls_back_to_callbacks_without_links():
     rows = _buttons(admin._listing_post_keyboard({"listing_id": 5}))
     assert rows[0][0]["payload"] == "similar:5"
-    assert rows[1][0]["payload"] == "report:5"
+    assert rows[1][0]["payload"] == "seller_start", "без ссылки — вход в подачу через бота"
 
 
 def test_similar_callback_is_routed_to_buyer():
@@ -75,11 +82,6 @@ def test_similar_callback_is_routed_to_buyer():
 
     prefixes = [p for p, _ in CALLBACK_ROUTES]
     assert "similar:" in prefixes, "иначе нажатие теряется без ответа"
-
-
-def test_post_keeps_report_usable_without_link():
-    rows = _buttons(admin._listing_post_keyboard({"listing_id": 5}))
-    assert rows[1][0]["payload"] == "report:5"
 
 
 def test_no_tel_or_mailto_links_in_keyboards():

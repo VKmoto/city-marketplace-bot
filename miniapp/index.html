@@ -26,6 +26,16 @@
   <main id="views">
     <!-- ПОДАТЬ -->
     <section class="view" id="view-create" hidden>
+      <div class="card card--edit" id="editBanner" hidden>
+        <div class="edit__row">
+          <div>
+            <h2 class="card__title" id="editTitle">Изменяем объявление</h2>
+            <p class="card__text" id="editText">После сохранения объявление снова проверит модератор.</p>
+          </div>
+          <button type="button" class="btn btn--ghost btn--small" id="editCancel">Отменить</button>
+        </div>
+      </div>
+
       <div class="card" id="consentCard" hidden>
         <h2 class="card__title">Подтвердите согласие</h2>
         <p class="card__text">Без этого мы не сможем принять объявление. Документы откроются в браузере.</p>
@@ -50,6 +60,7 @@
           <h2 class="card__title">Где показываем</h2>
           <p class="card__text">Можно выбрать несколько городов — до <span id="citiesLimit">5</span>.</p>
           <div class="chips" id="cityChips"></div>
+          <p class="hint" id="citiesHint" hidden>Города при правке не меняются — если нужно поменять, подайте объявление заново.</p>
         </div>
 
         <div class="card">
@@ -101,6 +112,10 @@
     <!-- КАТАЛОГ -->
     <section class="view" id="view-catalog" hidden>
       <div class="card card--search">
+        <div id="catalogHeader" hidden>
+          <h2 class="card__title" id="catalogTitle">Похожие объявления</h2>
+          <p class="card__text" id="catalogSubtitle"></p>
+        </div>
         <input class="input" id="searchInput" placeholder="Что ищете? Например, диван">
         <div class="chips" id="cityFilter"></div>
       </div>

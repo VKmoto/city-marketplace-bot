@@ -434,14 +434,14 @@ async def offer_new_channel(
 
 
 def _listing_post_keyboard(
-    listing: dict, report_link: str = "", similar_link: str = ""
+    listing: dict, submit_link: str = "", similar_link: str = ""
 ) -> dict:
     """Клавиатура поста в канале (реализация — в `keyboards.kb_listing_post`).
 
     Оставлена как обёртка: публикацией пользуются модератор, админ и оплата, поэтому
     клавиатура переехала в keyboards, а имя сохранено для прежних вызовов.
     """
-    return kb_listing_post(listing, report_link, similar_link)
+    return kb_listing_post(listing, submit_link, similar_link)
 
 
 async def on_callback(callback: dict, api: MaxAPI) -> None:

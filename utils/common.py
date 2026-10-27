@@ -174,6 +174,20 @@ def bot_deep_link(bot_username: str, payload: str = "") -> str:
     return f"{base}?start={payload}" if payload else base
 
 
+def mini_app_link(bot_username: str, payload: str = "") -> str:
+    """Ссылка на мини-приложение бота: https://max.ru/<bot>?startapp=<payload>.
+
+    `startapp` открывает мини-приложение (а не чат), `payload` попадает в
+    `WebApp.initDataUnsafe.start_param`. Допустимые символы — латиница, цифры,
+    `_` и `-`, поэтому параметры кодируем словами: `create`, `similar_12`.
+    """
+    name = safe_username(bot_username)
+    if not name:
+        return ""
+    base = f"https://max.ru/{name}"
+    return f"{base}?startapp={payload}" if payload else f"{base}?startapp"
+
+
 def fmt_price(price) -> str:
     """Цена для показа: «2 500 ₽». Разряд разделяем пробелом — цифру видно сразу."""
     if price in (0, None):

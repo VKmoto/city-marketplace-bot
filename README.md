@@ -58,11 +58,14 @@ certs/            # корневые сертификаты НУЦ Минциф�
 | GET | `/moderator-guide` | памятка модератора |
 | GET | `/app`, `/app/`, `/app/{file}` | мини-приложение «Подать объявление» (страница и её файлы) |
 | GET | `/api/miniapp/ping`, `/api/miniapp/dicts` | проверка запуска и справочники (города, категории, лимиты) |
-| GET | `/api/miniapp/catalog` | каталог с поиском: `q`, `city`, `category` |
+| GET | `/api/miniapp/catalog` | каталог с поиском: `q`, `city`, `category`; `similar_to` — «Похожие объявления» |
 | GET | `/api/miniapp/my` | мои объявления со статусами |
+| GET | `/api/miniapp/listing/{id}` | объявление для формы правки (только своё) |
 | POST | `/api/miniapp/photos` | загрузка фото из мини-приложения в MAX |
 | POST | `/api/miniapp/consent` | отметки согласия (ПДн и оферта — по отдельности) |
 | POST | `/api/miniapp/submit` | создание объявления: модерация, города, фото |
+| POST | `/api/miniapp/update` | правка объявления; опубликованное уходит на повторную модерацию |
+| POST | `/api/miniapp/repeat` | «подать заново»: копия проданного или отклонённого |
 | GET | `/` | `bot is alive` — проверка, что контейнер поднялся |
 
 Все `/api/miniapp/*` требуют подписанный `X-Init-Data` от MAX: без него API отвечает
@@ -227,7 +230,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 753 теста
+python -m pytest        # 760 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

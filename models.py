@@ -824,7 +824,7 @@ def update_listing_field(listing_id: int, field: str, value) -> None:
     Имя колонки подставляется в SQL, поэтому разрешён только белый список полей —
     иначе сюда можно было бы протащить произвольный SQL.
     """
-    allowed = ("title", "price", "description", "contact_info")
+    allowed = ("title", "price", "description", "contact_info", "category_id")
     if field not in allowed:
         raise ValueError(f"Недопустимое поле объявления: {field}")
     with db_cursor() as cur:
@@ -1672,6 +1672,25 @@ def mark_listing_reports_reviewed(listing_id: int, reviewer_id: int) -> int:
             (reviewer_id, listing_id),
         )
         return cur.rowcount
+
+
+def replace_listing_photos(listing_id: int, payloads: list) -> None:
+    """Заменяет все фото объявления присланным набором (правка из мини-приложения).
+
+    Порядок сохраняется: первый элемент — обложка.
+    """
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM listing_photos WHERE listing_id = %s", (listing_id,))
+        for index, payload in enumerate(payloads or []):
+            value = (
+                json.dumps(payload, ensure_ascii=False)
+                if isinstance(payload, dict) else str(payload)
+            )
+            cur.execute(
+                "INSERT INTO listing_photos (listing_id, file_id, sort_order) "
+                "VALUES (%s, %s, %s)",
+                (listing_id, value, index),
+            )
 
 
 def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:

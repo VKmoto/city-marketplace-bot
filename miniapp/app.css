@@ -250,6 +250,13 @@ main { position: relative; z-index: 1; padding: 4px var(--pad) 0; }
 .item__title { margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .item__price { margin: 2px 0 0; font-size: 15px; color: #a85672; font-weight: 650; }
 .item__meta { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-3); }
+.item__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.btn--small { padding: 7px 12px; font-size: 13px; border-radius: 12px; }
+.card--edit {
+  border-color: var(--line-strong);
+  background: linear-gradient(135deg, #fdf1f6 0%, #f1ecfb 60%, #eef8f4 100%);
+}
+.edit__row { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
 .badge {
   display: inline-block;
   margin-top: 6px;
