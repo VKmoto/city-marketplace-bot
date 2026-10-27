@@ -128,16 +128,31 @@ _listing_photo_cache: dict[int, tuple[list[str], float]] = {}
 PHOTO_URL_TTL = 600.0  # секунд
 
 
+def _message_body(message) -> dict:
+    """Тело сообщения из ответа MAX в любой из встречающихся обёрток.
+
+    `GET /messages` возвращает элементы, у которых поля (`mid`, `attachments`) лежат
+    либо в `message.body`, либо прямо в `message`, либо в самом элементе. Разбираем
+    все три варианта, иначе ссылки на фото «теряются» на ровном месте.
+    """
+    if not isinstance(message, dict):
+        return {}
+    inner = message.get("message")
+    if isinstance(inner, dict):
+        body = inner.get("body")
+        if isinstance(body, dict):
+            return body
+        return inner
+    body = message.get("body")
+    if isinstance(body, dict):
+        return body
+    return message
+
+
 def _message_image_urls(message) -> list[str]:
     """Ссылки на изображения в порядке вложений одного сообщения."""
     urls: list[str] = []
-    if not isinstance(message, dict):
-        return urls
-    body = message.get("message")
-    body = body.get("body") if isinstance(body, dict) else None
-    if not isinstance(body, dict):
-        body = message.get("body") if isinstance(message.get("body"), dict) else message
-    for attachment in body.get("attachments") or []:
+    for attachment in _message_body(message).get("attachments") or []:
         if not isinstance(attachment, dict):
             continue
         if attachment.get("type") not in ("image", "photo"):
@@ -183,9 +198,8 @@ async def _fresh_photo_urls(api, listing_ids: list[int]) -> dict[int, list[str]]
     urls_by_mid: dict[str, list[str]] = {}
     for message in messages:
         token_to_url.update(published_photo_urls(message))
-        body = message.get("message") if isinstance(message, dict) else None
-        body = body.get("body") if isinstance(body, dict) else None
-        mid = body.get("mid") if isinstance(body, dict) else None
+        body = _message_body(message)
+        mid = body.get("mid")
         if mid:
             urls_by_mid[str(mid)] = _message_image_urls(message)
     logger.info(

@@ -129,3 +129,43 @@ def test_no_api_means_no_lookups(monkeypatch):
     _patch(monkeypatch, {5: [{"token": "t-5"}]}, {5: ["mid-5"]})
 
     assert _run(miniapp_api._fresh_photo_urls(None, [5])) == {}
+
+
+def test_body_style_message_resolves_by_order(monkeypatch):
+    """GET /messages может вернуть тело сообщения без обёртки message.body.
+
+    Именно на этом ломался разбор: mid и вложения лежат прямо в элементе, ссылки
+    находятся, а привязать их к объявлению было нечем.
+    """
+    _patch(monkeypatch, {16: [{"token": "db-token-1"}, {"token": "db-token-2"}]}, {16: ["mid-16"]})
+    api = _FakeApi([
+        {
+            "mid": "mid-16",
+            "attachments": [
+                {"type": "image", "payload": {"token": "other-1", "url": "https://i.oneme.ru/i?r=a"}},
+                {"type": "image", "payload": {"token": "other-2", "url": "https://i.oneme.ru/i?r=b"}},
+                {"type": "inline_keyboard", "payload": {"buttons": []}},
+            ],
+        },
+    ])
+
+    urls = _run(miniapp_api._fresh_photo_urls(api, [16]))
+
+    assert urls == {16: ["https://i.oneme.ru/i?r=a", "https://i.oneme.ru/i?r=b"]}
+
+
+def test_wrapped_style_message_resolves_by_token(monkeypatch):
+    """Другая возможная обёртка: message.body — токен должен совпасть."""
+    _patch(monkeypatch, {16: [{"token": "same-token"}]}, {16: ["mid-16"]})
+    api = _FakeApi([
+        {"message": {"body": {
+            "mid": "mid-16",
+            "attachments": [
+                {"type": "image", "payload": {"token": "same-token", "url": "https://i.oneme.ru/i?r=w"}},
+            ],
+        }}},
+    ])
+
+    urls = _run(miniapp_api._fresh_photo_urls(api, [16]))
+
+    assert urls == {16: ["https://i.oneme.ru/i?r=w"]}

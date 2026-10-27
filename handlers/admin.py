@@ -1632,27 +1632,25 @@ async def _photo_diagnostics(user_id: int, api: MaxAPI, msg_id: Optional[str]) -
         lines.append(f"Ответ MAX с ошибкой: {str(result.get('error'))[:200]}")
     lines.append(f"Сообщений от MAX: {len(messages or [])}")
 
+    from handlers.miniapp_api import _message_body, _message_image_urls
+
     urls_by_mid: dict[str, list[str]] = {}
+    if messages:
+        first = messages[0]
+        lines.append(f"Ключи первого сообщения: {sorted(first)[:6] if isinstance(first, dict) else type(first).__name__}")
     for message in messages or []:
         if not isinstance(message, dict):
             continue
-        body = message.get("message")
-        body = body.get("body") if isinstance(body, dict) else None
-        mid = body.get("mid") if isinstance(body, dict) else None
-        urls = []
-        for attachment in (body or {}).get("attachments") or []:
-            if not isinstance(attachment, dict):
-                continue
-            if attachment.get("type") not in ("image", "photo"):
-                continue
-            url = photo_display_url(attachment.get("payload"))
-            if url:
-                urls.append(url)
+        body = _message_body(message)
+        mid = body.get("mid")
+        urls = _message_image_urls(message)
         if mid:
             urls_by_mid[str(mid)] = urls
         found = published_photo_urls(message)
-        if found:
-            lines.append(f"  {mid}: ссылок по токену {len(found)}")
+        lines.append(
+            f"  mid={mid}: картинок {len(urls)}, "
+            f"по токену {len(found)}, вложений {len(body.get('attachments') or [])}"
+        )
 
     for listing_id in listing_ids[:3]:
         photos = get_listing_photos(listing_id)

@@ -124,6 +124,8 @@ def published_photo_urls(resp) -> dict[str, str]:
     message = resp.get("message")
     body = message.get("body") if isinstance(message, dict) else None
     if not isinstance(body, dict):
+        body = message if isinstance(message, dict) else None
+    if not isinstance(body, dict):
         body = resp.get("body") if isinstance(resp.get("body"), dict) else resp
     for att in body.get("attachments") or []:
         if not isinstance(att, dict) or att.get("type") not in ("image", "photo"):
