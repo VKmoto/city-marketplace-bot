@@ -500,9 +500,22 @@
   }
 
   // === Каталог ===
+  function catalogQuery() {
+    return $("searchInput").value.trim();
+  }
+
+  function setCatalogStatus(text) {
+    var el = $("catalogStatus");
+    if (!el) return;
+    el.textContent = text || "";
+    el.hidden = !text;
+  }
+
   function loadCatalog() {
-    var query = $("searchInput").value.trim();
+    var query = catalogQuery();
     var list = $("catalogList");
+    renderCatalogCategories();
+    setCatalogStatus(query ? "Ищем…" : "");
     list.innerHTML = '<p class="hint">Ищем…</p>';
     var params = new URLSearchParams();
     if (state.similarMode && state.similarId) {
@@ -520,6 +533,13 @@
         if (header) {
           $("catalogTitle").textContent = header.title || "";
           $("catalogSubtitle").textContent = header.subtitle || "";
+        }
+        if (query) {
+          setCatalogStatus(
+            data.items.length
+              ? "Найдено: " + data.items.length
+              : "Ничего не нашлось — попробуйте другие слова"
+          );
         }
         if (!data.items.length) {
           list.innerHTML = '<p class="empty">Пока ничего не нашлось.</p>';
@@ -578,8 +598,9 @@
     var wrap = $("catalogCategories");
     var nav = $("catalogNav");
     var hint = $("catalogHint");
-    nav.hidden = state.similarMode;
-    if (state.similarMode) return;
+    var searching = !!catalogQuery();
+    nav.hidden = state.similarMode || searching;
+    if (state.similarMode || searching) return;
 
     var path = state.catalogPath.slice();
     var current = path.length ? catalogNode(path) : null;

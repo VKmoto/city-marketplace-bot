@@ -108,35 +108,3 @@ def test_keyboard_has_no_report_button():
     labels = [b["text"] for row in kb["payload"]["buttons"] for b in row]
     assert not any("Пожаловаться" in label for label in labels)
     assert any("Подать объявление" in label for label in labels)
-
-
-def test_refresh_saves_photo_urls_from_updated_message(monkeypatch):
-    """После правки поста MAX присылает ссылки на фото — ими пользуется каталог."""
-    posts = [{"listing_id": 5, "channel_id": -100, "message_id": "mid-1"}]
-    _patch(monkeypatch, posts)
-    saved = []
-    monkeypatch.setattr(
-        publishing, "set_listing_photo_urls",
-        lambda lid, mapping: saved.append((lid, mapping)),
-    )
-    api = _Api(photo_url="https://i.oneme.ru/i?r=abc")
-
-    _run(publishing.refresh_post_buttons(api, apply=True))
-
-    assert saved == [(5, {"photo-1": "https://i.oneme.ru/i?r=abc"})]
-
-
-def test_refresh_keeps_working_without_photo_urls(monkeypatch):
-    posts = [{"listing_id": 5, "channel_id": -100, "message_id": "mid-1"}]
-    _patch(monkeypatch, posts)
-    saved = []
-    monkeypatch.setattr(
-        publishing, "set_listing_photo_urls",
-        lambda lid, mapping: saved.append((lid, mapping)),
-    )
-    api = _Api(photo_url="")
-
-    report = _run(publishing.refresh_post_buttons(api, apply=True))
-
-    assert report["updated"] == 1
-    assert saved == [], "без ссылок в ответе ничего не сохраняем"

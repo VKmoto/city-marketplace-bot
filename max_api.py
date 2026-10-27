@@ -316,6 +316,27 @@ class MaxAPI:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
+    async def get_messages(self, message_ids) -> list[dict]:
+        """Сообщения по их mid: нужны свежие ссылки на фото.
+
+        MAX предупреждает, что ссылка на изображение живёт ограниченное время
+        (в ответе бывает поле `expires`), поэтому держать её в базе бессмысленно —
+        запрашиваем актуальную перед показом в мини-приложении.
+        """
+        ids = [str(mid) for mid in (message_ids or []) if mid]
+        if not ids:
+            return []
+        result = await self._request(
+            "GET", "/messages", params={"message_ids": ",".join(ids)}
+        )
+        if "error" in result:
+            logger.warning("get_messages failed: %s", result.get("error"))
+            return []
+        messages = result.get("messages")
+        if not isinstance(messages, list):
+            return []
+        return [item for item in messages if isinstance(item, dict)]
+
     async def update_message_result(
         self, message_id, text, attachments=None, format: Optional[str] = None
     ) -> dict:

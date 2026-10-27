@@ -11,7 +11,6 @@ from typing import Optional
 from keyboards import kb_listing_post
 from max_api import MaxAPI
 from models import (
-    set_listing_photo_urls,
     approve_listing_in_channel,
     get_listing,
     get_listing_photos,
@@ -26,7 +25,6 @@ from utils.common import (
     listing_post,
     mini_app_link,
     photos_to_attachments,
-    published_photo_urls,
 )
 
 logger = logging.getLogger("bot.publish")
@@ -87,14 +85,6 @@ async def publish_listing_to_channel(
     if channel_msg_id:
         set_listing_message_id(listing_id, channel_id, channel_msg_id)
 
-    # В ответе MAX приходят настоящие ссылки на картинки — сохраняем их, чтобы
-    # каталог мини-приложения показывал фото, а не серую заглушку.
-    try:
-        saved = set_listing_photo_urls(listing_id, published_photo_urls(resp))
-        if saved:
-            logger.info("Ссылки на фото объявления %s сохранены: %s", listing_id, saved)
-    except Exception:
-        logger.exception("Не удалось сохранить ссылки на фото объявления %s", listing_id)
 
     approve_listing_in_channel(listing_id, channel_id, moderator_id or 0)
     log_action(moderator_id, audit.ACTION_APPROVE, "listing", listing_id, channel_id)
@@ -147,15 +137,6 @@ async def refresh_post_buttons(
         )
         if updated_message:
             report["updated"] += 1
-            try:
-                urls = published_photo_urls(updated_message)
-                if urls:
-                    set_listing_photo_urls(listing["listing_id"], urls)
-            except Exception:
-                logger.exception(
-                    "Не удалось обновить ссылки на фото объявления %s",
-                    listing["listing_id"],
-                )
         else:
             report["failed"] += 1
             report["errors"].append(

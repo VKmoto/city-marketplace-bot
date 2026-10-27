@@ -6,6 +6,7 @@ HTTP-слой: валидация, проверка согласия и пере
 бот, чтобы модерация и публикация оставались едиными.
 """
 import logging
+import time
 from functools import wraps
 from pathlib import Path
 from typing import Optional
@@ -24,6 +25,7 @@ from models import (
     get_listing,
     get_listing_cities,
     get_listing_channel_ids,
+    get_listing_mids,
     get_listing_photos,
     get_listing_post_targets,
     get_root_categories,
@@ -39,7 +41,7 @@ from models import (
     upsert_user,
 )
 from utils import audit, miniapp, notify
-from utils.common import fmt_price, photo_display_url
+from utils.common import fmt_price, photo_display_url, photo_token, published_photo_urls
 from utils.search_parser import parse_search_query
 from utils.validation import (
     DESCRIPTION_MAX,
@@ -118,6 +120,74 @@ def _remember_user(user_id: int) -> None:
         upsert_user(user_id, None)
     except Exception:
         logger.exception("Не удалось обновить пользователя %s из мини-приложения", user_id)
+
+
+# Ссылки на изображения в MAX временные, поэтому их нельзя хранить в базе:
+# запрашиваем актуальные у API и держим недолго в памяти.
+_photo_url_cache: dict[str, tuple[str, float]] = {}
+PHOTO_URL_TTL = 600.0  # секунд
+
+
+async def _fresh_photo_urls(api, listing_ids: list[int]) -> dict[int, list[str]]:
+    """Свежие ссылки на фото по объявлениям: {listing_id: [url, url, ...]}.
+
+    Порядок ссылок совпадает с порядком сохранённых фото. Если ссылку получить не
+    удалось (объявление ещё не опубликовано, MAX не ответил), объявление просто
+    останется без фото — мини-приложение покажет заглушку.
+    """
+    if not listing_ids or api is None:
+        return {}
+    now = time.monotonic()
+    photos_by_listing = {lid: get_listing_photos(lid) for lid in listing_ids}
+    tokens = {
+        _payload_token(payload)
+        for photos in photos_by_listing.values()
+        for payload in photos
+    }
+    tokens.discard("")
+
+    # В сеть идём только за теми ссылками, которых нет в кэше
+    need_lookup = [
+        token for token in tokens
+        if not (_photo_url_cache.get(token) and _photo_url_cache[token][1] > now)
+    ]
+    if need_lookup:
+        mids: list[str] = []
+        for mids_list in get_listing_mids(listing_ids).values():
+            mids.extend(mids_list)
+        if mids:
+            try:
+                messages = await api.get_messages(sorted(set(mids)))
+            except Exception:
+                logger.exception("Не удалось получить сообщения для ссылок на фото")
+                messages = []
+            token_to_url: dict[str, str] = {}
+            for message in messages:
+                token_to_url.update(published_photo_urls(message))
+            for token in need_lookup:
+                url = token_to_url.get(token)
+                if url:
+                    _photo_url_cache[token] = (url, now + PHOTO_URL_TTL)
+
+    result: dict[int, list[str]] = {}
+    for listing_id, photos in photos_by_listing.items():
+        urls: list[str] = []
+        for payload in photos:
+            token = _payload_token(payload)
+            cached = _photo_url_cache.get(token) if token else None
+            urls.append(cached[0] if cached and cached[1] > now else "")
+        result[listing_id] = urls
+    return result
+
+
+def _payload_token(payload) -> str:
+    """Токен изображения из сохранённого payload (плоский или вложенный)."""
+    token = photo_token(payload)
+    if isinstance(token, dict):
+        value = token.get("token")
+        if isinstance(value, str) and value:
+            return value
+    return ""
 
 
 def _photo_url(payload) -> Optional[str]:
@@ -261,10 +331,12 @@ async def handle_catalog(request: web.Request) -> web.Response:
                 limit=CATALOG_PAGE, category_ids=category_ids,
             )
 
-    cities_map = get_listing_cities([row["listing_id"] for row in rows])
+    listing_ids = [row["listing_id"] for row in rows]
+    cities_map = get_listing_cities(listing_ids)
+    photo_map = await _fresh_photo_urls(request.app.get("max_api"), listing_ids)
     items = []
     for row in rows:
-        photos = get_listing_photos(row["listing_id"])
+        urls = photo_map.get(row["listing_id"], [])
         items.append({
             "id": row["listing_id"],
             "title": row["title"],
@@ -272,7 +344,7 @@ async def handle_catalog(request: web.Request) -> web.Response:
             "price_text": fmt_price(row.get("price")),
             "description": (row.get("description") or "")[:200],
             "cities": cities_map.get(row["listing_id"], []),
-            "photo": _photo_url(photos[0]) if photos else None,
+            "photo": next((url for url in urls if url), None),
             "promoted": bool(row.get("is_promoted")),
         })
     return _json({
@@ -346,6 +418,8 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
         return _error("Объявление не найдено.", status=404, code="not_found")
 
     photos = get_listing_photos(listing_id)
+    fresh = await _fresh_photo_urls(request.app.get("max_api"), [listing_id])
+    urls = fresh.get(listing_id, [])
     cities = get_listing_cities([listing_id]).get(listing_id, [])
     return _json({
         "listing": {
@@ -364,7 +438,8 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
         "cities": cities,
         "city_ids": channel_ids,
         "photos": [
-            {"payload": payload, "url": _photo_url(payload)} for payload in photos
+            {"payload": payload, "url": urls[index] if index < len(urls) else ""}
+            for index, payload in enumerate(photos)
         ],
         "is_owner": is_owner,
         "can_edit": is_owner,

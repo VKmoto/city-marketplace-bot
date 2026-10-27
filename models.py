@@ -619,40 +619,6 @@ def add_listing_photo(listing_id: int, payload, sort_order: int) -> None:
         )
 
 
-def set_listing_photo_urls(listing_id: int, token_to_url: dict) -> int:
-    """Проставляет ссылки на фото, пришедшие в ответе MAX после публикации.
-
-    Возвращает число обновлённых фото. Токен остаётся главным ключом: он нужен для
-    повторной отправки, ссылка — только для показа в мини-приложении.
-    """
-    if not token_to_url:
-        return 0
-    photos = get_listing_photos(listing_id)
-    changed = 0
-    updated: list[dict] = []
-    for payload in photos:
-        item = dict(payload) if isinstance(payload, dict) else payload
-        token = None
-        if isinstance(item, dict):
-            token = item.get("token")
-            if not isinstance(token, str) or not token:
-                photos_map = item.get("photos")
-                if isinstance(photos_map, dict):
-                    for value in photos_map.values():
-                        inner = value.get("token") if isinstance(value, dict) else None
-                        if isinstance(inner, str) and inner:
-                            token = inner
-                            break
-        url = token_to_url.get(token) if isinstance(token, str) else None
-        if url and isinstance(item, dict) and item.get("url") != url:
-            item["url"] = url
-            changed += 1
-        updated.append(item)
-    if changed:
-        replace_listing_photos(listing_id, updated)
-    return changed
-
-
 def get_listing_photos(listing_id: int) -> list:
     """Возвращает список payload'ов (строки-токены или словари)."""
     with db_cursor() as cur:
@@ -897,6 +863,29 @@ def get_published_posts(limit: int = 1000) -> list[dict]:
             (limit,),
         )
         return cur.fetchall()
+
+
+def get_listing_mids(listing_ids: list[int]) -> dict:
+    """id опубликованных постов по объявлениям: {listing_id: [mid, ...]}.
+
+    Нужно мини-приложению, чтобы запросить у MAX актуальные ссылки на фотографии:
+    они временные, поэтому берутся из сообщений каждый раз заново.
+    """
+    if not listing_ids:
+        return {}
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT listing_id, message_id
+            FROM listing_channels
+            WHERE listing_id = ANY(%s) AND message_id IS NOT NULL
+            """,
+            (list(listing_ids),),
+        )
+        result: dict = {}
+        for row in cur.fetchall():
+            result.setdefault(row["listing_id"], []).append(row["message_id"])
+        return result
 
 
 def get_listing_post_targets(listing_id: int) -> list[dict]:
