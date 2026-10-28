@@ -69,7 +69,29 @@ def test_page_escapes_the_username():
     assert "<script>" not in html
 
 
-def test_success_page_without_username_says_so():
+def test_notification_path_answers_a_browser_check():
+    """Открыли адрес уведомлений в браузере — видно, что он верный."""
+    from types import SimpleNamespace
+
+    response = _run(bot.handle_payment_probe(
+        SimpleNamespace(match_info={"provider": "yookassa"})
+    ))
+
+    assert "Адрес уведомлений верный" in response.text
+    assert "/payments/yookassa" in response.text
+
+
+def test_post_to_root_warns_about_misconfiguration(caplog):
+    """Уведомление на корень домена не должно проходить молча."""
+    import logging
+    from types import SimpleNamespace
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        response = _run(bot.handle_root_post(SimpleNamespace(path="/")))
+
+    assert response.status == 404
+    assert any("без /payments/yookassa" in record.message for record in caplog.records)
+
     api = AsyncMock()
     api.get_username.return_value = ""
 

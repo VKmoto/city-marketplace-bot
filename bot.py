@@ -77,6 +77,42 @@ async def handle_webhook(request: web.Request) -> web.Response:
     return web.Response(status=200, text="ok")
 
 
+async def handle_root_post(request: web.Request) -> web.Response:
+    """В корень домена что-то постучалось — обычно это платёжные уведомления.
+
+    Так выглядит ошибка настройки: в кабинете указан домен без `/payments/<провайдер>`.
+    `/` отвечает «bot is alive», сервис считает уведомление доставленным, а платёж
+    остаётся неподтверждённым. Молчать об этом нельзя — пишем предупреждение.
+    """
+    logger.warning(
+        "POST на корень домена %s: похоже, адрес уведомлений платёжного сервиса указан "
+        "без /payments/yookassa", request.path
+    )
+    return web.Response(
+        status=404,
+        text="Денежные уведомления принимаются на /payments/yookassa, а не на корень.",
+        content_type="text/plain",
+    )
+
+
+async def handle_payment_probe(request: web.Request) -> web.Response:
+    """Проверка адреса уведомлений: сюда можно зайти браузером.
+
+    Самая дорогая ошибка настройки — указать в кабинете корень домена: `/` отвечает
+    «bot is alive», и уведомления выглядят как доставленные, но платежи не
+    подтверждаются. Эта ручка отвечает текстом, по которому видно, что адрес верный.
+    """
+    provider = request.match_info.get("provider", "")
+    hint = (
+        "Адрес уведомлений верный.\n\n"
+        f"ЮKassa присылает сюда POST на /payments/{provider} — открывать этот адрес в "
+        "браузере нужно только для проверки.\n"
+        "Если в кабинете указан просто домен без /payments/yookassa — платежи не "
+        "подтверждаются, хотя деньги списываются."
+    )
+    return web.Response(text=hint, content_type="text/plain")
+
+
 async def handle_payment_notification(request: web.Request) -> web.Response:
     """HTTP-уведомление платёжного провайдера (ЮMoney / ЮKassa).
 
@@ -595,7 +631,8 @@ async def _log_payment_setup() -> None:
     else:
         logger.warning("ЮKassa: реквизиты заданы, но /v3/me не ответила — проверьте ключи")
     logger.info(
-        "HTTP-уведомления ЮKassa должны быть настроены на %s",
+        "HTTP-уведомления ЮKassa должны быть настроены на %s "
+        "(не на корень домена — иначе платежи не подтверждаются)",
         payments.yookassa_notification_url(),
     )
     logger.info("После оплаты человек вернётся на %s", PAYMENT_RETURN_URL)
@@ -1122,6 +1159,8 @@ def create_app() -> web.Application:
     app = web.Application(client_max_size=12 * 1024 * 1024)
     app.router.add_post("/webhook", handle_webhook)
     app.router.add_post("/payments/{provider}", handle_payment_notification)
+    app.router.add_get("/payments/{provider}", handle_payment_probe)
+    app.router.add_post("/", handle_root_post)
     app.router.add_get("/pay/{result}", handle_pay_result)
     app.router.add_get("/legal", handle_legal_doc)
     app.router.add_get("/legal/", handle_legal_doc)
