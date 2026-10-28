@@ -2076,7 +2076,10 @@ def get_channel_pin(channel_id: int) -> Optional[dict]:
     """Действующий закреп канала (None — места нет или срок истёк)."""
     with db_cursor() as cur:
         cur.execute(
-            "SELECT * FROM channel_pins WHERE channel_id = %s AND until > NOW()",
+            """
+            SELECT *, pinned_until AS until FROM channel_pins
+            WHERE channel_id = %s AND pinned_until > NOW()
+            """,
             (channel_id,),
         )
         return cur.fetchone()
@@ -2092,13 +2095,13 @@ def take_channel_pin(
     """
     with db_cursor() as cur:
         cur.execute(
-            "DELETE FROM channel_pins WHERE channel_id = %s AND until <= NOW()",
+            "DELETE FROM channel_pins WHERE channel_id = %s AND pinned_until <= NOW()",
             (channel_id,),
         )
         cur.execute(
             """
             INSERT INTO channel_pins (channel_id, listing_id, message_id, header_mid,
-                                      until, created_at)
+                                      pinned_until, created_at)
             VALUES (%s, %s, %s, %s, NOW() + make_interval(days => %s), NOW())
             ON CONFLICT (channel_id) DO NOTHING
             RETURNING channel_id
@@ -2112,7 +2115,10 @@ def get_expired_pins(limit: int = 20) -> list[dict]:
     """Закрепы, у которых истёк срок — их надо снять и вернуть шапку."""
     with db_cursor() as cur:
         cur.execute(
-            "SELECT * FROM channel_pins WHERE until <= NOW() ORDER BY until LIMIT %s",
+            """
+            SELECT *, pinned_until AS until FROM channel_pins
+            WHERE pinned_until <= NOW() ORDER BY pinned_until LIMIT %s
+            """,
             (limit,),
         )
         return cur.fetchall()
@@ -2130,9 +2136,9 @@ def get_pins_for_listings(listing_ids: list[int]) -> dict[int, dict]:
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT listing_id, channel_id, until FROM channel_pins
-            WHERE listing_id = ANY(%s) AND until > NOW()
-            ORDER BY until DESC
+            SELECT listing_id, channel_id, pinned_until AS until FROM channel_pins
+            WHERE listing_id = ANY(%s) AND pinned_until > NOW()
+            ORDER BY pinned_until DESC
             """,
             (list(listing_ids),),
         )

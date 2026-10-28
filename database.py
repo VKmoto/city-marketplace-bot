@@ -260,16 +260,17 @@ CREATE INDEX IF NOT EXISTS idx_miniapp_attempts_expires ON miniapp_attempts(expi
 
 -- Платный закреп объявления в канале города. Место в шапке одно, поэтому строка
 -- на канал: channel_id — первичный ключ. header_mid помнит нашу шапку, чтобы
--- вернуть её после окончания срока.
+-- вернуть её после окончания срока. Колонка называется pinned_until, а не until:
+-- «until» — служебное слово в SQL, лишний риск при разборе запроса.
 CREATE TABLE IF NOT EXISTS channel_pins (
     channel_id BIGINT PRIMARY KEY,
     listing_id INT NOT NULL,
     message_id TEXT,
     header_mid TEXT,
-    until TIMESTAMP NOT NULL,
+    pinned_until TIMESTAMP NOT NULL,
     created_at TIMESTAMP DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_channel_pins_until ON channel_pins(until);
+CREATE INDEX IF NOT EXISTS idx_channel_pins_until ON channel_pins(pinned_until);
 CREATE INDEX IF NOT EXISTS idx_channel_pins_listing ON channel_pins(listing_id);
 
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);

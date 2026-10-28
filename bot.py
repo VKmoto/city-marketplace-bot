@@ -6,7 +6,9 @@
 отвечает MAX сразу и не блокируется запросами к БД.
 """
 import asyncio
+import faulthandler
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -499,6 +501,17 @@ async def dispatch_update(update: dict, api: MaxAPI) -> None:
 
 
 async def on_startup(app: web.Application) -> None:
+    try:
+        await _startup_steps(app)
+    except Exception:
+        # Без этого падение старта уходило в stderr, которого в панели Amvera
+        # может не быть: снаружи это выглядело как «приложение не запускается,
+        # в логах пусто». Теперь причина видна там же, где остальные логи.
+        logger.exception("СТАРТ НЕ УДАЛСЯ — приложение не поднимется")
+        raise
+
+
+async def _startup_steps(app: web.Application) -> None:
     logger.info("Старт приложения, версия %s...", APP_VERSION)
     init_db()
     # Видно сразу: Redis или резервное хранение в памяти (бот работает и без Redis)
@@ -1129,7 +1142,47 @@ def create_app() -> web.Application:
     return app
 
 
+def _setup_logging() -> None:
+    """Логи — в stdout: в панели Amvera показывается именно он.
+
+    `basicConfig` по умолчанию пишет в stderr, и снаружи это выглядело как
+    «приложение не запускается, в логах пусто»: виден был только баннер aiohttp
+    (он печатается в stdout), а наши записи — нет.
+    """
+    handler = logging.StreamHandler(stream=sys.stdout)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%d.%m %H:%M:%S")
+    )
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    # Доступ к каждой странице не нужен: он забивает лог и прячет ошибки
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+
+
+def _log_uncaught(exc_type, exc, tb) -> None:
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc, tb)
+        return
+    logger.critical("Необработанная ошибка", exc_info=(exc_type, exc, tb))
+
+
+def _log_thread_uncaught(args) -> None:
+    """Падение фонового потока раньше уходило в stderr и терялось."""
+    name = getattr(getattr(args, "thread", None), "name", "?")
+    logger.critical(
+        "Необработанная ошибка в потоке %s", name,
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+    )
+
+
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    _setup_logging()
+    faulthandler.enable()
+    sys.excepthook = _log_uncaught
+    threading.excepthook = _log_thread_uncaught
+    # Первая строка в stdout: если её не видно, значит контейнер не дошёл до запуска
+    print(f"bot: запуск, порт {PORT}, версия {APP_VERSION}", flush=True)
     app = create_app()
     web.run_app(app, host="0.0.0.0", port=PORT)
