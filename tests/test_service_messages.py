@@ -97,16 +97,36 @@ def test_service_message_ids_are_remembered_and_popped(fake_redis):
     assert fsm.pop_service_msgs(ADMIN_USER_ID) == [], "список очищается после чтения"
 
 
-def test_send_service_attaches_ok_button_and_remembers(fake_redis):
+def test_send_service_without_keyboard_is_a_plain_notice(fake_redis):
+    """Без клавиатуры — обычная эфемерная плашка: кнопки «ОК» больше нет.
+
+    Так устроены информационные сообщения (оплата, телефоны): лишнее нажатие не
+    нужно, а если обработчик «ОК» не сработает, плашка останется навсегда.
+    """
     fsm.clear(ADMIN_USER_ID)
     api = _api("svc-9")
 
     assert _run(notify.send_service(api, ADMIN_USER_ID, "Сводка")) is True
 
+    assert "attachments" not in api.send_message.await_args.kwargs, (
+        "плашка без кнопок исчезает при следующем действии"
+    )
+    assert fsm.pop_service_msgs(ADMIN_USER_ID) == ["svc-9"]
+
+
+def test_send_service_keeps_explicit_buttons(fake_redis):
+    """Кнопки передаются только там, где у плашки есть действие."""
+    from keyboards import kb_dismiss
+
+    fsm.clear(ADMIN_USER_ID)
+    api = _api("svc-10")
+
+    _run(notify.send_service(api, ADMIN_USER_ID, "Сводка", keyboard=kb_dismiss()))
+
     kb = api.send_message.await_args.kwargs["attachments"][0]
     payloads = [b["payload"] for row in kb["payload"]["buttons"] for b in row]
     assert payloads == ["dismiss"]
-    assert fsm.pop_service_msgs(ADMIN_USER_ID) == ["svc-9"]
+    assert fsm.pop_service_msgs(ADMIN_USER_ID) == ["svc-10"]
 
 
 def test_send_service_reports_failure(fake_redis):
