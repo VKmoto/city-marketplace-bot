@@ -886,16 +886,19 @@ def test_consent_is_the_first_screen():
 
     assert status == 200
     assert 'id="view-consent"' in html, "отдельный экран согласия"
-    # Ссылка обычная: MAX Bridge openLink с относительным адресом не срабатывал,
-    # а обычный переход работает в любом WebView
+    # Ссылка настоящая (работает даже без JS), а клик перехватывается, чтобы
+    # открыть документы в системном браузере через WebApp.openLink
     assert 'href="/legal"' in html, "ссылка на документы ведёт на страницу со списком"
-    assert "data-legal" not in html, "перехват клика больше не нужен"
+    assert "data-external" in html
 
     root = pathlib.Path(__file__).resolve().parent.parent
     script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
     assert 'if (!state.consent)' in script, "дальше первого экрана не идём"
     assert '$("tabbar").hidden' in script, "вкладки прячем до согласия"
     assert 'state.view === "consent"' in script
+    assert "bridge.openLink" in script, "документы открываются в системном браузере"
+    assert "absoluteUrl" in script, "бриджу нужен абсолютный адрес"
+    assert "visibilitychange" in script, "если бридж не сработал — переходим сами"
 
 
 # ==================== Удаление объявления и телефон в карточке ====================

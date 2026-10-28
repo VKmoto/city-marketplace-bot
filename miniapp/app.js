@@ -95,11 +95,43 @@
     return match ? match[1] : "";
   }
 
-  // === Диалог подтверждения ===
-  // Ссылки на документы — обычные <a href="/legal">: внутри MAX Bridge openLink
-  // с относительным адресом молча ничего не делает, а обычный переход работает
-  // в любом WebView. Поэтому перехват клика для них убран совсем.
+  // === Внешние ссылки (документы) ===
+  // MAX Bridge умеет открывать ссылки в системном браузере: WebApp.openLink(url).
+  // Ему нужен абсолютный адрес — с относительным вызов молча ничего не делает.
+  // Если бридж не сработал, через мгновение открываем сами в этом же окне: лучше
+  // замена экрана, чем «нажал — ничего не произошло».
 
+  function absoluteUrl(path) {
+    if (!path) return "";
+    if (path.indexOf("http://") === 0 || path.indexOf("https://") === 0) return path;
+    return window.location.origin + path;
+  }
+
+  function openExternal(path) {
+    var url = absoluteUrl(path);
+    var leftApp = false;
+
+    function onHide() { leftApp = true; }
+
+    function fallback() {
+      document.removeEventListener("visibilitychange", onHide);
+      if (!leftApp) window.location.href = url;
+    }
+
+    if (bridge && typeof bridge.openLink === "function") {
+      try {
+        // Когда открывается системный браузер, вкладка уходит в фон: это и есть
+        // признак, что всё получилось. Если остались видимыми — открываем сами.
+        document.addEventListener("visibilitychange", onHide);
+        bridge.openLink(url);
+        setTimeout(fallback, 900);
+        return;
+      } catch (e) {
+        document.removeEventListener("visibilitychange", onHide);
+      }
+    }
+    window.location.href = url;
+  }
   function showConfirm(text, yesLabel, onYes) {
     $("dialogText").textContent = text;
     $("dialogYes").textContent = yesLabel || "Да";
@@ -1171,6 +1203,14 @@
       if (typeof action === "function") action();
     });
     $("dialogNo").addEventListener("click", closeDialog);
+    Array.prototype.forEach.call(document.querySelectorAll("[data-external]"), function (link) {
+      link.addEventListener("click", function (event) {
+        // Свой обработчик: preventDefault, чтобы не открыть дважды — сначала
+        // пробуем системный браузер, потом (если не вышло) переходим сами.
+        event.preventDefault();
+        openExternal(link.getAttribute("href"));
+      });
+    });
     $("detailBack").addEventListener("click", function () { showView("catalog"); });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
