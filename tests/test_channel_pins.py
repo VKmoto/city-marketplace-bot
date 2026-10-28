@@ -113,6 +113,9 @@ def test_expired_pin_without_header_publishes_it_again(monkeypatch):
         {"channel_id": -100, "listing_id": 5, "message_id": "m-1", "header_mid": ""},
     ])
     monkeypatch.setattr(models, "drop_channel_pin", lambda cid: None)
+    monkeypatch.setattr(models, "get_channel",
+                        lambda cid: {"channel_id": cid, "header_text": None})
+    monkeypatch.setattr(models, "set_channel_header_mid", lambda cid, mid: None)
 
     api = AsyncMock()
     api.unpin_message.return_value = {"ok": True}

@@ -1527,6 +1527,36 @@ def rename_channel_city(channel_id: int, new_city: str) -> None:
         )
 
 
+def channel_header_text(channel: Optional[dict]) -> str:
+    """Текст шапки канала: свой, если админ его задал, иначе стандартный из кода."""
+    text = (channel or {}).get("header_text")
+    if text and str(text).strip():
+        return str(text)
+    # Импорт внутри функции: max_api тянет config, а models импортируется раньше
+    from max_api import MaxAPI
+
+    return MaxAPI.CHANNEL_HEADER_TEXT
+
+
+def set_channel_header_text(channel_id: int, text: Optional[str]) -> None:
+    """Задаёт свой текст шапки канала. Пустая строка — вернуть стандартный."""
+    value = (text or "").strip() or None
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET header_text = %s WHERE channel_id = %s",
+            (value, channel_id),
+        )
+
+
+def set_channel_header_mid(channel_id: int, header_mid: Optional[str]) -> None:
+    """Запоминает mid опубликованной шапки: по нему её обновляем и возвращаем."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE channels SET header_mid = %s WHERE channel_id = %s",
+            (header_mid or None, channel_id),
+        )
+
+
 def deactivate_channel(channel_id: int) -> None:
     with db_cursor() as cur:
         cur.execute("UPDATE channels SET is_active = FALSE WHERE channel_id = %s", (channel_id,))

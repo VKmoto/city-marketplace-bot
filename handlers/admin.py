@@ -24,7 +24,11 @@ from models import (
     set_channel_link,
     set_channel_owner,
     get_channel,
+    update_channel_title,
     rename_channel_city,
+    channel_header_text,
+    set_channel_header_text,
+    set_channel_header_mid,
     deactivate_channel,
     set_channel_paused,
     assign_moderator,
@@ -284,7 +288,45 @@ async def _render_channels(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     )
 
 
-async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int) -> None:
+async def _apply_channel_header(api: MaxAPI, channel_id: int) -> bool:
+    """Пишет текст шапки в канал: правит закреплённое сообщение или публикует новое.
+
+    false — записать не удалось (бот не админ, канал недоступен). Тогда текст
+    всё равно сохранён и применится при следующем обновлении шапки.
+    """
+    ch = get_channel(channel_id) or {}
+    header_text = channel_header_text(ch)
+    bot_url = ""
+    try:
+        bot_url = bot_deep_link(await api.get_username(), f"ch_{channel_id}")
+    except Exception:
+        logger.exception("Не удалось получить ссылку на бота для шапки %s", channel_id)
+    header_mid = str(ch.get("header_mid") or "")
+    try:
+        if header_mid:
+            resp = await api.update_message(
+                header_mid, header_text, attachments=[kb_channel_header(bot_url)]
+            )
+            return isinstance(resp, dict) and "error" not in resp
+        resp = await api.publish_channel_header(
+            channel_id, kb_channel_header(bot_url), text=header_text
+        )
+        if isinstance(resp, dict) and "error" in resp:
+            return False
+        mid = extract_message_id(resp)
+        if not mid:
+            return False
+        set_channel_header_mid(channel_id, mid)
+        await api.pin_message(channel_id, mid, notify=False)
+        return True
+    except Exception:
+        logger.exception("Не удалось применить текст шапки в канале %s", channel_id)
+        return False
+
+
+async def _render_channel_card(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], channel_id: int, note: str = ""
+) -> None:
     ch = get_channel(channel_id)
     if not ch:
         await _render_channels(user_id, api, msg_id)
@@ -315,6 +357,10 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
         f"{owner_line}\n"
         f"🆔  chat_id: {ch['channel_id']}"
     )
+    header_custom = bool((ch.get("header_text") or "").strip())
+    text += f"\n📝  Шапка: {'свой текст' if header_custom else 'стандартная'}"
+    if note:
+        text += f"\n\n{note}"
     if ch.get("pause_reason"):
         text += f"\n💬  Причина паузы: {ch['pause_reason']}"
     if not ch.get("link"):
@@ -477,7 +523,8 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         fsm.set_state(user_id, S.IDLE)
         if state == S.ADMIN_REJECT_REASON:
             await _show_next_for_moderation(user_id, api, msg_id)
-        elif state in (S.ADMIN_CH_ADD_ID, S.ADMIN_CH_ADD_CITY, S.ADMIN_CH_RENAME, S.ADMIN_CH_OWNER):
+        elif state in (S.ADMIN_CH_ADD_ID, S.ADMIN_CH_ADD_CITY, S.ADMIN_CH_RENAME,
+                       S.ADMIN_CH_HEADER, S.ADMIN_CH_OWNER):
             ch_id = data.get("channel_id")
             if ch_id:
                 await _render_channel_card(user_id, api, msg_id, ch_id)
@@ -570,6 +617,27 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
 
     if payload.startswith("admin_ch_header:"):
         # Кнопка убрана из карточки канала: шапка публикуется при добавлении канала
+        return
+
+    if payload.startswith("admin_ch_header:"):
+        ch_id = _int_tail(payload)
+        if ch_id is None:
+            return
+        ch = get_channel(ch_id) or {}
+        fsm.set_state(user_id, S.ADMIN_CH_HEADER)
+        fsm.update_data(user_id, channel_id=ch_id)
+        current = ch.get("header_text") or ""
+        hint = (
+            "Сейчас стоит твой текст:\n\n" + current
+            if current
+            else "Сейчас стоит стандартный текст."
+        )
+        await edit(
+            msg_id, api,
+            "Пришли новый текст шапки (закреплённого сообщения) одним сообщением.\n"
+            "Пустое сообщение или «-» — вернуть стандартный.\n\n" + hint,
+            kb_back(),
+        )
         return
 
     if payload.startswith("admin_ch_ren:"):
@@ -1807,7 +1875,9 @@ async def on_message(message: dict, api: MaxAPI) -> None:
                 bot_url = bot_deep_link(await api.get_username(), f"ch_{ch_id}")
             except Exception:
                 logger.exception("Не удалось получить ссылку на бота")
-            resp = await api.publish_channel_header(ch_id, kb_channel_header(bot_url))
+            resp = await api.publish_channel_header(
+                ch_id, kb_channel_header(bot_url), text=channel_header_text(get_channel(ch_id))
+            )
             if isinstance(resp, dict) and "error" in resp:
                 await notify.send_warning(
                     api, user_id,
@@ -1818,6 +1888,7 @@ async def on_message(message: dict, api: MaxAPI) -> None:
             else:
                 header_msg_id = extract_message_id(resp)
                 if header_msg_id:
+                    set_channel_header_mid(ch_id, header_msg_id)
                     pin_resp = await api.pin_message(ch_id, header_msg_id, notify=False)
                     pinned = isinstance(pin_resp, dict) and "error" not in pin_resp \
                         and pin_resp.get("success") is not False
@@ -1853,6 +1924,30 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         fsm.set_state(user_id, S.IDLE)
         if ch_id:
             await _render_channel_card(user_id, api, msg_id, ch_id)
+        return
+
+    if state == S.ADMIN_CH_HEADER:
+        ch_id = data.get("channel_id")
+        if not ch_id:
+            fsm.set_state(user_id, S.IDLE)
+            await _render_channels(user_id, api, msg_id)
+            return
+        raw = (text or "").strip()
+        if raw in ("-", "сброс", "стандартный"):
+            raw = ""
+        header_text = clean_text(raw, 1000)
+        if raw and len(header_text) < 5:
+            await edit(msg_id, api, "❌ Слишком короткий текст. Ещё раз (или «-»):",
+                       kb_back())
+            return
+        set_channel_header_text(ch_id, header_text)
+        # Применяем сразу: правим закреплённое сообщение, а не ждём перезапуска
+        applied = await _apply_channel_header(api, ch_id)
+        fsm.set_state(user_id, S.IDLE)
+        note = "" if applied else (
+            "\n\n⚠️ В канал записать не удалось — проверь, что бот админ канала."
+        )
+        await _render_channel_card(user_id, api, msg_id, ch_id, note=note)
         return
 
     if state == S.ADMIN_CH_OWNER:

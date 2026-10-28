@@ -650,7 +650,13 @@ async def _backfill_channel_links(api: MaxAPI) -> None:
     в никуда. Заодно узнаём и запоминаем тип канала (публичный/приватный).
     """
     from keyboards import kb_channel_header
-    from models import get_all_channels_for_admin, set_channel_link, update_channel_title
+    from models import (
+        channel_header_text,
+        get_all_channels_for_admin,
+        set_channel_header_mid,
+        set_channel_link,
+        update_channel_title,
+    )
     from utils.common import bot_deep_link, extract_message_id
 
     try:
@@ -678,19 +684,28 @@ async def _backfill_channel_links(api: MaxAPI) -> None:
             start_url = bot_deep_link(bot_username, f"ch_{channel_id}")
             if not start_url:
                 continue
+            # Шапку ищем по сохранённому mid: свой текст мог быть любым, и по первым
+            # словам её уже не узнать. Старые строки без mid — по стандартному началу.
+            header_mid = str(ch.get("header_mid") or "")
             pinned = await api.get_pinned_message(channel_id)
             message = (pinned or {}).get("message") or {}
             body = message.get("body") or {}
-            mid = str(body.get("mid") or "")
-            # Перерисовываем только свою шапку, а не закреплённый пост объявления
-            if not mid or not str(body.get("text") or "").startswith("Добро пожаловать"):
+            mid = header_mid or str(body.get("mid") or "")
+            is_ours = bool(header_mid) or str(body.get("text") or "").startswith(
+                "Добро пожаловать"
+            )
+            if not mid or not is_ours:
                 continue
             await api.update_message(
-                mid, api.CHANNEL_HEADER_TEXT, attachments=[kb_channel_header(start_url)]
+                mid,
+                channel_header_text(ch),
+                attachments=[kb_channel_header(start_url)],
             )
+            if not header_mid:
+                set_channel_header_mid(channel_id, mid)
             logger.info("Шапка канала %s обновлена: кнопки ведут с возвратом", channel_id)
         except Exception:
-            logger.warning("Не удалось обновить шапку канала %s", channel_id)
+            logger.exception("Не удалось обновить шапку канала %s", channel_id)
 
 
 async def _notify_admin_on_start(api: MaxAPI) -> None:

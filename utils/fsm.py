@@ -85,6 +85,7 @@ class S:
     ADMIN_CH_ADD_ID = "admin_ch_add_id"
     ADMIN_CH_ADD_CITY = "admin_ch_add_city"
     ADMIN_CH_RENAME = "admin_ch_rename"
+    ADMIN_CH_HEADER = "admin_ch_header"
     ADMIN_CH_OWNER = "admin_ch_owner"
     ADMIN_MOD_ADD_ID = "admin_mod_add_id"
     ADMIN_USER_INPUT = "admin_user_input"

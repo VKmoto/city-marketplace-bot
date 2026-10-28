@@ -131,6 +131,15 @@ async def _activate_pin(api: MaxAPI, payment: dict, title: str) -> str:
 async def _current_header_mid(api: MaxAPI, channel_id: int) -> str:
     """mid нашей шапки, если она сейчас закреплена (чужой закреп не трогаем)."""
     try:
+        channel = models.get_channel(channel_id) or {}
+    except Exception:
+        logger.exception("Не удалось прочитать канал %s", channel_id)
+        channel = {}
+    saved = str(channel.get("header_mid") or "")
+    if saved:
+        return saved
+    # Старые строки без header_mid: узнаём шапку по стандартному началу текста
+    try:
         pinned = await api.get_pinned_message(channel_id)
     except Exception:
         logger.exception("Не удалось прочитать закреп канала %s", channel_id)
@@ -183,11 +192,16 @@ async def _publish_and_pin_header(api: MaxAPI, channel_id: int) -> bool:
     from utils.common import bot_deep_link, extract_message_id
 
     try:
+        channel = models.get_channel(channel_id) or {}
         bot_url = bot_deep_link(await api.get_username(), f"ch_{channel_id}")
-        resp = await api.publish_channel_header(channel_id, kb_channel_header(bot_url))
+        resp = await api.publish_channel_header(
+            channel_id, kb_channel_header(bot_url),
+            text=models.channel_header_text(channel),
+        )
         mid = extract_message_id(resp)
         if not mid:
             return False
+        models.set_channel_header_mid(channel_id, mid)
         pinned = await api.pin_message(channel_id, mid, notify=False)
         return isinstance(pinned, dict) and "error" not in pinned
     except Exception:

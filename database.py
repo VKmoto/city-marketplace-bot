@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS channels (
     is_public BOOLEAN,
     cooperation_ended_at TIMESTAMP,
     cooperation_ended_by BIGINT REFERENCES users(user_id),
+    -- текст шапки канала: NULL — стандартный из кода, иначе свой текст админа
+    header_text TEXT,
+    -- mid опубликованной шапки: по нему обновляем текст, не угадывая по началу
+    header_mid TEXT,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -375,6 +379,10 @@ def init_db() -> None:
             # Тип канала: публичный или приватный. Нужен, чтобы в админке было видно,
             # почему у канала нет публичной ссылки и кнопки «Вернуться в канал»
             cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_public BOOLEAN")
+            # Свой текст шапки канала (NULL — стандартный) и mid шапки, чтобы
+            # обновлять её по id, а не угадывать по первым словам текста
+            cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS header_text TEXT")
+            cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS header_mid TEXT")
             # mid живого экрана: после перезапуска бот правит прежнее сообщение,
             # а не присылает новое (иначе в чате копятся дубли меню)
             cur.execute(

@@ -455,6 +455,7 @@ def kb_channel_card(channel_id: int, is_paused: bool) -> dict:
     return inline_kb([
         [(toggle, f"admin_ch_toggle:{channel_id}")],
         [("✏️  Переименовать", f"admin_ch_ren:{channel_id}")],
+        [("📝 Текст шапки", f"admin_ch_header:{channel_id}")],
         [("👑 Владелец канала", f"admin_ch_owner:{channel_id}")],
         [("🗑 Удалить", f"admin_ch_del:{channel_id}")],
         [("⬅️  Назад", "admin_channels")],
