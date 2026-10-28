@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Optional
@@ -573,6 +574,12 @@ async def handle_my(request: web.Request) -> web.Response:
     info = _auth(request)
     _remember_user(info["user_id"])
     rows = [row for row in get_seller_listings(info["user_id"]) if row["status"] != "deleted"]
+    # Выделенные — сверху, в порядке очереди выделения: так продавец сразу видит,
+    # что оплаченная услуга работает
+    rows.sort(key=lambda row: (
+        0 if row.get("is_promoted") else 1,
+        row.get("promoted_at") or datetime.max,
+    ))
     listing_ids = [row["listing_id"] for row in rows]
     cities_map = get_listing_cities(listing_ids)
     channels_map = get_listing_channels(listing_ids)
@@ -660,6 +667,7 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
             "category": _category_path_text(listing.get("category_id")),
             "status": listing["status"],
             "status_text": STATUS_TEXT.get(listing["status"], listing["status"]),
+            "promoted": bool(listing.get("is_promoted")),
             "created_at": listing.get("created_at").isoformat() if listing.get("created_at") else None,
         },
         "cities": cities,
@@ -730,38 +738,20 @@ async def handle_update(request: web.Request) -> web.Response:
     # канале, снятый теряет пост. Проверяем всё до записи, как и остальные поля.
     city_changes = None
     if isinstance(body.get("city_ids"), list):
-        wanted: list[int] = []
-        for raw in body["city_ids"]:
-            cid = _int(raw)
-            if cid and cid not in wanted:
-                wanted.append(cid)
-        if not wanted:
-            return _error("Оставьте хотя бы один город.")
-        if len(wanted) > MAX_CITIES_PER_LISTING:
-            return _error(f"Городов может быть не больше {MAX_CITIES_PER_LISTING}.")
+        from utils.city_change import CityChangeError, plan_city_change
+
         current = [int(cid) for cid in get_listing_channel_ids(listing_id)]
-        if not set(wanted) & set(current):
-            return _error("Оставьте город, где объявление уже опубликовано.")
-        known = {int(ch["channel_id"]): ch for ch in get_active_channels()}
-        for cid in wanted:
-            if cid in current:
-                continue
-            channel = known.get(cid)
-            if not channel or channel.get("is_paused"):
-                return _error("Этот город сейчас не принимает новые объявления.",
-                              status=409, code="city_paused")
         pinned = (get_pins_for_listings([listing_id]).get(listing_id) or {}).get(
             "channel_id"
         )
-        if pinned and int(pinned) not in wanted:
-            return _error(
-                "В этом городе объявление закреплено — дождитесь окончания закрепа.",
-                status=409, code="pinned",
+        try:
+            city_changes = plan_city_change(
+                body["city_ids"], current, get_active_channels(),
+                pinned_channel=pinned, limit=MAX_CITIES_PER_LISTING,
             )
-        city_changes = (
-            [cid for cid in wanted if cid not in current],
-            [cid for cid in current if cid not in wanted],
-        )
+        except CityChangeError as error:
+            status = 400 if error.code in ("empty", "limit", "new_only") else 409
+            return _error(error.message, status=status, code=error.code)
 
     # Все проверки — до первой записи: иначе отказ (например, из-за числа фото)
     # оставлял объявление с уже подменёнными полями.
@@ -790,10 +780,9 @@ async def handle_update(request: web.Request) -> web.Response:
         if api is not None:
             await _hide_channel_posts(api, listing_id)
         if city_changes:
-            to_add, to_remove = city_changes
-            for cid in to_remove:
+            for cid in city_changes["removed"]:
                 remove_listing_channel(listing_id, cid)
-            for cid in to_add:
+            for cid in city_changes["added"]:
                 add_listing_channel(listing_id, cid)
         if was_published or city_changes:
             send_listing_to_moderation(listing_id)

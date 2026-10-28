@@ -123,6 +123,8 @@ CREATE TABLE IF NOT EXISTS listings (
     status VARCHAR(20) DEFAULT 'pending',
     is_promoted BOOLEAN DEFAULT FALSE,
     promoted_until TIMESTAMP,
+    -- когда включили выделение: по нему в каталоге виден порядок очереди
+    promoted_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
     moderated_at TIMESTAMP,
     moderated_by BIGINT REFERENCES users(user_id),
@@ -366,6 +368,9 @@ def init_db() -> None:
             )
             # Продвижение объявлений и реквизиты платежей
             cur.execute("ALTER TABLE listings ADD COLUMN IF NOT EXISTS promoted_until TIMESTAMP")
+            # Когда продвижение включили: по этому времени выделенные объявления
+            # стоят в каталоге в порядке очереди покупки, а не по дате создания
+            cur.execute("ALTER TABLE listings ADD COLUMN IF NOT EXISTS promoted_at TIMESTAMP")
             cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS days INT DEFAULT 0")
             cur.execute(
                 "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider VARCHAR(30) DEFAULT 'manual'"

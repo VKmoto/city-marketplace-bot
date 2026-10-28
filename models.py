@@ -1054,7 +1054,10 @@ def search_listings_in_channel(
             query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
             params.append(_search_like(word))
 
-    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    query += (
+        " ORDER BY l.is_promoted DESC, l.promoted_at ASC NULLS LAST,"
+        " l.created_at DESC LIMIT %s OFFSET %s"
+    )
     params.extend([limit, offset])
 
     with db_cursor() as cur:
@@ -1105,7 +1108,10 @@ def search_listings_across_channels(
     for word in exclude_words or []:
         query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
         params.append(_search_like(word))
-    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    query += (
+        " ORDER BY l.is_promoted DESC, l.promoted_at ASC NULLS LAST,"
+        " l.created_at DESC LIMIT %s OFFSET %s"
+    )
     params.extend([limit, offset])
     with db_cursor() as cur:
         cur.execute(query, params)
@@ -1206,7 +1212,10 @@ def search_listings_fuzzy(
     for word in exclude_words or []:
         query += " AND (l.search_text IS NULL OR l.search_text NOT LIKE %s)"
         params.append(_search_like(word))
-    query += " ORDER BY l.is_promoted DESC, l.created_at DESC LIMIT %s OFFSET %s"
+    query += (
+        " ORDER BY l.is_promoted DESC, l.promoted_at ASC NULLS LAST,"
+        " l.created_at DESC LIMIT %s OFFSET %s"
+    )
     params.extend([limit, offset])
     with db_cursor() as cur:
         cur.execute(query, params)
@@ -2111,12 +2120,17 @@ def set_user_blocked(user_id: int, blocked: bool) -> None:
 # ==================== Продвижение и платежи ====================
 
 def activate_promotion(listing_id: int, days: int) -> None:
-    """Включает продвижение объявления на N дней (продлевает, если уже активно)."""
+    """Включает продвижение объявления на N дней (продлевает, если уже активно).
+
+    `promoted_at` запоминаем при первом включении: в каталоге выделенные стоят
+    в порядке очереди покупки, и продление не должно переносить объявление в конец.
+    """
     with db_cursor() as cur:
         cur.execute(
             """
             UPDATE listings
             SET is_promoted = TRUE,
+                promoted_at = COALESCE(promoted_at, NOW()),
                 promoted_until = GREATEST(COALESCE(promoted_until, NOW()), NOW())
                                  + make_interval(days => %s::int)
             WHERE listing_id = %s
@@ -2147,7 +2161,8 @@ def expire_promotions() -> list[int]:
     with db_cursor() as cur:
         cur.execute(
             """
-            UPDATE listings SET is_promoted = FALSE, promoted_until = NULL
+            UPDATE listings SET is_promoted = FALSE, promoted_until = NULL,
+                                promoted_at = NULL
             WHERE is_promoted = TRUE AND promoted_until IS NOT NULL AND promoted_until < NOW()
             RETURNING listing_id
             """

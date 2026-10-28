@@ -172,36 +172,49 @@ async def handle_guide(request: web.Request) -> web.Response:
 async def handle_pay_result(request: web.Request) -> web.Response:
     """Куда ЮKassa возвращает человека после оплаты: /pay/success и /pay/fail.
 
-    Обязательно даём ссылку назад в бота: оплата идёт в браузере, и без кнопки человек
-    остаётся на странице-заглушке, не понимая, что делать дальше.
+    После успешной оплаты ведём обратно в **мини-приложение**, а не в чат: услуга
+    покупается из «Моих объявлений», и человек ждёт увидеть её там же — выделенную
+    карточку. Ссылка на бота остаётся запасным путём: мини-приложение может быть
+    недоступно, а бот открывается всегда.
     """
     ok = request.match_info.get("result") == "success"
+    from utils.common import mini_app_link
+
     bot_link = ""
+    app_link = ""
     try:
         api = request.app.get("max_api")
         username = await api.get_username() if api else ""
         if username:
             bot_link = f"https://max.ru/{username}"
+            app_link = mini_app_link(username, "mine")
     except Exception:
         logger.exception("Не удалось получить username бота для страницы оплаты")
 
     if ok:
         title = "Оплата получена"
         text = (
-            "Платёж прошёл. Услуга включится автоматически — обычно это занимает "
-            "несколько секунд."
+            "Платёж прошёл. Откройте «Мои объявления» — услуга уже включена: "
+            "выделенное объявление стоит первым в каталоге."
         )
     else:
         title = "Оплата не завершена"
         text = (
-            "Платёж не прошёл, деньги не списаны. Вернитесь в бота и попробуйте ещё раз "
-            "или выберите другой способ оплаты."
+            "Платёж не прошёл, деньги не списаны. Вернитесь в приложение и попробуйте "
+            "ещё раз или выберите другой способ оплаты."
         )
-    button = (
-        f'<a class="btn" href="{bot_link}">Вернуться в бота MAX</a>'
-        if bot_link
-        else "<p>Вернитесь в приложение MAX вручную.</p>"
-    )
+    if ok and app_link:
+        button = (
+            f'<a class="btn" href="{app_link}">Открыть «Мои объявления»</a>'
+            + (f'<p class="hint"><a href="{bot_link}">Открыть бота MAX</a></p>'
+               if bot_link else "")
+        )
+    else:
+        button = (
+            f'<a class="btn" href="{bot_link}">Вернуться в бота MAX</a>'
+            if bot_link
+            else "<p>Вернитесь в приложение MAX вручную.</p>"
+        )
     html = (
         "<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"

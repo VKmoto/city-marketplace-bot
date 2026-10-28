@@ -36,6 +36,9 @@ from models import (
     get_channel_message_ids,
     get_listing_channel_ids,
     get_listing_post_targets,
+    get_pins_for_listings,
+    add_listing_channel,
+    remove_listing_channel,
     update_listing_field,
     create_payment,
     get_pending_payment_for_listing,
@@ -56,6 +59,7 @@ from keyboards import (
     kb_listing_preview,
     kb_listing_manage,
     kb_listing_edit_fields,
+    kb_edit_cities,
     kb_promo_durations,
     kb_back,
     inline_kb,
@@ -420,6 +424,52 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         return
 
     # ---------- ПРАВКА ПОДАННОГО ОБЪЯВЛЕНИЯ ----------
+    if payload.startswith("editf_cities:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        if not _own_listing(user_id, lid):
+            await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
+            return
+        fsm.update_data(user_id, edit_listing_id=lid, edit_cities=None)
+        await _render_edit_cities(user_id, api, msg_id, lid)
+        return
+
+    if payload.startswith("editcity_toggle:"):
+        try:
+            cid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        lid = fsm.get_state(user_id)[1].get("edit_listing_id")
+        if not lid:
+            return
+        selected = _edit_cities_selection(user_id, lid)
+        if cid in selected:
+            if len(selected) == 1:
+                await notify.send_warning(api, user_id, "⚠️  Оставьте хотя бы один город.")
+                return
+            selected.remove(cid)
+        else:
+            if len(selected) >= MAX_CITIES_PER_LISTING:
+                await notify.send_warning(
+                    api, user_id,
+                    f"⚠️  Городов может быть не больше {MAX_CITIES_PER_LISTING}.",
+                )
+                return
+            selected.append(cid)
+        fsm.update_data(user_id, edit_cities=sorted(selected))
+        await _render_edit_cities(user_id, api, msg_id, lid)
+        return
+
+    if payload.startswith("editcity_done:"):
+        try:
+            lid = int(payload.split(":", 1)[1])
+        except ValueError:
+            return
+        await _apply_edit_cities(user_id, api, msg_id, lid)
+        return
+
     if payload.startswith("editf_menu:"):
         try:
             lid = int(payload.split(":", 1)[1])
@@ -750,6 +800,89 @@ async def _render_edit_fields(
     text += "\n\nЧто изменить?"
     attachments = photos_to_attachments(photos) + [kb_listing_edit_fields(listing_id)]
     await render(user_id, api, msg_id, text, attachments=attachments)
+
+
+async def _render_edit_cities(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    """Экран «Города» при правке: отметить/снять и сохранить."""
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
+        return
+    channels = [ch for ch in get_active_channels() if ch["is_active"]]
+    selected = _edit_cities_selection(user_id, listing_id)
+    text = (
+        "🌍 Где показываем\n\n"
+        "Отметь города кнопками ниже и нажми «Сохранить».\n"
+        "Новый город проверит модератор этого канала: объявление вернётся "
+        "в очередь проверки, а прежние посты бот снимает."
+    )
+    await render(
+        user_id, api, msg_id, text, kb_edit_cities(channels, selected, listing_id)
+    )
+
+
+def _edit_cities_selection(user_id: int, listing_id: int) -> list[int]:
+    """Выбор городов на экране правки: что отметил продавец или что уже опубликовано."""
+    stored = fsm.get_state(user_id)[1].get("edit_cities")
+    if isinstance(stored, list) and stored:
+        return [int(cid) for cid in stored]
+    return [int(cid) for cid in get_listing_channel_ids(listing_id)]
+
+
+async def _apply_edit_cities(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
+) -> None:
+    """Применяет новый набор городов: добавляет, снимает и отправляет на проверку."""
+    from utils.city_change import CityChangeError, plan_city_change
+
+    listing = _own_listing(user_id, listing_id)
+    if not listing:
+        await notify.send_warning(api, user_id, "⚠️  Объявление не найдено.")
+        return
+    wanted = _edit_cities_selection(user_id, listing_id)
+    current = [int(cid) for cid in get_listing_channel_ids(listing_id)]
+    pins = get_pins_for_listings([listing_id]).get(listing_id) or {}
+    try:
+        plan = plan_city_change(
+            wanted, current, get_active_channels(),
+            pinned_channel=pins.get("channel_id"), limit=MAX_CITIES_PER_LISTING,
+        )
+    except CityChangeError as error:
+        await notify.send_warning(api, user_id, f"❌ {error.message}")
+        await _render_edit_cities(user_id, api, msg_id, listing_id)
+        return
+    if not plan["added"] and not plan["removed"]:
+        fsm.update_data(user_id, edit_cities=None)
+        await _render_edit_fields(user_id, api, msg_id, listing_id)
+        return
+
+    try:
+        await _hide_channel_posts(api, listing_id)
+        for channel_id in plan["removed"]:
+            remove_listing_channel(listing_id, channel_id)
+        for channel_id in plan["added"]:
+            add_listing_channel(listing_id, channel_id)
+        send_listing_to_moderation(listing_id)
+        await _notify_moderators_about_edit(
+            api, listing_id, listing.get("title") or ""
+        )
+    except Exception:
+        logger.exception("Не удалось применить смену городов для %s", listing_id)
+        await notify.send_warning(api, user_id, "⚠️  Не получилось сохранить города.")
+        return
+
+    fsm.update_data(user_id, edit_cities=None)
+    log_action(user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
+               details="города")
+    parts = ["✅ Города обновлены, объявление отправлено на проверку"]
+    if plan["added"]:
+        parts.append(f"добавлено: {len(plan['added'])}")
+    if plan["removed"]:
+        parts.append(f"снято: {len(plan['removed'])}")
+    await notify.send_warning(api, user_id, ", ".join(parts) + ".")
+    await _render_listing_manage(user_id, api, msg_id, listing_id)
 
 
 async def _start_field_edit(

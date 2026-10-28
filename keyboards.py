@@ -219,8 +219,22 @@ def kb_listing_edit_fields(listing_id: int) -> dict:
         [("📦 Название", f"editf:title:{listing_id}"), ("💰 Цена", f"editf:price:{listing_id}")],
         [("📝 Описание", f"editf:description:{listing_id}")],
         [("📞 Контакт", f"editf:contact_info:{listing_id}")],
+        [("🌍 Города", f"editf_cities:{listing_id}")],
         [("⬅️  Назад", f"myedit:{listing_id}")],
     ])
+
+
+def kb_edit_cities(channels: list[dict], selected: list[int], listing_id: int) -> dict:
+    """Города при правке: отмечаем выбранные, «Сохранить» применяет набор."""
+    chosen = {int(cid) for cid in selected}
+    rows: list[list[tuple[str, str]]] = []
+    for ch in _cap(channels):
+        mark = "✅ " if int(ch["channel_id"]) in chosen else "▫️ "
+        paused = " ⏸" if ch.get("is_paused") else ""
+        rows.append([(f"{mark}{ch['city']}{paused}", f"editcity_toggle:{ch['channel_id']}")])
+    rows.append([("💾 Сохранить", f"editcity_done:{listing_id}")])
+    rows.append([("⬅️  Назад", f"editf_menu:{listing_id}")])
+    return inline_kb(rows)
 
 
 def kb_contact_input(back_payload: str = "back") -> dict:

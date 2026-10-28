@@ -1,0 +1,62 @@
+"""Смена городов объявления: одна проверка на бота и мини-приложение."""
+import pytest
+
+from utils.city_change import CityChangeError, plan_city_change
+
+CHANNELS = [
+    {"channel_id": -100, "city": "Москва", "is_paused": False},
+    {"channel_id": -200, "city": "Геленджик", "is_paused": False},
+    {"channel_id": -300, "city": "Сочи", "is_paused": True},
+]
+
+
+def test_adding_a_city():
+    plan = plan_city_change([-100, -200], [-100], CHANNELS)
+    assert plan == {"added": [-200], "removed": []}
+
+
+def test_removing_a_city():
+    plan = plan_city_change([-100], [-100, -200], CHANNELS)
+    assert plan == {"added": [], "removed": [-200]}
+
+
+def test_same_set_means_no_changes():
+    assert plan_city_change([-100], [-100], CHANNELS) == {"added": [], "removed": []}
+
+
+def test_needs_at_least_one_city():
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change([], [-100], CHANNELS)
+    assert error.value.code == "empty"
+
+
+def test_limit_is_respected():
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change([-100, -200], [-100], CHANNELS, limit=1)
+    assert error.value.code == "limit"
+
+
+def test_cannot_keep_only_new_cities():
+    """Оставить только новый город нельзя: объявление уже висит в другом."""
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change([-200], [-100], CHANNELS)
+    assert error.value.code == "new_only"
+    assert "уже опубликовано" in error.value.message
+
+
+def test_paused_city_cannot_be_added():
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change([-100, -300], [-100], CHANNELS)
+    assert error.value.code == "city_paused"
+
+
+def test_paused_city_can_stay():
+    """Город на паузе, где объявление уже есть, снимать не обязательно."""
+    plan = plan_city_change([-300], [-300, -100], CHANNELS)
+    assert plan["removed"] == [-100]
+
+
+def test_pinned_city_cannot_be_removed():
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change([-100], [-100, -200], CHANNELS, pinned_channel=-200)
+    assert error.value.code == "pinned"

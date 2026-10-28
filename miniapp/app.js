@@ -1120,8 +1120,11 @@
   }
 
   function renderItem(item, withStatus) {
+    // Выделенное объявление подсвечиваем в обоих списках: в каталоге оно ещё и
+    // стоит первым — порядок даёт сервер (очередь выделения)
+    var promoted = !!item.promoted || !!item.promoted_until;
     var node = document.createElement("article");
-    node.className = "item";
+    node.className = "item" + (promoted ? " item--promo" : "");
 
     var thumb = document.createElement("div");
     thumb.className = "item__thumb";
@@ -1201,14 +1204,17 @@
         var promote = document.createElement("button");
         promote.type = "button";
         promote.className = "btn btn--ghost btn--small item__promote";
-        promote.textContent = "⭐ Выделить объявление";
+        // Уже выделенное не предлагаем «выделить» ещё раз — только продлить
+        promote.textContent = item.promoted_until
+          ? "⭐ Продлить выделение"
+          : "⭐ Выделить объявление";
         promote.addEventListener("click", function () { openPromote(item); });
         body.appendChild(promote);
       }
     } else if (item.promoted) {
       var promo = document.createElement("span");
-      promo.className = "badge badge--promo";
-      promo.textContent = "Продвигается";
+      promo.className = "badge badge--promo-hot";
+      promo.textContent = "🔥 Выделено";
       body.appendChild(promo);
     }
 
@@ -1234,6 +1240,7 @@
     $("detailPhoto").hidden = true;
     $("detailPhoto").innerHTML = "";
     $("detailHint").hidden = true;
+    $("detailPromo").hidden = true;
 
     api("/api/miniapp/listing/" + encodeURIComponent(listingId))
       .then(renderListing)
@@ -1247,6 +1254,7 @@
 
   function renderListing(data) {
     var listing = data.listing || {};
+    $("detailPromo").hidden = !listing.promoted;
     $("detailTitle").textContent = listing.title || "";
     $("detailPrice").textContent = listing.price_text || "";
     var meta = [];
@@ -1434,6 +1442,12 @@
     }
     if (param === "catalog") {
       showView("catalog");
+      return;
+    }
+    if (param === "mine") {
+      // Сюда ведёт страница успешной оплаты: сразу показываем «Мои объявления»,
+      // где оплаченная услуга уже видна
+      showView("mine");
       return;
     }
     showView("create");

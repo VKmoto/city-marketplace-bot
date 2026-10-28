@@ -1,0 +1,70 @@
+"""Смена городов публикации — одна проверка для бота и мини-приложения.
+
+Объявление может висеть в нескольких каналах (городах). Правка разрешает менять
+этот набор: добавленный город уходит на модерацию в свой канал, снятый теряет пост.
+Правила одинаковые в обоих интерфейсах, поэтому и живут в одном месте — иначе бот и
+приложение начнут расходиться в том, что «можно».
+
+Функция чистая: данные (текущие каналы, доступные, закреп) передаёт вызывающий —
+так проще тестировать и не тащить сюда слой БД.
+"""
+from typing import Iterable, Optional
+
+
+class CityChangeError(Exception):
+    """Отказ с текстом для человека: его показываем как есть."""
+
+    def __init__(self, message: str, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+def plan_city_change(
+    wanted: Iterable[int],
+    current: Iterable[int],
+    channels: Iterable[dict],
+    pinned_channel: Optional[int] = None,
+    limit: int = 5,
+) -> dict:
+    """Проверяет новый набор городов и возвращает `{"added": [...], "removed": [...]}`.
+
+    `channels` — все активные каналы (с `is_paused`), `pinned_channel` — канал, где
+    объявление сейчас платно закреплено (его снимать нельзя).
+    """
+    wanted_list: list[int] = []
+    for raw in wanted:
+        cid = int(raw)
+        if cid not in wanted_list:
+            wanted_list.append(cid)
+    if not wanted_list:
+        raise CityChangeError("Оставьте хотя бы один город.", "empty")
+    if len(wanted_list) > limit:
+        raise CityChangeError(f"Городов может быть не больше {limit}.", "limit")
+
+    current_list = [int(cid) for cid in current]
+    if not set(wanted_list) & set(current_list):
+        raise CityChangeError(
+            "Оставьте город, где объявление уже опубликовано.", "new_only"
+        )
+
+    known = {int(ch["channel_id"]): ch for ch in channels}
+    for cid in wanted_list:
+        if cid in current_list:
+            continue
+        channel = known.get(cid)
+        if not channel or channel.get("is_paused"):
+            raise CityChangeError(
+                "Этот город сейчас не принимает новые объявления.", "city_paused"
+            )
+
+    if pinned_channel and int(pinned_channel) not in wanted_list:
+        raise CityChangeError(
+            "В этом городе объявление закреплено — дождитесь окончания закрепа.",
+            "pinned",
+        )
+
+    return {
+        "added": [cid for cid in wanted_list if cid not in current_list],
+        "removed": [cid for cid in current_list if cid not in wanted_list],
+    }

@@ -169,6 +169,115 @@ def test_similar_without_others_shows_menu(monkeypatch, fake_redis):
     assert "Похожих объявлений пока нет" in called.get("warning", "")
 
 
+def test_edit_menu_has_cities_button():
+    """В правке у продавца есть выбор городов."""
+    from keyboards import kb_listing_edit_fields
+
+    payloads = [
+        b["payload"] for row in _buttons(kb_listing_edit_fields(7)) for b in row
+    ]
+    assert "editf_cities:7" in payloads
+
+
+def test_seller_edit_cities_applies_the_new_set(monkeypatch, fake_redis):
+    """Смена городов из бота: добавленный уходит на модерацию, прежние посты сняты."""
+    import handlers.seller as seller
+
+    monkeypatch.setattr(seller, "_own_listing",
+                        lambda uid, lid: {"listing_id": lid, "title": "Плед"})
+    monkeypatch.setattr(seller, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(seller, "get_active_channels", lambda: [
+        {"channel_id": -100, "city": "Москва", "is_active": True, "is_paused": False},
+        {"channel_id": -200, "city": "Сочи", "is_active": True, "is_paused": False},
+    ])
+    monkeypatch.setattr(seller, "get_pins_for_listings", lambda ids: {})
+    added, removed, moderated, hidden = [], [], [], []
+    monkeypatch.setattr(seller, "add_listing_channel",
+                        lambda lid, cid: added.append(cid))
+    monkeypatch.setattr(seller, "remove_listing_channel",
+                        lambda lid, cid: removed.append(cid))
+    monkeypatch.setattr(seller, "send_listing_to_moderation",
+                        lambda lid: moderated.append(lid))
+    monkeypatch.setattr(seller, "_hide_channel_posts",
+                        lambda api, lid: asyncio.sleep(0, result=hidden.append(lid)))
+    monkeypatch.setattr(seller, "_notify_moderators_about_edit",
+                        lambda api, lid, title: asyncio.sleep(0))
+    shown = {}
+
+    async def fake_manage(user_id, api, msg_id, lid):
+        shown["lid"] = lid
+
+    monkeypatch.setattr(seller, "_render_listing_manage", fake_manage)
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.update_data(UID, edit_listing_id=7, edit_cities=[-100, -200])
+
+    _run(seller._apply_edit_cities(UID, api, "m-1", 7))
+
+    assert added == [-200], "новый город добавлен"
+    assert removed == []
+    assert hidden == [7], "прежние посты снимаем"
+    assert moderated == [7], "объявление идёт на повторную проверку"
+    assert shown == {"lid": 7}
+
+
+def test_seller_edit_cities_refuses_empty_selection(monkeypatch, fake_redis):
+    import handlers.seller as seller
+
+    monkeypatch.setattr(seller, "_own_listing", lambda uid, lid: _listing(lid))
+    monkeypatch.setattr(seller, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(seller, "get_active_channels", lambda: [
+        {"channel_id": -100, "city": "Москва", "is_active": True, "is_paused": False},
+    ])
+    monkeypatch.setattr(seller, "get_pins_for_listings", lambda ids: {})
+    called = []
+
+    async def fake_warn(api, user_id, text):
+        called.append(text)
+
+    monkeypatch.setattr(seller.notify, "send_warning", fake_warn)
+    monkeypatch.setattr(seller, "_render_edit_cities", lambda *args: asyncio.sleep(0))
+    monkeypatch.setattr(seller, "get_listing_photos", lambda lid: [])
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+    fsm.update_data(UID, edit_listing_id=7, edit_cities=[-100])
+
+    _run(seller._apply_edit_cities(UID, api, "m-1", 7))
+
+    assert called == [], "без изменений просто возвращаемся в меню правки"
+
+
+def test_promotion_keeps_queue_order(monkeypatch):
+    """Выделенные стоят в порядке очереди покупки, а не по дате создания."""
+    import inspect
+
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append(sql)
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+    models.activate_promotion(7, 3)
+
+    assert "promoted_at = COALESCE(promoted_at, NOW())" in executed[0]
+    for function in (models.search_listings_in_channel,
+                     models.search_listings_across_channels,
+                     models.search_listings_fuzzy):
+        assert "l.promoted_at ASC NULLS LAST" in inspect.getsource(function)
+
+
 def test_similar_works_without_channel(monkeypatch, fake_redis):
     """Подборка идёт по всем городам — канал объявления для неё не нужен."""
     monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
