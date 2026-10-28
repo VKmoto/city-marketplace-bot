@@ -541,9 +541,24 @@ async def _startup_steps(app: web.Application) -> None:
     await _reset_webhook(api, webhook_full)
 
     _start_background_tasks()
-    await _backfill_channel_links(api)
-    await _refresh_promoted_posts(api)
-    await _notify_admin_on_start(api)
+    # Тяжёлые сетевые шаги — в фоне. Пока они шли в on_startup, порт не открывался:
+    # healthcheck Amvera в это время видел мёртвый сервис и мог перезапустить
+    # контейнер — снаружи это выглядело как «приложение не запускается, в логах пусто».
+    app["post_startup"] = asyncio.create_task(_post_startup(api))
+    logger.info("Старт завершён, сервер открывает порт %s", PORT)
+
+
+async def _post_startup(api: MaxAPI) -> None:
+    """Догоняющие задачи после открытия порта: ссылки в шапках, платные посты, плашка."""
+    for title, step in (
+        ("ссылки в закрепах каналов", _backfill_channel_links),
+        ("посты платных объявлений", _refresh_promoted_posts),
+        ("плашка админу о старте", _notify_admin_on_start),
+    ):
+        try:
+            await step(api)
+        except Exception:
+            logger.exception("После старта не удалось обновить: %s", title)
 
 
 async def _refresh_promoted_posts(api: MaxAPI) -> None:
