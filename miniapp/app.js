@@ -303,28 +303,26 @@
       button.type = "button";
       var chosen = state.selectedCities.indexOf(city.id) >= 0;
       button.className = "chip chip--city" + (chosen ? " chip--on" : "");
-      button.textContent = city.title;
-      if (state.editId) {
-        // Города при правке не меняем: пост уже опубликован в этих каналах
-        button.disabled = true;
-        button.style.opacity = chosen ? "1" : "0.45";
-        button.style.cursor = "default";
-      } else {
-        button.addEventListener("click", function () {
-          var index = state.selectedCities.indexOf(city.id);
-          if (index >= 0) {
-            state.selectedCities.splice(index, 1);
-          } else {
-            if (state.selectedCities.length >= (state.dicts.limits.cities || 5)) {
-              toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
-              return;
-            }
-            state.selectedCities.push(city.id);
+      button.textContent = city.city || city.title;
+      button.addEventListener("click", function () {
+        var index = state.selectedCities.indexOf(city.id);
+        if (index >= 0) {
+          // Последний город снять нельзя: объявлению нужно хотя бы одно место
+          if (state.selectedCities.length === 1) {
+            toast("Оставьте хотя бы один город", true);
+            return;
           }
-          renderCities();
-          saveDraft();
-        });
-      }
+          state.selectedCities.splice(index, 1);
+        } else {
+          if (state.selectedCities.length >= (state.dicts.limits.cities || 5)) {
+            toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
+            return;
+          }
+          state.selectedCities.push(city.id);
+        }
+        renderCities();
+        saveDraft();
+      });
       wrap.appendChild(button);
     });
   }
@@ -802,7 +800,7 @@
     if (title.length < 3 || title.length > 100) { toast("Название: от 3 до 100 символов", true); return; }
     var contact = $("contact").value.trim();
     if (contact.length < 3) { toast("Нужен телефон или контакт для связи", true); return; }
-    if (!state.editId && !state.selectedCities.length) {
+    if (!state.selectedCities.length) {
       toast("Выберите хотя бы один город", true);
       return;
     }
@@ -827,6 +825,7 @@
     var request;
     if (isEdit) {
       payload.listing_id = state.editId;
+      payload.city_ids = state.selectedCities;
       request = api("/api/miniapp/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

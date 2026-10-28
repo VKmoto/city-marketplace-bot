@@ -33,6 +33,8 @@ from models import (
     can_create_listing,
     create_listing,
     create_payment,
+    add_listing_channel,
+    remove_listing_channel,
     delete_listing,
     get_active_channels,
     get_category,
@@ -109,7 +111,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-t"
+BUILD = "2026-10-28-u"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -724,6 +726,43 @@ async def handle_update(request: web.Request) -> web.Response:
     if not category_id or not get_category(category_id):
         return _error("Выберите категорию.")
 
+    # Города можно менять и при правке: добавленный проходит модерацию в своём
+    # канале, снятый теряет пост. Проверяем всё до записи, как и остальные поля.
+    city_changes = None
+    if isinstance(body.get("city_ids"), list):
+        wanted: list[int] = []
+        for raw in body["city_ids"]:
+            cid = _int(raw)
+            if cid and cid not in wanted:
+                wanted.append(cid)
+        if not wanted:
+            return _error("Оставьте хотя бы один город.")
+        if len(wanted) > MAX_CITIES_PER_LISTING:
+            return _error(f"Городов может быть не больше {MAX_CITIES_PER_LISTING}.")
+        current = [int(cid) for cid in get_listing_channel_ids(listing_id)]
+        if not set(wanted) & set(current):
+            return _error("Оставьте город, где объявление уже опубликовано.")
+        known = {int(ch["channel_id"]): ch for ch in get_active_channels()}
+        for cid in wanted:
+            if cid in current:
+                continue
+            channel = known.get(cid)
+            if not channel or channel.get("is_paused"):
+                return _error("Этот город сейчас не принимает новые объявления.",
+                              status=409, code="city_paused")
+        pinned = (get_pins_for_listings([listing_id]).get(listing_id) or {}).get(
+            "channel_id"
+        )
+        if pinned and int(pinned) not in wanted:
+            return _error(
+                "В этом городе объявление закреплено — дождитесь окончания закрепа.",
+                status=409, code="pinned",
+            )
+        city_changes = (
+            [cid for cid in wanted if cid not in current],
+            [cid for cid in current if cid not in wanted],
+        )
+
     # Все проверки — до первой записи: иначе отказ (например, из-за числа фото)
     # оставлял объявление с уже подменёнными полями.
     photos = body.get("photos")
@@ -744,21 +783,33 @@ async def handle_update(request: web.Request) -> web.Response:
         replace_listing_photos(listing_id, payloads)
 
     was_published = bool(get_listing_post_targets(listing_id))
+    api = request.app.get("max_api")
     try:
         from handlers.seller import _hide_channel_posts, _notify_moderators_about_edit
 
-        api = request.app.get("max_api")
         if api is not None:
             await _hide_channel_posts(api, listing_id)
-            if was_published:
-                send_listing_to_moderation(listing_id)
+        if city_changes:
+            to_add, to_remove = city_changes
+            for cid in to_remove:
+                remove_listing_channel(listing_id, cid)
+            for cid in to_add:
+                add_listing_channel(listing_id, cid)
+        if was_published or city_changes:
+            send_listing_to_moderation(listing_id)
+        if api is not None:
             await _notify_moderators_about_edit(api, listing_id, title)
     except Exception:
         logger.exception("Не удалось отправить правку %s на повторную модерацию", listing_id)
 
     log_action(user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
                      details="мини-приложение")
-    return _json({"ok": True, "listing_id": listing_id, "remoderated": was_published})
+    return _json({
+        "ok": True,
+        "listing_id": listing_id,
+        "remoderated": was_published or bool(city_changes),
+        "city_ids": get_listing_channel_ids(listing_id),
+    })
 
 
 @api_view

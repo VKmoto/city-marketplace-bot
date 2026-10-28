@@ -1982,6 +1982,36 @@ def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
     return result
 
 
+def add_listing_channel(listing_id: int, channel_id: int) -> None:
+    """Добавляет объявлению ещё один канал: там оно ждёт модерации.
+
+    Правка может расширить географию — новый город проходит проверку так же, как
+    при первой подаче, поэтому статус `pending`, а не `active`.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO listing_channels (listing_id, channel_id, status, message_id)
+            VALUES (%s, %s, 'pending', NULL)
+            ON CONFLICT (listing_id, channel_id) DO UPDATE
+                SET status = 'pending', message_id = NULL
+            """,
+            (listing_id, channel_id),
+        )
+
+
+def remove_listing_channel(listing_id: int, channel_id: int) -> None:
+    """Убирает канал из объявления (строка остаётся как история, статус `deleted`)."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE listing_channels SET status = 'deleted', message_id = NULL
+            WHERE listing_id = %s AND channel_id = %s
+            """,
+            (listing_id, channel_id),
+        )
+
+
 def get_listing_channel_ids(listing_id: int) -> list[int]:
     """Каналы, в которых объявление было опубликовано или ждёт модерации."""
     with db_cursor() as cur:

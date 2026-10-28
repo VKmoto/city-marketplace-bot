@@ -512,6 +512,147 @@ def test_update_changes_fields_and_resends_for_moderation(monkeypatch):
     assert hidden == [42], "опубликованный пост снимаем до повторной проверки"
 
 
+# ==================== Правка: города можно менять ====================
+
+def _patch_city_edit(monkeypatch, current, channels, pins=None):
+    added, removed, moderated = [], [], []
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: list(current))
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: channels)
+    monkeypatch.setattr(miniapp_api, "get_pins_for_listings", lambda ids: pins or {})
+    monkeypatch.setattr(miniapp_api, "add_listing_channel",
+                        lambda lid, cid: added.append(cid))
+    monkeypatch.setattr(miniapp_api, "remove_listing_channel",
+                        lambda lid, cid: removed.append(cid))
+    monkeypatch.setattr(miniapp_api, "send_listing_to_moderation",
+                        lambda lid: moderated.append(lid))
+    monkeypatch.setattr(miniapp_api, "update_listing_field", lambda *a, **k: None)
+    monkeypatch.setattr("handlers.seller._hide_channel_posts",
+                        lambda api, lid: asyncio.sleep(0))
+    monkeypatch.setattr("handlers.seller._notify_moderators_about_edit",
+                        lambda api, lid, title: asyncio.sleep(0))
+    return added, removed, moderated
+
+
+def _channels(*ids):
+    return [
+        {"channel_id": cid, "title": f"Канал {cid}", "city": f"Город {cid}",
+         "is_active": True, "is_paused": False}
+        for cid in ids
+    ]
+
+
+def _update_body(**overrides):
+    body = {
+        "listing_id": 42, "category_id": 11, "title": "Велосипед",
+        "price": "2000", "description": "Описание", "contact": "+7 900 111-11-11",
+        "photos": [],
+    }
+    body.update(overrides)
+    return body
+
+
+def test_update_adds_a_new_city(monkeypatch):
+    """Правка может расширить географию: новый город уходит на модерацию."""
+    added, removed, moderated = _patch_city_edit(
+        monkeypatch, [-100], _channels(-100, -200)
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[-100, -200]),
+    )
+
+    assert status == 200, data
+    assert added == [-200], "новый канал добавлен"
+    assert removed == []
+    assert moderated == [42], "правка идёт на повторную модерацию"
+    assert data["remoderated"] is True
+
+
+def test_update_removes_a_city(monkeypatch):
+    """Снятый город теряет пост, объявление остаётся в остальных."""
+    added, removed, moderated = _patch_city_edit(
+        monkeypatch, [-100, -200], _channels(-100, -200)
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[-100]),
+    )
+
+    assert status == 200, data
+    assert removed == [-200]
+    assert added == []
+    assert moderated == [42]
+
+
+def test_update_keeps_at_least_one_city(monkeypatch):
+    _patch_city_edit(monkeypatch, [-100], _channels(-100))
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[]),
+    )
+
+    assert status == 400
+    assert "хотя бы один город" in data["message"]
+
+
+def test_update_refuses_paused_city(monkeypatch):
+    channels = _channels(-100, -200)
+    channels[1]["is_paused"] = True
+    _patch_city_edit(monkeypatch, [-100], channels)
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[-100, -200]),
+    )
+
+    assert status == 409
+    assert data["error"] == "city_paused"
+
+
+def test_update_refuses_to_unpin_a_paid_city(monkeypatch):
+    """Нельзя убрать город, где объявление закреплено платно."""
+    _patch_city_edit(
+        monkeypatch, [-100, -200], _channels(-100, -200),
+        pins={42: {"channel_id": -200, "until": None}},
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[-100]),
+    )
+
+    assert status == 409
+    assert data["error"] == "pinned"
+
+
+def test_update_keeps_existing_city_choice(monkeypatch):
+    """Оставить только новые города нельзя: должно остаться место публикации."""
+    _patch_city_edit(monkeypatch, [-100], _channels(-100, -200))
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=[-200]),
+    )
+
+    assert status == 400
+    assert "уже опубликовано" in data["message"]
+
+
 def test_update_rejects_bad_price(monkeypatch):
     status, data = request(
         "POST", "/api/miniapp/update",
