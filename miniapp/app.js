@@ -146,6 +146,7 @@
   function heroText() {
     // Шапка говорит про то, что на экране: правка — это вкладка «Подать», и
     // уходя в каталог, человек не должен читать «Изменяем объявление».
+    if (state.view === "consent") return "Сначала подтвердите согласие";
     if (state.view === "catalog") return "Каталог объявлений";
     if (state.view === "mine") return "Мои объявления";
     if (state.view === "detail") return "Объявление";
@@ -160,9 +161,12 @@
 
   function showView(name) {
     state.view = name;
-    ["create", "catalog", "mine", "detail"].forEach(function (view) {
+    ["consent", "create", "catalog", "mine", "detail"].forEach(function (view) {
       $("view-" + view).hidden = view !== name;
     });
+    // Пока согласие не подтверждено, вкладок нет: сначала один экран, потом всё
+    // остальное — как в боте, где окно согласия закрывает меню.
+    $("tabbar").hidden = name === "consent";
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
       tab.classList.toggle("tab--on", tab.dataset.view === name);
     });
@@ -177,8 +181,12 @@
 
   // === Согласие ===
   function renderConsent() {
-    $("consentCard").hidden = state.consent;
-    $("createForm").hidden = !state.consent;
+    if (!state.consent) {
+      showView("consent");
+      return;
+    }
+    if (state.view === "consent") showView("create");
+    else $("view-consent").hidden = true;
   }
 
   function saveConsent() {
@@ -200,6 +208,7 @@
         var last = results[results.length - 1] || {};
         state.consent = !!last.consent;
         renderConsent();
+        if (state.consent) routeStart();
         toast(state.consent ? "Спасибо! Теперь можно подавать" : "Не удалось сохранить согласие", !state.consent);
       })
       .catch(function (error) { toast(error.message, true); });
@@ -1142,6 +1151,12 @@
 
   function routeStart() {
     var param = state.startParam || "";
+    // Пока согласие не подтверждено, дальше первого экрана не идём — даже если
+    // приложение открыли кнопкой «Похожие объявления» из канала.
+    if (!state.consent) {
+      showView("consent");
+      return;
+    }
     if (param.indexOf("similar_") === 0) {
       var listingId = parseInt(param.split("_")[1], 10);
       if (listingId) {

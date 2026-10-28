@@ -873,6 +873,27 @@ def test_index_page_uses_single_build_marker():
     assert data["raw"].count(f"?v={miniapp_api.BUILD}") == 2, "CSS и JS — одной сборки"
 
 
+def test_consent_is_the_first_screen():
+    """Без согласия приложение не пускает дальше первого экрана — как бот.
+
+    Согласие общее с ботом: оба пишут одни и те же поля и сверяются с
+    LEGAL_VERSION, поэтому достаточно подтвердить один раз в любом месте.
+    """
+    status, data = request("GET", "/app")
+    html = data["raw"]
+
+    assert status == 200
+    assert 'id="view-consent"' in html, "отдельный экран согласия"
+    assert 'data-legal="index"' in html, "одна ссылка на все документы"
+    assert 'data-legal="privacy"' not in html, "трёх ссылок быть не должно"
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
+    assert 'if (!state.consent)' in script, "дальше первого экрана не идём"
+    assert '$("tabbar").hidden' in script, "вкладки прячем до согласия"
+    assert 'state.view === "consent"' in script
+
+
 # ==================== Резервное хранилище ключей попыток ====================
 #
 # Redis на Amvera чаще всего недоступен, поэтому ключи попыток должны жить в базе:

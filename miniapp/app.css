@@ -420,6 +420,11 @@ main { padding: 12px var(--pad) 0; }
 .hint { margin: 8px 0 0; }
 
 /* === Navigation bar (M3) === */
+/* Первый экран согласия показываем без вкладок: пока его не подтвердили,
+   приложение ведёт себя как бот — сначала окно документов, потом меню. */
+.tabbar[hidden] { display: none; }
+#view-consent { max-width: 560px; margin: 0 auto; }
+#view-consent .card { margin-top: 20px; }
 .tabbar {
   position: fixed;
   left: 0; right: 0; bottom: 0;

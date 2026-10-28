@@ -334,6 +334,45 @@ def test_each_document_returns_to_index():
         assert "Ко всем документам" in html
 
 
+# ==================== Общий стиль документов ====================
+
+def test_documents_use_shared_stylesheet():
+    """Стили не дублируются по страницам: один файл на все документы."""
+    for name in ("index", "privacy", "consent", "offer"):
+        html = _run(bot.handle_legal_doc(_legal_request(name))).text
+        assert 'href="/static/docs.css"' in html, f"{name}: нет общей таблицы стилей"
+        assert "<style>" not in html, f"{name}: остались встроенные стили"
+
+
+def test_guides_use_shared_stylesheet():
+    for path in ("/guide", "/moderator-guide"):
+        html = _run(bot.handle_guide(types.SimpleNamespace(path=path))).text
+        assert 'href="/static/docs.css"' in html, f"{path}: нет общей таблицы стилей"
+        assert "<style>" not in html, f"{path}: остались встроенные стили"
+
+
+def test_shared_stylesheet_is_served():
+    resp = _run(bot.handle_shared_static(
+        types.SimpleNamespace(match_info={"file": "docs.css"})
+    ))
+    assert resp.status == 200
+    assert resp.content_type == "text/css"
+    assert "--md-primary: #5b2bd6" in resp.text, "палитра мини-приложения"
+
+
+def test_shared_static_serves_only_known_files():
+    """Маршрут не должен отдавать произвольные файлы из static/."""
+    for name in ("../bot.py", "guide.html", ""):
+        try:
+            _run(bot.handle_shared_static(
+                types.SimpleNamespace(match_info={"file": name})
+            ))
+        except Exception as exc:
+            assert getattr(exc, "status", None) == 404 or "NotFound" in type(exc).__name__
+        else:
+            raise AssertionError(f"ожидали 404 для {name!r}")
+
+
 def test_bot_started_shows_gate_instead_of_menu(monkeypatch, fake_redis):
     monkeypatch.setattr(menu, "has_full_consent", lambda uid, ver: False)
     monkeypatch.setattr(menu, "get_user_consents", lambda uid: {})

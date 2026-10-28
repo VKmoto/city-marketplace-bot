@@ -129,6 +129,24 @@ async def handle_legal_doc(request: web.Request) -> web.Response:
     return web.Response(text=html, content_type="text/html", charset="utf-8")
 
 
+async def handle_shared_static(request: web.Request) -> web.Response:
+    """Статика для документов и гайдов (пока только общий стиль).
+
+    Один stylesheet на все страницы: юридические тексты и гайды выглядят так же,
+    как мини-приложение. Белый список имён — чтобы маршрут не отдавал что попало.
+    """
+    name = request.match_info.get("file", "")
+    if name not in {"docs.css"}:
+        raise web.HTTPNotFound()
+    path = Path(__file__).parent / "static" / name
+    try:
+        body = await asyncio.to_thread(path.read_bytes)
+    except FileNotFoundError:
+        raise web.HTTPNotFound()
+    return web.Response(body=body, content_type="text/css", charset="utf-8",
+                        headers={"Cache-Control": "no-cache"})
+
+
 async def handle_guide(request: web.Request) -> web.Response:
     """Гайд для владельцев каналов (/guide) и памятка для модераторов
     (/moderator-guide).
@@ -1055,6 +1073,7 @@ def create_app() -> web.Application:
     app.router.add_get("/legal/{doc}", handle_legal_doc)
     app.router.add_get("/guide", handle_guide)
     app.router.add_get("/moderator-guide", handle_guide)
+    app.router.add_get("/static/{file}", handle_shared_static)
     # Мини-приложение «Подать объявление»: страница и её API на том же домене
     app.router.add_get("/app", miniapp_api.handle_index)
     app.router.add_get("/app/", miniapp_api.handle_index)

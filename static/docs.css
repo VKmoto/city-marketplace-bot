@@ -1,0 +1,239 @@
+/* Общий стиль документов «Городской барахолки»: юридические тексты и гайды.
+   Палитра и формы — те же, что в мини-приложении (Material Design 3, схема C):
+   фиолетовый primary на тёплой бумажной подложке, белые карточки, бирюзовые
+   акценты. Один файл на все страницы, чтобы они не разъезжались. */
+
+@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap");
+
+:root {
+  --md-primary: #5b2bd6;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #e7deff;
+  --md-on-primary-container: #1b0057;
+  --md-secondary-container: #9cf1f4;
+  --md-on-secondary-container: #002022;
+  --md-error: #b3261e;
+  --md-error-container: #f9dedc;
+  --md-on-error-container: #410e0b;
+  --md-surface: #fff0f2;
+  --md-surface-container: #ffe8ec;
+  --md-surface-container-high: #ffdce2;
+  --md-on-surface: #201a1b;
+  --md-on-surface-variant: #524345;
+  --md-on-surface-faint: #7a6b6d;
+  --md-outline: #857375;
+  --md-outline-variant: #d8c2c4;
+  --md-corner-sm: 8px;
+  --md-corner-md: 12px;
+  --md-corner-lg: 16px;
+  --md-shadow: 0 1px 3px rgba(32, 26, 27, 0.10);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  -webkit-font-smoothing: antialiased;
+}
+
+body { padding: 16px 16px 40px; }
+
+/* Гайды — колонка из карточек, как экраны приложения; документ — одна карточка */
+.wrap { max-width: 760px; margin: 0 auto; }
+
+.wrap > header, .wrap > section {
+  background: #ffffff;
+  border-radius: var(--md-corner-lg);
+  padding: 18px 20px;
+  margin: 0 0 12px;
+  box-shadow: var(--md-shadow);
+}
+
+.wrap > header { padding: 22px 20px 18px; }
+.wrap > header h1 { margin: 0 0 6px; }
+.wrap h2 { margin-top: 0; }
+
+.doc {
+  max-width: 760px;
+  margin: 0 auto;
+  background: #ffffff;
+  border-radius: var(--md-corner-lg);
+  padding: 24px 20px 28px;
+  box-shadow: var(--md-shadow);
+}
+
+/* «← Все документы» над карточкой */
+.nav {
+  max-width: 760px;
+  margin: 0 auto 10px;
+  font-size: 14px;
+}
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 999px;
+  color: var(--md-primary);
+  text-decoration: none;
+}
+.nav a:hover { border-color: var(--md-primary); background: var(--md-surface-container); }
+
+/* Шапка гайда — как верхняя панель приложения */
+.wrap > header {
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--md-outline-variant);
+  margin-bottom: 20px;
+}
+
+h1 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 500;
+  color: var(--md-on-surface);
+}
+
+h2 {
+  margin: 28px 0 10px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 500;
+  color: var(--md-on-primary-container);
+}
+
+h3 {
+  margin: 20px 0 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+p { margin: 0 0 12px; }
+
+.lead, .meta {
+  color: var(--md-on-surface-faint);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+ul, ol { margin: 0 0 14px; padding-left: 22px; }
+li { margin: 0 0 6px; }
+li::marker { color: var(--md-primary); font-weight: 500; }
+
+a { color: var(--md-primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+strong, b { font-weight: 500; }
+u { text-decoration-color: var(--md-primary); }
+
+/* Врезки: .box, .box.good, .box.warn, .note */
+.box, .note {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--md-corner-md);
+  background: var(--md-surface-container);
+  border-left: 3px solid var(--md-primary);
+}
+.box.good {
+  background: var(--md-secondary-container);
+  border-left-color: #00696e;
+  color: var(--md-on-secondary-container);
+}
+.box.warn {
+  background: var(--md-error-container);
+  border-left-color: var(--md-error);
+  color: var(--md-on-error-container);
+}
+.note { font-size: 15px; }
+
+/* Нумерованные шаги: круг с номером в цветах приложения */
+ol.steps { counter-reset: step; list-style: none; padding-left: 0; }
+ol.steps > li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 44px;
+  margin-bottom: 12px;
+}
+ol.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Таблицы (реквизиты, права) */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 16px;
+  font-size: 15px;
+  line-height: 22px;
+}
+th, td {
+  padding: 8px 10px;
+  border: 1px solid var(--md-outline-variant);
+  text-align: left;
+  vertical-align: top;
+}
+th { background: var(--md-surface-container); font-weight: 500; }
+
+code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--md-surface-container-high);
+  font-size: 14px;
+}
+
+details {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--md-corner-md);
+  background: var(--md-surface-container);
+}
+summary { cursor: pointer; font-weight: 500; color: var(--md-primary); }
+details[open] { background: #ffffff; border: 1px solid var(--md-outline-variant); }
+
+/* Список документов на /legal */
+a.card {
+  display: block;
+  padding: 14px 16px;
+  margin: 0 0 10px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-corner-md);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 200ms, background 200ms;
+}
+a.card:hover { border-color: var(--md-primary); background: var(--md-surface); }
+a.card b { display: block; font-size: 16px; margin-bottom: 2px; }
+a.card span { color: var(--md-on-surface-variant); font-size: 14px; }
+
+/* Футер страницы */
+footer {
+  max-width: 760px;
+  margin: 16px auto 0;
+  color: var(--md-on-surface-faint);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

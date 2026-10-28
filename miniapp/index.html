@@ -17,19 +17,9 @@
   </header>
 
   <main id="views">
-    <!-- ПОДАТЬ -->
-    <section class="view" id="view-create" hidden>
-      <div class="card card--edit" id="editBanner" hidden>
-        <div class="edit__row">
-          <div>
-            <h2 class="card__title" id="editTitle">Изменяем объявление</h2>
-            <p class="card__text" id="editText">После сохранения объявление снова проверит модератор.</p>
-          </div>
-          <button type="button" class="btn btn--ghost btn--small" id="editCancel">Отменить</button>
-        </div>
-      </div>
-
-      <div class="card" id="consentCard" hidden>
+    <!-- СОГЛАСИЕ: первый экран при первом входе, пока его нет в боте -->
+    <section class="view" id="view-consent" hidden>
+      <div class="card" id="consentCard">
         <h2 class="card__title">Подтвердите согласие</h2>
         <p class="card__text">Без этого мы не сможем принять объявление. Документы откроются в браузере.</p>
         <label class="check">
@@ -41,11 +31,22 @@
           <span>Условия оферты</span>
         </label>
         <div class="card__links">
-          <a href="#" data-legal="privacy">Политика</a>
-          <a href="#" data-legal="consent">Согласие</a>
-          <a href="#" data-legal="offer">Оферта</a>
+          <a href="#" data-legal="index">📜 Ознакомиться с документами</a>
         </div>
         <button class="btn btn--primary" id="consentSave">Подтвердить</button>
+      </div>
+    </section>
+
+    <!-- ПОДАТЬ -->
+    <section class="view" id="view-create" hidden>
+      <div class="card card--edit" id="editBanner" hidden>
+        <div class="edit__row">
+          <div>
+            <h2 class="card__title" id="editTitle">Изменяем объявление</h2>
+            <p class="card__text" id="editText">После сохранения объявление снова проверит модератор.</p>
+          </div>
+          <button type="button" class="btn btn--ghost btn--small" id="editCancel">Отменить</button>
+        </div>
       </div>
 
       <form id="createForm" class="stack" autocomplete="off">
