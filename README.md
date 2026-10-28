@@ -13,7 +13,8 @@
 
 - **Python 3.12+**, веб-фреймворк **aiohttp** (вебхук-сервер, без тяжёлых зависимостей).
 - **PostgreSQL** — объявления, каналы, пользователи, диалоги (схема создаётся автоматически при старте).
-- **Redis** — FSM-состояния пользователей и rate limiting.
+- **Redis** — FSM-состояния пользователей, rate limiting и ключи попыток мини-приложения
+  (если Redis недоступен, ключи попыток пишутся в PostgreSQL).
 - **MAX Bot API** (`platform-api2.max.ru`) — вебхуки, сообщения, inline-клавиатуры, закрепы.
 
 ```
@@ -29,6 +30,7 @@ handlers/         # router, menu, seller, buyer, moderator, admin, publishing
                   # publishing — единственное место, где пост публикуется в канал
 middlewares/      # проверка секрета вебхука, rate limiter (Redis или память)
 utils/            # fsm (Redis, с резервом в памяти), redis_guard (работа без Redis),
+                  # miniapp (подпись initData; ключи попыток: Redis → база → память),
                   # worker (потоки апдейтов), common (хелперы MAX API),
                   # notify (уведомления и тихий режим), audit (журнал действий),
                   # billing (что включается после оплаты), payments (подписи
@@ -119,7 +121,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `DATABASE_URL` | да | DSN PostgreSQL (`postgresql://user:pass@host:5432/db`) |
 | `WEBHOOK_SECRET` | да | Секрет вебхука (5–256 символов, `A-Za-z0-9_-`) |
 | `WEBHOOK_URL` | да | Публичный HTTPS-домен (на Amvera вида `https://<project>-<user>.amvera.io`) |
-| `REDIS_URL` | нет | DSN Redis. Без него бот работает, но FSM и rate-limit живут в памяти процесса и не переживают перезапуск |
+| `REDIS_URL` | нет | DSN Redis. Без него бот работает: FSM и rate-limit живут в памяти процесса (не переживают перезапуск), ключи попыток мини-приложения — в PostgreSQL |
 | `PORT` | нет | Порт aiohttp (по умолчанию 80; Amvera проксирует 443 → containerPort) |
 | `LOG_LEVEL` | нет | Уровень логирования (INFO) |
 | `ADMIN_USER_ID` | нет | user_id админа в MAX (даёт доступ к админ-панели) |
@@ -235,7 +237,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 816 тестов
+python -m pytest        # 822 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

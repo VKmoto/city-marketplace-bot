@@ -1742,6 +1742,67 @@ def replace_listing_photos(listing_id: int, payloads: list) -> None:
             )
 
 
+# ==================== Ключи попыток мини-приложения ====================
+#
+# Когда Redis недоступен (а на Amvera он чаще всего недоступен), идемпотентность
+# отправки живёт в базе: переживает перезапуск контейнера, в отличие от словаря в
+# памяти процесса. Просроченная запись считается свободной.
+
+def claim_attempt_key(key: str, ttl_seconds: int = 600) -> tuple[bool, Optional[int]]:
+    """Занимает ключ попытки: `(новая ли, id уже созданного объявления)`."""
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM miniapp_attempts WHERE attempt_key = %s AND expires_at < NOW()",
+            (key,),
+        )
+        # ON CONFLICT DO NOTHING — атомарная проверка: из двух одновременных
+        # запросов строку вставит ровно один.
+        cur.execute(
+            """
+            INSERT INTO miniapp_attempts (attempt_key, listing_id, expires_at)
+            VALUES (%s, NULL, NOW() + make_interval(secs => %s))
+            ON CONFLICT (attempt_key) DO NOTHING
+            RETURNING attempt_key
+            """,
+            (key, int(ttl_seconds)),
+        )
+        if cur.fetchone():
+            return True, None
+        cur.execute(
+            "SELECT listing_id FROM miniapp_attempts WHERE attempt_key = %s", (key,)
+        )
+        row = cur.fetchone()
+    return False, (row["listing_id"] if row else None)
+
+
+def remember_attempt_key(key: str, listing_id: int, ttl_seconds: int = 600) -> None:
+    """Запоминает, какое объявление создано этой попыткой."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO miniapp_attempts (attempt_key, listing_id, expires_at)
+            VALUES (%s, %s, NOW() + make_interval(secs => %s))
+            ON CONFLICT (attempt_key) DO UPDATE
+               SET listing_id = EXCLUDED.listing_id,
+                   expires_at = EXCLUDED.expires_at
+            """,
+            (key, int(listing_id), int(ttl_seconds)),
+        )
+
+
+def release_attempt_key(key: str) -> None:
+    """Снимает метку: создание не удалось, повтор должен пройти."""
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM miniapp_attempts WHERE attempt_key = %s", (key,))
+
+
+def purge_expired_attempts() -> int:
+    """Убирает истёкшие ключи: иначе таблица растёт с каждой отправкой."""
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM miniapp_attempts WHERE expires_at < NOW()")
+        return cur.rowcount
+
+
 def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
     """Города публикации для набора объявлений — одним запросом.
 

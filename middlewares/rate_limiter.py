@@ -26,7 +26,14 @@ _windows_lock = threading.Lock()
 def get_redis() -> redis.Redis:
     global _redis_client
     if _redis_client is None:
-        _redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+        # Таймаут короткий: недоступный Redis не должен задерживать обработку
+        # апдейта — счётчики продолжат работать в памяти процесса.
+        _redis_client = redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
     return _redis_client
 
 

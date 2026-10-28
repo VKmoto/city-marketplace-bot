@@ -871,3 +871,192 @@ def test_index_page_uses_single_build_marker():
     assert status == 200
     assert "__BUILD__" not in data["raw"], "плейсхолдер должен быть заменён"
     assert data["raw"].count(f"?v={miniapp_api.BUILD}") == 2, "CSS и JS — одной сборки"
+
+
+# ==================== Резервное хранилище ключей попыток ====================
+#
+# Redis на Amvera чаще всего недоступен, поэтому ключи попыток должны жить в базе:
+# словарь в памяти не переживает перезапуск контейнера, и дубль объявления
+# становился возможным ровно после деплоя.
+
+def test_attempts_use_database_when_redis_is_down(monkeypatch):
+    import models
+
+    monkeypatch.setattr(miniapp, "_use_fallback", True)
+    calls = []
+    monkeypatch.setattr(
+        models, "claim_attempt_key",
+        lambda key, ttl: calls.append(("claim", key)) or (True, None),
+    )
+    monkeypatch.setattr(
+        models, "remember_attempt_key",
+        lambda key, listing_id, ttl: calls.append(("remember", listing_id)),
+    )
+    monkeypatch.setattr(
+        models, "release_attempt_key",
+        lambda key: calls.append(("release", key)),
+    )
+
+    assert miniapp.claim_attempt("k1") == (True, None)
+    miniapp.remember_attempt("k1", 42)
+    miniapp.release_attempt("k1")
+
+    assert calls == [("claim", "k1"), ("remember", 42), ("release", "k1")]
+
+
+def test_attempts_fall_back_to_memory_when_database_fails(monkeypatch):
+    """И база недоступна — работаем, но предупреждаем в лог."""
+    import models
+
+    monkeypatch.setattr(miniapp, "_use_fallback", True)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("база недоступна")
+
+    monkeypatch.setattr(models, "claim_attempt_key", boom)
+    monkeypatch.setattr(models, "remember_attempt_key", boom)
+    monkeypatch.setattr(models, "release_attempt_key", boom)
+
+    assert miniapp.claim_attempt("mem-1") == (True, None)
+    miniapp.remember_attempt("mem-1", 7)
+    assert miniapp.claim_attempt("mem-1") == (False, 7)
+    miniapp.release_attempt("mem-1")
+    assert miniapp.claim_attempt("mem-1") == (True, None)
+
+
+def test_startup_check_switches_to_database(monkeypatch):
+    """Проверка при старте: Redis не ответил — до перезапуска работаем с базой."""
+    from utils import redis_guard
+
+    class Broken:
+        def ping(self):
+            raise OSError("нет связи")
+
+    monkeypatch.setattr(miniapp, "get_client", lambda: Broken())
+    monkeypatch.setattr(redis_guard, "enabled", lambda: True)
+    monkeypatch.setattr(miniapp, "_use_fallback", False)
+    redis_guard.reset()
+
+    status = miniapp.storage_status()
+
+    assert "база данных" in status
+    assert miniapp._use_fallback is True, "Redis больше не дёргаем до перезапуска"
+    assert redis_guard.ready() is False
+
+
+def test_submit_works_when_redis_is_down(monkeypatch):
+    """Полный путь: Redis недоступен, ключи в базе, дубль не создаётся."""
+    import models
+
+    monkeypatch.setattr(miniapp, "_use_fallback", True)
+    stored = {}
+
+    def claim(key, ttl):
+        if key in stored:
+            return False, stored[key]
+        stored[key] = None
+        return True, None
+
+    monkeypatch.setattr(models, "claim_attempt_key", claim)
+    monkeypatch.setattr(
+        models, "remember_attempt_key", lambda key, lid, ttl: stored.update({key: lid})
+    )
+    monkeypatch.setattr(models, "release_attempt_key", lambda key: stored.pop(key, None))
+
+    created = []
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.append(kwargs["title"]) or 555)
+    headers = {"X-Init-Data": make_init_data(query_id="q-db")}
+    body = {"cities": [-100], "category_id": 1, "title": "Велосипед",
+            "contact": "+7 900 000-00-00", "attempt_id": "db-1"}
+
+    first, data1 = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+    second, data2 = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert first == 200, data1
+    assert data1["listing_id"] == 555
+    assert second == 200, data2
+    assert data2["duplicate"] is True
+    assert data2["listing_id"] == 555
+    assert created == ["Велосипед"], "объявление создано один раз, хотя Redis лежит"
+
+
+# ==================== Запросы к таблице miniapp_attempts ====================
+#
+# Настоящей базы в тестах нет, поэтому проверяем ветки Python-логики на фейковом
+# курсоре: именно здесь легко ошибиться в разборе строки или в порядке запросов.
+
+class _AttemptCursor:
+    """Курсор: отдаёт строку на RETURNING, дальше — найденное объявление."""
+
+    def __init__(self, inserted: bool, listing_id=None, rowcount: int = 0):
+        self.inserted = inserted
+        self.listing_id = listing_id
+        self.rowcount = rowcount
+        self.executed = []
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+
+    def fetchone(self):
+        sql = self.executed[-1][0] if self.executed else ""
+        if "RETURNING" in sql:
+            # INSERT вернул строку только если ключ действительно заняли.
+            return {"attempt_key": "k"} if self.inserted else None
+        return {"listing_id": self.listing_id}
+
+
+class _AttemptCtx:
+    def __init__(self, cur):
+        self.cur = cur
+
+    def __enter__(self):
+        return self.cur
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_claim_attempt_key_in_database(monkeypatch):
+    import models
+
+    # Новая попытка: INSERT ... ON CONFLICT ... RETURNING вернул строку.
+    fresh = _AttemptCursor(inserted=True)
+    monkeypatch.setattr(models, "db_cursor", lambda: _AttemptCtx(fresh))
+
+    assert models.claim_attempt_key("k", 600) == (True, None)
+    sql = " ".join(statement for statement, _params in fresh.executed)
+    assert "ON CONFLICT" in sql and "DO NOTHING" in sql
+    assert "make_interval" in sql, "срок жизни ключа задаётся параметром"
+
+    # Повтор: вставить не удалось, SELECT отдал объявление этой попытки.
+    repeated = _AttemptCursor(inserted=False, listing_id=42)
+    monkeypatch.setattr(models, "db_cursor", lambda: _AttemptCtx(repeated))
+
+    assert models.claim_attempt_key("k", 600) == (False, 42)
+
+
+def test_remember_release_and_purge_attempts(monkeypatch):
+    import models
+
+    executed = []
+
+    class Cursor(_AttemptCursor):
+        def __init__(self):
+            super().__init__(inserted=False, rowcount=3)
+            self.executed = executed
+
+    monkeypatch.setattr(models, "db_cursor", lambda: _AttemptCtx(Cursor()))
+
+    models.remember_attempt_key("k", 42, 600)
+    models.release_attempt_key("k")
+    assert models.purge_expired_attempts() == 3
+
+    remember_sql, remember_params = executed[0]
+    assert "listing_id" in remember_sql and "ON CONFLICT" in remember_sql
+    assert remember_params == ("k", 42, 600)
+
+    assert "DELETE FROM miniapp_attempts" in executed[1][0]
+    assert executed[1][1] == ("k",)
+
+    assert "expires_at < NOW()" in executed[2][0]

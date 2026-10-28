@@ -245,6 +245,17 @@ CREATE TABLE IF NOT EXISTS channel_payouts (
     tax_percent INT DEFAULT 0
 );
 
+-- Ключи попыток отправки из мини-приложения. Redis на Amvera часто недоступен,
+-- поэтому идемпотентность живёт в базе: переживает перезапуск контейнера, в
+-- отличие от словаря в памяти процесса. Просроченная запись считается свободной.
+CREATE TABLE IF NOT EXISTS miniapp_attempts (
+    attempt_key TEXT PRIMARY KEY,
+    listing_id INT,
+    created_at TIMESTAMP DEFAULT NOW(),
+    expires_at TIMESTAMP NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_miniapp_attempts_expires ON miniapp_attempts(expires_at);
+
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
 CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings(seller_id);
 CREATE INDEX IF NOT EXISTS idx_listing_channels_status ON listing_channels(status, channel_id);

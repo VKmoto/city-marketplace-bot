@@ -31,7 +31,14 @@ _memory_lock = threading.Lock()
 def get_client() -> redis.Redis:
     global _client
     if _client is None:
-        _client = redis.from_url(REDIS_URL, decode_responses=True)
+        # Таймауты короткие: если Redis не отвечает, бот не должен ждать его в
+        # каждом апдейте — через две секунды redis_guard переключит на память.
+        _client = redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
     return _client
 
 

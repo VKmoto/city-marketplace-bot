@@ -38,6 +38,7 @@ from middlewares.webhook_secret import verify_webhook_request
 from middlewares.rate_limiter import is_rate_limited
 from max_api import MaxAPI
 from utils import fsm
+from utils import miniapp
 from utils import notify
 from utils.tls import check_max_api_tls
 from utils.worker import UpdateWorkers
@@ -479,6 +480,9 @@ async def on_startup(app: web.Application) -> None:
     init_db()
     # Видно сразу: Redis или резервное хранение в памяти (бот работает и без Redis)
     logger.info("Хранилище состояний и счётчиков: %s", fsm.storage_status())
+    # Ключи попыток мини-приложения: Redis, а если он недоступен — наша база.
+    # Проверка тут же и решает, куда писать до перезапуска.
+    logger.info("Ключи попыток мини-приложения: %s", miniapp.storage_status())
     api = MaxAPI(BOT_TOKEN)
     app["max_api"] = api
 
@@ -905,6 +909,7 @@ async def _maintenance_loop() -> None:
         autodelete_old_listings,
         expire_promotions,
         purge_deleted_listings,
+        purge_expired_attempts,
         purge_old_payments,
     )
 
@@ -932,6 +937,11 @@ async def _maintenance_loop() -> None:
                         "Хранение: удалено %s, обезличено %s",
                         purged["deleted"], purged["anonymized"],
                     )
+                # Ключи попыток мини-приложения живут 10 минут; чистим, чтобы
+                # таблица не росла с каждой отправкой
+                expired_attempts = purge_expired_attempts()
+                if expired_attempts:
+                    logger.info("Ключи попыток: удалено истёкших %s", expired_attempts)
             except Exception:
                 logger.exception("Ошибка обслуживания объявлений")
             await asyncio.sleep(DAY_SECONDS)
