@@ -52,6 +52,7 @@ from models import (
     get_pending_payment_for,
     get_pending_payments_for_user,
     get_pins_for_listings,
+    get_listing_pins,
     get_root_categories,
     get_seller_listings,
     get_subcategories,
@@ -829,6 +830,12 @@ async def handle_update(request: web.Request) -> web.Response:
         if api is not None:
             await _hide_channel_posts(api, listing_id)
         if city_changes:
+            if api is not None:
+                from utils.billing import release_channel_pin
+
+                # Снятый город с платным закрепом: место в шапке возвращаем каналу
+                for cid in city_changes.get("pinned_removed", []):
+                    await release_channel_pin(api, int(cid))
             for cid in city_changes["removed"]:
                 remove_listing_channel(listing_id, cid)
             for cid in city_changes["added"]:
@@ -1200,6 +1207,20 @@ async def handle_delete(request: web.Request) -> web.Response:
 
     api = request.app.get("max_api")
     if api is not None:
+        # Платное объявление могло висеть в шапке канала: возвращаем шапку сразу,
+        # а не через срок закрепа — человек вправе убрать своё объявление
+        try:
+            from utils.billing import release_channel_pin
+
+            for pin in get_listing_pins(listing_id):
+                await release_channel_pin(
+                    api, int(pin["channel_id"]),
+                    header_mid=str(pin.get("header_mid") or ""),
+                )
+        except Exception:
+            logger.exception(
+                "Не удалось вернуть шапку канала после удаления %s", listing_id
+            )
         try:
             from handlers.seller import _hide_channel_posts
 

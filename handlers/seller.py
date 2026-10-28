@@ -37,6 +37,7 @@ from models import (
     get_listing_channel_ids,
     get_listing_post_targets,
     get_pins_for_listings,
+    get_listing_pins,
     add_listing_channel,
     remove_listing_channel,
     update_listing_field,
@@ -529,6 +530,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         listing = get_listing(lid)
         if listing and listing["seller_id"] == user_id:
+            await _release_listing_pins(api, lid)
             await _hide_channel_posts(api, lid)
             delete_listing(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
@@ -541,6 +543,7 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         listing = get_listing(lid)
         if listing and listing["seller_id"] == user_id:
+            await _release_listing_pins(api, lid)
             await _hide_channel_posts(api, lid)
             mark_listing_sold(lid)
         await _show_my_listings(user_id, api, edit_msg_id=msg_id)
@@ -835,6 +838,7 @@ async def _apply_edit_cities(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
 ) -> None:
     """Применяет новый набор городов: добавляет, снимает и отправляет на проверку."""
+    from utils.billing import release_channel_pin
     from utils.city_change import CityChangeError, plan_city_change
 
     listing = _own_listing(user_id, listing_id)
@@ -860,6 +864,9 @@ async def _apply_edit_cities(
 
     try:
         await _hide_channel_posts(api, listing_id)
+        # Снятые города с платным закрепом: место в шапке возвращаем шапке канала
+        for channel_id in plan.get("pinned_removed", []):
+            await release_channel_pin(api, int(channel_id))
         for channel_id in plan["removed"]:
             remove_listing_channel(listing_id, channel_id)
         for channel_id in plan["added"]:
@@ -1023,6 +1030,25 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
     if edit_note:
         note = f"{edit_note}\n\n{note}"
     await _render_listing_manage(user_id, api, msg_id, listing_id, note=note)
+
+
+async def _release_listing_pins(api: MaxAPI, listing_id: int) -> None:
+    """Возвращает шапки каналов, где объявление было платно закреплено.
+
+    Объявление снимают или удаляют — место в шапке освобождаем сразу: держать его
+    оплаченным мёртвым объявлением нельзя, а человек вправе убрать своё.
+    """
+    from utils.billing import release_channel_pin
+
+    for pin in get_listing_pins(listing_id):
+        try:
+            await release_channel_pin(
+                api, int(pin["channel_id"]), header_mid=str(pin.get("header_mid") or "")
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось вернуть шапку канала %s", pin.get("channel_id")
+            )
 
 
 async def _hide_channel_posts(api: MaxAPI, listing_id: int) -> None:

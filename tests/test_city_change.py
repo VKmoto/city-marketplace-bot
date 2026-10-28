@@ -12,16 +12,18 @@ CHANNELS = [
 
 def test_adding_a_city():
     plan = plan_city_change([-100, -200], [-100], CHANNELS)
-    assert plan == {"added": [-200], "removed": []}
+    assert plan == {"added": [-200], "removed": [], "pinned_removed": []}
 
 
 def test_removing_a_city():
     plan = plan_city_change([-100], [-100, -200], CHANNELS)
-    assert plan == {"added": [], "removed": [-200]}
+    assert plan == {"added": [], "removed": [-200], "pinned_removed": []}
 
 
 def test_same_set_means_no_changes():
-    assert plan_city_change([-100], [-100], CHANNELS) == {"added": [], "removed": []}
+    assert plan_city_change([-100], [-100], CHANNELS) == {
+        "added": [], "removed": [], "pinned_removed": [],
+    }
 
 
 def test_needs_at_least_one_city():
@@ -56,7 +58,13 @@ def test_paused_city_can_stay():
     assert plan["removed"] == [-100]
 
 
-def test_pinned_city_cannot_be_removed():
-    with pytest.raises(CityChangeError) as error:
-        plan_city_change([-100], [-100, -200], CHANNELS, pinned_channel=-200)
-    assert error.value.code == "pinned"
+def test_pinned_city_can_be_removed():
+    """Объявление можно убрать из города с платным закрепом: шапка вернётся сама."""
+    plan = plan_city_change([-100], [-100, -200], CHANNELS, pinned_channel=-200)
+    assert plan["removed"] == [-200]
+    assert plan["pinned_removed"] == [-200], "закреп этого канала надо освободить"
+
+
+def test_pinned_city_kept_means_nothing_to_release():
+    plan = plan_city_change([-100, -200], [-100, -200], CHANNELS, pinned_channel=-200)
+    assert plan["pinned_removed"] == []

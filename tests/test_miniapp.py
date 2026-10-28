@@ -552,6 +552,32 @@ def _update_body(**overrides):
     return body
 
 
+def test_delete_releases_the_channel_pin(monkeypatch):
+    """Удаляем объявление — шапка канала возвращается на место."""
+    released = []
+
+    async def fake_release(api, channel_id, header_mid=""):
+        released.append((channel_id, header_mid))
+        return True
+
+    monkeypatch.setattr("utils.billing.release_channel_pin", fake_release)
+    monkeypatch.setattr(miniapp_api, "get_listing_pins", lambda lid: [
+        {"channel_id": -100, "header_mid": "h-1"},
+    ])
+    monkeypatch.setattr("handlers.seller._hide_channel_posts",
+                        lambda api, lid: asyncio.sleep(0))
+
+    status, data = request(
+        "POST", "/api/miniapp/delete",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 200, data
+    assert released == [(-100, "h-1")], "закреп снят, шапка возвращена"
+
+
 def test_update_adds_a_new_city(monkeypatch):
     """Правка может расширить географию: новый город уходит на модерацию."""
     added, removed, moderated = _patch_city_edit(
@@ -621,12 +647,19 @@ def test_update_refuses_paused_city(monkeypatch):
     assert data["error"] == "city_paused"
 
 
-def test_update_refuses_to_unpin_a_paid_city(monkeypatch):
-    """Нельзя убрать город, где объявление закреплено платно."""
+def test_update_frees_the_pin_when_city_is_removed(monkeypatch):
+    """Нельзя держать шапку канала занятой: снятому городу возвращаем шапку."""
     _patch_city_edit(
         monkeypatch, [-100, -200], _channels(-100, -200),
         pins={42: {"channel_id": -200, "until": None}},
     )
+    released = []
+
+    async def fake_release(api, channel_id, header_mid=""):
+        released.append(channel_id)
+        return True
+
+    monkeypatch.setattr("utils.billing.release_channel_pin", fake_release)
 
     status, data = request(
         "POST", "/api/miniapp/update",
@@ -635,8 +668,9 @@ def test_update_refuses_to_unpin_a_paid_city(monkeypatch):
         json_body=_update_body(city_ids=[-100]),
     )
 
-    assert status == 409
-    assert data["error"] == "pinned"
+    assert status == 200, data
+    assert released == [-200], "закреп снятого города освобождён"
+    assert data["remoderated"] is True
 
 
 def test_update_keeps_existing_city_choice(monkeypatch):

@@ -2229,6 +2229,24 @@ def drop_channel_pin(channel_id: int) -> None:
         cur.execute("DELETE FROM channel_pins WHERE channel_id = %s", (channel_id,))
 
 
+def get_listing_pins(listing_id: int) -> list[dict]:
+    """Все действующие закрепы объявления — по каналам.
+
+    Нужно при удалении и снятии города: место в шапке освобождаем сразу, а не
+    ждём окончания оплаченного срока.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM channel_pins
+            WHERE listing_id = %s AND pinned_until > NOW()
+            ORDER BY channel_id
+            """,
+            (listing_id,),
+        )
+        return cur.fetchall()
+
+
 def get_pins_for_listings(listing_ids: list[int]) -> dict[int, dict]:
     """Действующие закрепы объявлений: {listing_id: строка channel_pins}."""
     if not listing_ids:

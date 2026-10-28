@@ -171,6 +171,49 @@ async def _current_header_mid(api: MaxAPI, channel_id: int) -> str:
     return mid if mid and text.startswith("Добро пожаловать") else ""
 
 
+async def release_channel_pin(
+    api: MaxAPI, channel_id: int, header_mid: str = ""
+) -> bool:
+    """Снимает платный закреп канала и возвращает нашу шапку.
+
+    Нужен не только по истечении срока: объявление могут удалить или убрать из
+    города. Место в шапке нельзя держать оплаченным мёртвым объявлением — сразу
+    возвращаем шапку канала. `header_mid` берём из строки закрепа, а если её уже
+    нет — из самого канала.
+    """
+    try:
+        await api.unpin_message(channel_id)
+    except Exception:
+        logger.warning("Не удалось снять закреп в канале %s", channel_id)
+
+    header_mid = str(header_mid or "")
+    if not header_mid:
+        try:
+            channel = models.get_channel(channel_id) or {}
+            header_mid = str(channel.get("header_mid") or "")
+        except Exception:
+            logger.exception("Не удалось прочитать канал %s", channel_id)
+
+    restored = False
+    if header_mid:
+        try:
+            resp = await api.pin_message(channel_id, header_mid, notify=False)
+            restored = isinstance(resp, dict) and "error" not in resp
+        except Exception:
+            logger.warning(
+                "Не удалось вернуть шапку %s в канале %s", header_mid, channel_id
+            )
+    if not restored:
+        restored = await _publish_and_pin_header(api, channel_id)
+
+    models.drop_channel_pin(channel_id)
+    logger.info(
+        "Закреп в канале %s снят, шапка %s",
+        channel_id, "возвращена" if restored else "не вернулась — нужна проверка",
+    )
+    return restored
+
+
 async def release_expired_pins(api: MaxAPI) -> int:
     """Снимает истёкшие платные закрепы и возвращает нашу шапку.
 
@@ -179,29 +222,8 @@ async def release_expired_pins(api: MaxAPI) -> int:
     """
     pins = models.get_expired_pins()
     for pin in pins:
-        channel_id = int(pin["channel_id"])
-        try:
-            await api.unpin_message(channel_id)
-        except Exception:
-            logger.warning("Не удалось снять закреп в канале %s", channel_id)
-
-        restored = False
-        header_mid = str(pin.get("header_mid") or "")
-        if header_mid:
-            try:
-                resp = await api.pin_message(channel_id, header_mid, notify=False)
-                restored = isinstance(resp, dict) and "error" not in resp
-            except Exception:
-                logger.warning(
-                    "Не удалось вернуть шапку %s в канале %s", header_mid, channel_id
-                )
-        if not restored:
-            restored = await _publish_and_pin_header(api, channel_id)
-
-        models.drop_channel_pin(channel_id)
-        logger.info(
-            "Закреп в канале %s снят, шапка %s",
-            channel_id, "возвращена" if restored else "не вернулась — нужна проверка",
+        await release_channel_pin(
+            api, int(pin["channel_id"]), header_mid=str(pin.get("header_mid") or "")
         )
     return len(pins)
 

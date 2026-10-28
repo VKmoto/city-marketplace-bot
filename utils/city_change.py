@@ -27,10 +27,13 @@ def plan_city_change(
     pinned_channel: Optional[int] = None,
     limit: int = 5,
 ) -> dict:
-    """Проверяет новый набор городов и возвращает `{"added": [...], "removed": [...]}`.
+    """Проверяет новый набор городов и возвращает план изменений.
 
     `channels` — все активные каналы (с `is_paused`), `pinned_channel` — канал, где
-    объявление сейчас платно закреплено (его снимать нельзя).
+    объявление сейчас платно закреплено. Снимать город с закрепом **можно**: снимать
+    объявления человек вправе всегда, а закреп вернётся к шапке канала (это делает
+    вызывающая сторона по `pinned_removed`). Поле оставлено, чтобы вызывающий знал,
+    где нужно освободить место.
     """
     wanted_list: list[int] = []
     for raw in wanted:
@@ -58,13 +61,14 @@ def plan_city_change(
                 "Этот город сейчас не принимает новые объявления.", "city_paused"
             )
 
-    if pinned_channel and int(pinned_channel) not in wanted_list:
-        raise CityChangeError(
-            "В этом городе объявление закреплено — дождитесь окончания закрепа.",
-            "pinned",
-        )
-
+    removed = [cid for cid in current_list if cid not in wanted_list]
+    pinned_removed = (
+        [int(pinned_channel)]
+        if pinned_channel and int(pinned_channel) in removed
+        else []
+    )
     return {
         "added": [cid for cid in wanted_list if cid not in current_list],
-        "removed": [cid for cid in current_list if cid not in wanted_list],
+        "removed": removed,
+        "pinned_removed": pinned_removed,
     }
