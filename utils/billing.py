@@ -27,6 +27,9 @@ async def apply_successful_payment(api: MaxAPI, payment: dict) -> str:
     if (payment.get("kind") or "promotion") == "placement":
         return await _publish_paid_placement(api, payment, title)
 
+    if (payment.get("kind") or "promotion") == "pin":
+        return await _activate_pin(api, payment, title)
+
     days = payment.get("days") or 0
     if days <= 0:
         return "✅ Оплата получена."
@@ -67,6 +70,129 @@ async def apply_failed_payment(api: MaxAPI, payment: dict) -> str:
         f"❌ Оплата не прошла: продвижение объявления «{title}» не включено. "
         "Можно попробовать ещё раз."
     )
+
+
+async def _activate_pin(api: MaxAPI, payment: dict, title: str) -> str:
+    """Закрепляет пост объявления в канале города на оплаченный срок."""
+    channel_id = payment.get("channel_id")
+    listing_id = payment["listing_id"]
+    days = int(payment.get("days") or 0)
+    if not channel_id or days <= 0:
+        await _notify_admin(
+            api,
+            f"⚠️ Оплата закрепа #{payment.get('payment_id')} пришла без канала или срока — "
+            "нужно вернуть деньги и разобраться.",
+        )
+        return "⚠️ Оплата получена, но закрепить нечего — администратор уже знает."
+
+    mid = ""
+    try:
+        for target in models.get_listing_post_targets(listing_id):
+            if int(target.get("channel_id") or 0) == int(channel_id):
+                mid = str(target.get("message_id") or "")
+                break
+    except Exception:
+        logger.exception(
+            "Не удалось найти пост объявления %s в канале %s", listing_id, channel_id
+        )
+    if not mid:
+        await _notify_admin(
+            api,
+            f"⚠️ Оплата закрепа получена, но поста объявления «{title}» в канале "
+            f"{channel_id} нет — закреплять нечего, нужен возврат.",
+        )
+        return "⚠️ Оплата получена, но пост не найден — администратор уже знает."
+
+    header_mid = await _current_header_mid(api, channel_id)
+    if not models.take_channel_pin(channel_id, listing_id, mid, header_mid, days):
+        busy = models.get_channel_pin(channel_id) or {}
+        await _notify_admin(
+            api,
+            f"⚠️ Оплата закрепа получена, но место в канале {channel_id} уже занято "
+            f"до {busy.get('until')}. Нужен возврат.",
+        )
+        return "⚠️ Место закрепа уже занято — администратор свяжется по возврату."
+
+    try:
+        await api.pin_message(channel_id, mid, notify=True)
+    except Exception:
+        logger.exception("Не удалось закрепить пост %s в канале %s", mid, channel_id)
+        models.drop_channel_pin(channel_id)
+        await _notify_admin(
+            api,
+            f"⚠️ Оплата закрепа получена, но закрепить пост в канале {channel_id} "
+            "не удалось — нужен возврат или повтор вручную.",
+        )
+        return "⚠️ Оплата получена, но закрепить не удалось — администратор уже знает."
+
+    return f"📌 Оплата получена: объявление «{title}» закреплено в канале на {days} дн."
+
+
+async def _current_header_mid(api: MaxAPI, channel_id: int) -> str:
+    """mid нашей шапки, если она сейчас закреплена (чужой закреп не трогаем)."""
+    try:
+        pinned = await api.get_pinned_message(channel_id)
+    except Exception:
+        logger.exception("Не удалось прочитать закреп канала %s", channel_id)
+        return ""
+    message = (pinned or {}).get("message") or {}
+    body = message.get("body") or {}
+    mid = str(body.get("mid") or "")
+    text = str(body.get("text") or "")
+    return mid if mid and text.startswith("Добро пожаловать") else ""
+
+
+async def release_expired_pins(api: MaxAPI) -> int:
+    """Снимает истёкшие платные закрепы и возвращает нашу шапку.
+
+    Вызывается фоновой задачей: место в шапке канала должно освободиться само,
+    иначе там навсегда останется чужое объявление.
+    """
+    pins = models.get_expired_pins()
+    for pin in pins:
+        channel_id = int(pin["channel_id"])
+        try:
+            await api.unpin_message(channel_id)
+        except Exception:
+            logger.warning("Не удалось снять закреп в канале %s", channel_id)
+
+        restored = False
+        header_mid = str(pin.get("header_mid") or "")
+        if header_mid:
+            try:
+                resp = await api.pin_message(channel_id, header_mid, notify=False)
+                restored = isinstance(resp, dict) and "error" not in resp
+            except Exception:
+                logger.warning(
+                    "Не удалось вернуть шапку %s в канале %s", header_mid, channel_id
+                )
+        if not restored:
+            restored = await _publish_and_pin_header(api, channel_id)
+
+        models.drop_channel_pin(channel_id)
+        logger.info(
+            "Закреп в канале %s снят, шапка %s",
+            channel_id, "возвращена" if restored else "не вернулась — нужна проверка",
+        )
+    return len(pins)
+
+
+async def _publish_and_pin_header(api: MaxAPI, channel_id: int) -> bool:
+    """Публикует шапку заново и закрепляет её (если вернуть старую не вышло)."""
+    from keyboards import kb_channel_header
+    from utils.common import bot_deep_link, extract_message_id
+
+    try:
+        bot_url = bot_deep_link(await api.get_username(), f"ch_{channel_id}")
+        resp = await api.publish_channel_header(channel_id, kb_channel_header(bot_url))
+        mid = extract_message_id(resp)
+        if not mid:
+            return False
+        pinned = await api.pin_message(channel_id, mid, notify=False)
+        return isinstance(pinned, dict) and "error" not in pinned
+    except Exception:
+        logger.exception("Не удалось опубликовать шапку в канале %s", channel_id)
+        return False
 
 
 def _listing_title(payment: dict) -> str:

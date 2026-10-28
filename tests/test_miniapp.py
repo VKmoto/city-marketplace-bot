@@ -58,6 +58,7 @@ def _routes(app: web.Application) -> None:
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
     app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
+    app.router.add_post("/api/miniapp/promote", miniapp_api.handle_promote)
     app.router.add_post("/api/miniapp/consent", miniapp_api.handle_consent)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
 
@@ -123,7 +124,10 @@ def _no_db(monkeypatch):
     })
     monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
     monkeypatch.setattr(miniapp_api, "get_listing_photos", lambda lid: [])
+    monkeypatch.setattr(miniapp_api, "get_seller_listings", lambda uid: [])
     monkeypatch.setattr(miniapp_api, "get_listing_cities", lambda ids: {})
+    monkeypatch.setattr(miniapp_api, "get_listing_channels", lambda ids: {})
+    monkeypatch.setattr(miniapp_api, "get_pins_for_listings", lambda ids: {})
     monkeypatch.setattr(miniapp_api, "get_listing_post_targets", lambda lid: [
         {"channel_id": -100, "message_id": "m-1"},
     ])
@@ -1286,3 +1290,104 @@ def test_upsert_user_keeps_known_username(monkeypatch):
     models.upsert_user(7, None)
 
     assert "COALESCE(EXCLUDED.username, users.username)" in executed[0]
+
+
+# ==================== Платные услуги из приложения ====================
+
+def _patch_payments(monkeypatch):
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: True)
+    monkeypatch.setattr(miniapp_api, "create_payment", lambda **kwargs: 77)
+    monkeypatch.setattr(miniapp_api, "get_payment", lambda pid: {
+        "payment_id": pid, "listing_id": 42, "amount": 99, "days": 3,
+    })
+    monkeypatch.setattr(miniapp_api, "get_pending_payment_for", lambda lid, kind: None)
+    monkeypatch.setattr(miniapp_api, "set_payment_external_id", lambda pid, ext: None)
+    monkeypatch.setattr(miniapp_api, "mark_payment_cancelled", lambda pid: None)
+
+    async def fake_created(payment, return_url, description):
+        return {"id": "ext-1",
+                "confirmation": {"confirmation_url": "https://pay.example/1"}}
+
+    monkeypatch.setattr(miniapp_api.payment_api, "create_yookassa_payment", fake_created)
+
+
+def test_promote_returns_payment_link(monkeypatch):
+    _patch_payments(monkeypatch)
+
+    status, data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "highlight", "days": 3},
+    )
+
+    assert status == 200, data
+    assert data["pay_url"] == "https://pay.example/1"
+    assert data["amount"] == 99
+
+
+def test_promote_pin_refuses_busy_channel(monkeypatch):
+    from datetime import datetime
+
+    _patch_payments(monkeypatch)
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(miniapp_api, "get_channel_pin",
+                        lambda cid: {"until": datetime(2026, 11, 1, 12, 0)})
+
+    status, data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "pin", "days": 3, "channel_id": -100},
+    )
+
+    assert status == 409
+    assert data["error"] == "pin_busy"
+    assert data["until"], "фронт показывает, до какой даты занято"
+
+
+def test_promote_requires_published_listing(monkeypatch):
+    _patch_payments(monkeypatch)
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": USER_ID, "title": "Велосипед",
+        "status": "pending",
+    })
+
+    status, data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "highlight", "days": 3},
+    )
+
+    assert status == 409
+    assert data["error"] == "not_published"
+
+
+def test_promote_rejects_unknown_option_and_days(monkeypatch):
+    _patch_payments(monkeypatch)
+
+    status, _data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "boost", "days": 3},
+    )
+    assert status == 400
+
+    status, _data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "highlight", "days": 5},
+    )
+    assert status == 400
+
+
+def test_promote_without_provider_explains(monkeypatch):
+    _patch_payments(monkeypatch)
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: False)
+
+    status, data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "highlight", "days": 3},
+    )
+
+    assert status == 503
+    assert data["error"] == "payments_off"

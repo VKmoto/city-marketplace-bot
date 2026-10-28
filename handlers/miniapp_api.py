@@ -16,35 +16,54 @@ from typing import Optional
 
 from aiohttp import web
 
-from config import BOT_TOKEN, LEGAL_VERSION, MAX_CITIES_PER_LISTING, MAX_PHOTOS_PER_LISTING, WEBHOOK_URL
+from config import (
+    BOT_TOKEN,
+    LEGAL_VERSION,
+    MAX_CITIES_PER_LISTING,
+    MAX_PHOTOS_PER_LISTING,
+    PAYMENT_RETURN_URL,
+    PIN_PRICES,
+    PROMOTION_ENABLED,
+    PROMOTION_PRICES,
+    WEBHOOK_URL,
+)
 from models import (
     add_listing_photo,
     attach_listing_to_channel,
     can_create_listing,
     create_listing,
+    create_payment,
     delete_listing,
     get_active_channels,
     get_category,
     get_category_path,
+    get_channel_pin,
     get_listing,
+    get_listing_channels,
     get_listing_cities,
     get_listing_channel_ids,
     get_listing_mids,
     get_listing_photos,
     get_listing_post_targets,
+    get_payment,
+    get_pending_payment_for,
+    get_pins_for_listings,
     get_root_categories,
     get_seller_listings,
     get_subcategories,
     has_full_consent,
     is_user_blocked,
     log_action,
+    mark_payment_cancelled,
     replace_listing_photos,
     send_listing_to_moderation,
+    set_payment_external_id,
     set_user_consents,
     update_listing_field,
     upsert_user,
 )
 from utils import audit, miniapp, notify
+from utils import payments as payment_api
 from utils.common import (
     extract_phone,
     fmt_price,
@@ -90,7 +109,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-p"
+BUILD = "2026-10-28-q"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -436,6 +455,17 @@ async def handle_dicts(request: web.Request) -> web.Response:
         "cities": cities,
         "catalog_cities": catalog_cities,
         "categories": _category_tree(),
+        "promote": {
+            # Цены для диалога «Выделить»: одинаковый набор сроков у двух услуг
+            "highlight": [
+                {"days": days, "price": price}
+                for days, price in sorted(PROMOTION_PRICES.items())
+            ] if PROMOTION_ENABLED else [],
+            "pin": [
+                {"days": days, "price": price}
+                for days, price in sorted(PIN_PRICES.items())
+            ],
+        },
         "limits": {
             "cities": MAX_CITIES_PER_LISTING,
             "photos": MAX_PHOTOS,
@@ -539,11 +569,16 @@ async def handle_my(request: web.Request) -> web.Response:
     rows = [row for row in get_seller_listings(info["user_id"]) if row["status"] != "deleted"]
     listing_ids = [row["listing_id"] for row in rows]
     cities_map = get_listing_cities(listing_ids)
+    channels_map = get_listing_channels(listing_ids)
+    pins = get_pins_for_listings(listing_ids)
     # Ссылки на фото временные — берём свежие у MAX, как и в каталоге
     photo_map = await _fresh_photo_urls(request.app.get("max_api"), listing_ids)
     items = []
     for row in rows:
         urls = photo_map.get(row["listing_id"], [])
+        pin = pins.get(row["listing_id"]) or {}
+        promoted_until = row.get("promoted_until")
+        pinned_until = pin.get("until")
         items.append({
             "id": row["listing_id"],
             "title": row["title"],
@@ -551,7 +586,10 @@ async def handle_my(request: web.Request) -> web.Response:
             "status": row["status"],
             "status_text": STATUS_TEXT.get(row["status"], row["status"]),
             "cities": cities_map.get(row["listing_id"], []),
+            "channels": channels_map.get(row["listing_id"], []),
             "photo": next((url for url in urls if url), None),
+            "promoted_until": promoted_until.isoformat() if promoted_until else None,
+            "pinned_until": pinned_until.isoformat() if pinned_until else None,
         })
     return _json({"items": items})
 
@@ -805,6 +843,121 @@ async def handle_consent(request: web.Request) -> web.Response:
         "accepted": accepted,
         "consent": has_full_consent(info["user_id"], LEGAL_VERSION),
     })
+
+
+@api_view
+async def handle_promote(request: web.Request) -> web.Response:
+    """Платная услуга из мини-приложения: выделение или закреп в канале города.
+
+    Возвращает ссылку на оплату ЮKassa — приложение откроет её в системном браузере.
+    Сама услуга включится по уведомлению банка, тем же путём, что и оплата из бота
+    (`utils.billing.apply_successful_payment`), поэтому логика одна.
+    """
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+
+    listing_id = _int(body.get("listing_id"))
+    listing = get_listing(listing_id) if listing_id else None
+    if not listing or listing["seller_id"] != user_id:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+    if listing["status"] != "active":
+        return _error("Услуга доступна только для опубликованного объявления.",
+                      status=409, code="not_published")
+
+    option = str(body.get("option") or "").strip()
+    if option == "highlight":
+        kind, prices = "promotion", PROMOTION_PRICES
+        if not PROMOTION_ENABLED:
+            return _error("Выделение объявлений сейчас недоступно.",
+                          status=503, code="disabled")
+    elif option == "pin":
+        kind, prices = "pin", PIN_PRICES
+    else:
+        return _error("Неизвестная услуга.")
+
+    days = _int(body.get("days"))
+    if days not in prices:
+        return _error("Выберите срок услуги.")
+
+    channel_id = None
+    if option == "pin":
+        channel_id = _int(body.get("channel_id"))
+        channel_ids = [int(cid) for cid in get_listing_channel_ids(listing_id)]
+        if not channel_id or channel_id not in channel_ids:
+            return _error("Выберите город, в канале которого закрепить объявление.")
+        busy = get_channel_pin(channel_id)
+        if busy:
+            until = busy.get("until")
+            return _json({
+                "error": "pin_busy",
+                "message": "Место в шапке канала уже занято"
+                           + (f" до {until:%d.%m.%Y %H:%M}" if until else "") + ".",
+                "until": until.isoformat() if until else "",
+            }, status=409)
+
+    if not payment_api.yookassa_enabled():
+        return _error("Оплата в приложении пока недоступна — оплатите из бота.",
+                      status=503, code="payments_off")
+
+    amount = prices[days]
+    payment = get_pending_payment_for(listing_id, kind)
+    if payment and (
+        payment.get("days") != days
+        or float(payment.get("amount") or 0) != float(amount)
+        or (payment.get("channel_id") or None) != channel_id
+    ):
+        mark_payment_cancelled(payment["payment_id"])
+        payment = None
+    if payment:
+        payment_id = payment["payment_id"]
+    else:
+        payment_id = create_payment(
+            listing_id=listing_id,
+            user_id=user_id,
+            amount=amount,
+            days=days,
+            provider="yookassa",
+            kind=kind,
+            channel_id=channel_id,
+        )
+        payment = get_payment(payment_id) or {
+            "payment_id": payment_id, "listing_id": listing_id,
+            "amount": amount, "days": days,
+        }
+
+    created = await payment_api.create_yookassa_payment(
+        payment,
+        return_url=PAYMENT_RETURN_URL,
+        description=_payment_description(option, listing, days, channel_id),
+    )
+    url = ((created or {}).get("confirmation") or {}).get("confirmation_url")
+    if not url:
+        # Заявку закрываем: иначе она висела бы «ожидает оплаты» и мешала новой
+        mark_payment_cancelled(payment_id)
+        return _error("Не удалось создать ссылку на оплату. Попробуйте позже.",
+                      status=502, code="pay")
+    if created.get("id"):
+        set_payment_external_id(payment_id, created["id"])
+    log_action(user_id, audit.ACTION_PAYMENT_CREATED, "payment", payment_id,
+               details=f"{kind} из мини-приложения")
+    return _json({
+        "pay_url": url,
+        "payment_id": payment_id,
+        "amount": float(amount),
+        "days": days,
+    })
+
+
+def _payment_description(option: str, listing: dict, days: int, channel_id) -> str:
+    title = str(listing.get("title") or "")[:40]
+    if option == "pin":
+        return f"Закреп объявления «{title}» в канале {channel_id} на {days} дн."
+    return f"Выделение объявления «{title}» на {days} дн."
 
 
 @api_view

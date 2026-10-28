@@ -132,11 +132,38 @@
     }
     window.location.href = url;
   }
-  function showConfirm(text, yesLabel, onYes) {
+  function showDialog(text, actions) {
+    /* Диалог с произвольным набором кнопок: удаление, выбор услуги, срок оплаты.
+       «Отмена» добавляется всегда и стоит последней. */
     $("dialogText").textContent = text;
-    $("dialogYes").textContent = yesLabel || "Да";
-    state.confirmAction = onYes;
+    var box = $("dialogActions");
+    box.innerHTML = "";
+    (actions || []).forEach(function (action) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn " + (action.className || "btn--ghost");
+      button.textContent = action.label;
+      button.addEventListener("click", function () {
+        closeDialog();
+        if (typeof action.onClick === "function") action.onClick();
+      });
+      box.appendChild(button);
+    });
+    var cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn btn--ghost";
+    cancel.textContent = "Отмена";
+    cancel.addEventListener("click", closeDialog);
+    box.appendChild(cancel);
     $("dialog").hidden = false;
+  }
+
+  function showConfirm(text, yesLabel, onYes) {
+    showDialog(text, [{
+      label: yesLabel || "Да",
+      className: "btn--danger",
+      onClick: onYes,
+    }]);
   }
 
   function closeDialog() {
@@ -653,6 +680,114 @@
       });
   }
 
+  // === Платные услуги: выделение и закреп ===
+  var PROMOTE_TITLES = {
+    highlight: "Выделение в каталоге",
+    pin: "Закреп в шапке канала",
+  };
+
+  function shortDate(iso) {
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return "";
+    return ("0" + date.getDate()).slice(-2) + "." + ("0" + (date.getMonth() + 1)).slice(-2);
+  }
+
+  function promotionNote(item) {
+    var parts = [];
+    if (item.promoted_until) parts.push("⭐ до " + shortDate(item.promoted_until));
+    if (item.pinned_until) parts.push("📌 до " + shortDate(item.pinned_until));
+    return parts.join(" · ");
+  }
+
+  function minPrice(options) {
+    return options.reduce(function (min, item) {
+      return item.price < min ? item.price : min;
+    }, options[0].price);
+  }
+
+  function openPromote(item) {
+    var promote = state.dicts.promote || {};
+    var highlight = promote.highlight || [];
+    var pin = promote.pin || [];
+    var actions = [];
+    if (highlight.length) {
+      actions.push({
+        label: "⭐ Выделить — от " + minPrice(highlight) + " ₽",
+        onClick: function () { choosePromoteDuration(item, "highlight", highlight); },
+      });
+    }
+    if (pin.length) {
+      actions.push({
+        label: "📌 Закрепить в канале — от " + minPrice(pin) + " ₽",
+        onClick: function () { choosePromoteDuration(item, "pin", pin); },
+      });
+    }
+    if (!actions.length) {
+      toast("Платные услуги сейчас недоступны", true);
+      return;
+    }
+    showDialog(
+      "«" + item.title + "»\n\nВыделение подсвечивает объявление и поднимает его " +
+      "в каталоге. Закреп держит пост в шапке канала города.",
+      actions
+    );
+  }
+
+  function choosePromoteDuration(item, option, prices) {
+    var actions = prices.map(function (price) {
+      return {
+        label: price.days + " дн. — " + price.price + " ₽",
+        onClick: function () { startPromote(item, option, price.days); },
+      };
+    });
+    showDialog(
+      (PROMOTE_TITLES[option] || "Платная услуга") +
+      "\n\nОплата откроется в браузере. После оплаты вернитесь в приложение — " +
+      "статус обновится сам.",
+      actions
+    );
+  }
+
+  function startPromote(item, option, days) {
+    if (option !== "pin") {
+      sendPromote(item.id, option, days, null);
+      return;
+    }
+    // Закреп — в конкретном канале; если городов несколько, спрашиваем, в каком
+    var channels = item.channels || [];
+    if (channels.length === 1) {
+      sendPromote(item.id, "pin", days, channels[0].id);
+      return;
+    }
+    if (!channels.length) {
+      toast("Не нашёл канал этого объявления", true);
+      return;
+    }
+    var actions = channels.map(function (channel) {
+      return {
+        label: channel.city || String(channel.id),
+        onClick: function () { sendPromote(item.id, "pin", days, channel.id); },
+      };
+    });
+    showDialog("В каком городе закрепить?\n\nМесто в шапке канала одно на город.",
+               actions);
+  }
+
+  function sendPromote(listingId, option, days, channelId) {
+    api("/api/miniapp/promote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        listing_id: listingId, option: option, days: days, channel_id: channelId,
+      }),
+    })
+      .then(function (data) {
+        toast("Открываю оплату на " + data.amount + " ₽");
+        openExternal(data.pay_url);
+      })
+      .catch(function (error) { toast(error.message, true); });
+  }
+
   // === Отправка / сохранение ===
   function submitForm(event) {
     event.preventDefault();
@@ -1026,6 +1161,14 @@
       badge.textContent = item.status_text || item.status || "";
       body.appendChild(badge);
 
+      var promoNote = promotionNote(item);
+      if (promoNote) {
+        var promoBadge = document.createElement("span");
+        promoBadge.className = "badge badge--promo";
+        promoBadge.textContent = promoNote;
+        body.appendChild(promoBadge);
+      }
+
       var actions = document.createElement("div");
       actions.className = "item__actions";
       if (EDITABLE.indexOf(item.status) >= 0) {
@@ -1051,6 +1194,15 @@
       remove.addEventListener("click", function () { deleteListing(item.id, item.title); });
       actions.appendChild(remove);
       if (actions.children.length) body.appendChild(actions);
+
+      if (item.status === "active") {
+        var promote = document.createElement("button");
+        promote.type = "button";
+        promote.className = "btn btn--ghost btn--small item__promote";
+        promote.textContent = "⭐ Выделить объявление";
+        promote.addEventListener("click", function () { openPromote(item); });
+        body.appendChild(promote);
+      }
     } else if (item.promoted) {
       var promo = document.createElement("span");
       promo.className = "badge badge--promo";
@@ -1196,12 +1348,6 @@
         showView(tab.dataset.view);
       });
     });
-    $("dialogYes").addEventListener("click", function () {
-      var action = state.confirmAction;
-      closeDialog();
-      if (typeof action === "function") action();
-    });
-    $("dialogNo").addEventListener("click", closeDialog);
     Array.prototype.forEach.call(document.querySelectorAll("[data-external]"), function (link) {
       link.addEventListener("click", function (event) {
         // Свой обработчик: preventDefault, чтобы не открыть дважды — сначала
@@ -1212,6 +1358,10 @@
     });
     $("detailBack").addEventListener("click", function () { showView("catalog"); });
     $("detailBackBottom").addEventListener("click", function () { showView("catalog"); });
+    // Вернулись из браузера после оплаты — обновляем «Мои», чтобы статус был свежим
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && state.view === "mine") loadMine();
+    });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
     $("editCancel").addEventListener("click", function () {

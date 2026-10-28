@@ -1873,6 +1873,34 @@ def purge_expired_attempts() -> int:
         return cur.rowcount
 
 
+def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
+    """Опубликованные каналы объявлений: {listing_id: [{"id", "city"}]}.
+
+    Нужно «Моим объявлениям»: закрепить объявление можно в конкретном канале
+    города, и приложение должно знать, какие города у него есть.
+    """
+    if not listing_ids:
+        return {}
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT lc.listing_id, c.channel_id, c.city
+            FROM listing_channels lc
+            JOIN channels c ON c.channel_id = lc.channel_id
+            WHERE lc.listing_id = ANY(%s) AND lc.status = 'active'
+            ORDER BY c.city
+            """,
+            (list(listing_ids),),
+        )
+        rows = cur.fetchall()
+    result: dict[int, list[dict]] = {}
+    for row in rows:
+        result.setdefault(row["listing_id"], []).append(
+            {"id": row["channel_id"], "city": row["city"]}
+        )
+    return result
+
+
 def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
     """Города публикации для набора объявлений — одним запросом.
 
@@ -2040,6 +2068,93 @@ def expire_promotions() -> list[int]:
             """
         )
         return [row["listing_id"] for row in cur.fetchall()]
+
+
+# ==================== Закреп объявления в канале ====================
+
+def get_channel_pin(channel_id: int) -> Optional[dict]:
+    """Действующий закреп канала (None — места нет или срок истёк)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM channel_pins WHERE channel_id = %s AND until > NOW()",
+            (channel_id,),
+        )
+        return cur.fetchone()
+
+
+def take_channel_pin(
+    channel_id: int, listing_id: int, message_id: str, header_mid: str, days: int
+) -> bool:
+    """Занимает место закрепа на N дней. False — место уже занято.
+
+    Просроченную строку удаляем перед вставкой: она больше не держит место.
+    `header_mid` — наша шапка, которую вернём после окончания срока.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM channel_pins WHERE channel_id = %s AND until <= NOW()",
+            (channel_id,),
+        )
+        cur.execute(
+            """
+            INSERT INTO channel_pins (channel_id, listing_id, message_id, header_mid,
+                                      until, created_at)
+            VALUES (%s, %s, %s, %s, NOW() + make_interval(days => %s), NOW())
+            ON CONFLICT (channel_id) DO NOTHING
+            RETURNING channel_id
+            """,
+            (channel_id, listing_id, message_id, header_mid, int(days)),
+        )
+        return cur.fetchone() is not None
+
+
+def get_expired_pins(limit: int = 20) -> list[dict]:
+    """Закрепы, у которых истёк срок — их надо снять и вернуть шапку."""
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM channel_pins WHERE until <= NOW() ORDER BY until LIMIT %s",
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def drop_channel_pin(channel_id: int) -> None:
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM channel_pins WHERE channel_id = %s", (channel_id,))
+
+
+def get_pins_for_listings(listing_ids: list[int]) -> dict[int, dict]:
+    """Действующие закрепы объявлений: {listing_id: строка channel_pins}."""
+    if not listing_ids:
+        return {}
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT listing_id, channel_id, until FROM channel_pins
+            WHERE listing_id = ANY(%s) AND until > NOW()
+            ORDER BY until DESC
+            """,
+            (list(listing_ids),),
+        )
+        rows = cur.fetchall()
+    result: dict[int, dict] = {}
+    for row in rows:
+        result.setdefault(row["listing_id"], row)
+    return result
+
+
+def get_pending_payment_for(listing_id: int, kind: str) -> Optional[dict]:
+    """Незакрытая заявка этого вида для объявления — чтобы не плодить дубли."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM payments
+            WHERE listing_id = %s AND kind = %s AND status = 'pending'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (listing_id, kind),
+        )
+        return cur.fetchone()
 
 
 def create_payment(

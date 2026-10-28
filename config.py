@@ -127,6 +127,18 @@ PROMOTION_PRICES = {
     7: PROMOTION_BASE_PRICE * 2,
     30: PROMOTION_BASE_PRICE * 8,
 }
+
+# Закреп объявления в канале города. Место в шапке одно, поэтому дороже выделения
+# и задаётся отдельными переменными, а не множителем: 299 / 599 / 1990 ₽.
+PIN_PRICES = {
+    3: _env_int("PIN_PRICE_3", 299),
+    7: _env_int("PIN_PRICE_7", 599),
+    30: _env_int("PIN_PRICE_30", 1990),
+}
+if any(price <= 0 for price in PIN_PRICES.values()):
+    raise RuntimeError(
+        "Цены закрепа (PIN_PRICE_3/7/30) должны быть больше нуля"
+    )
 # Платёжный провайдер. Пока реквизитов нет, работает ручное подтверждение админом.
 PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "").strip().lower()  # yookassa | yoomoney
 

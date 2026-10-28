@@ -705,6 +705,9 @@ def _start_background_tasks() -> None:
     задача не выполнится ни разу.
     """
     threading.Thread(target=_maintenance_thread, name="maintenance", daemon=True).start()
+    # Закрепы платных объявлений: срок короткий (от 3 дней), поэтому проверяем
+    # чаще, чем раз в сутки — иначе объявление висело бы в шапке лишние часы
+    threading.Thread(target=_pins_thread, name="channel-pins", daemon=True).start()
     if ADMIN_USER_ID and ADMIN_HOURLY_SUMMARY:
         threading.Thread(target=_summary_thread, name="hourly-summary", daemon=True).start()
     if ADMIN_USER_ID and BACKUP_ENABLED:
@@ -718,6 +721,35 @@ def _start_background_tasks() -> None:
 
 def _backup_thread() -> None:
     asyncio.run(_daily_backup_loop())
+
+
+def _pins_thread() -> None:
+    asyncio.run(_pins_loop())
+
+
+PIN_CHECK_SECONDS = 300
+
+
+async def _pins_loop() -> None:
+    """Раз в 5 минут снимает истёкшие платные закрепы и возвращает шапку канала.
+
+    Срок закрепа — от 3 дней, а место в шапке одно: если проверять раз в сутки,
+    объявление провисит лишние часы, а человек уже оплатил другой срок.
+    """
+    from utils.billing import release_expired_pins
+
+    api = MaxAPI(BOT_TOKEN)
+    try:
+        while True:
+            try:
+                released = await release_expired_pins(api)
+                if released:
+                    logger.info("Закрепы: снято истёкших %s", released)
+            except Exception:
+                logger.exception("Ошибка проверки закрепов каналов")
+            await asyncio.sleep(PIN_CHECK_SECONDS)
+    finally:
+        await api.close()
 
 
 def _monthly_report_thread() -> None:
@@ -1089,6 +1121,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
     app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
+    app.router.add_post("/api/miniapp/promote", miniapp_api.handle_promote)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
