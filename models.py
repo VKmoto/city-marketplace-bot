@@ -730,13 +730,27 @@ def release_listing_claim(listing_id: int, channel_id: int) -> None:
         )
 
 
-def set_channel_link(channel_id: int, link: str) -> None:
-    """Запоминает ссылку канала — из неё делается кнопка «Вернуться в канал»."""
+def set_channel_link(channel_id: int, link: str, is_public: Optional[bool] = None) -> None:
+    """Запоминает ссылку канала и, если известно, публичный он или приватный.
+
+    Ссылка нужна кнопке «Вернуться в канал». У приватного канала это ссылка-
+    приглашение: владелец может её перевыпустить, поэтому вызывающий код
+    обновляет ссылку при каждом старте, а не только когда пусто.
+    """
     if not link:
+        # Ссылку не получили, но тип узнать успели — сохраним хотя бы его
+        if is_public is not None:
+            with db_cursor() as cur:
+                cur.execute(
+                    "UPDATE channels SET is_public = %s WHERE channel_id = %s",
+                    (is_public, channel_id),
+                )
         return
     with db_cursor() as cur:
         cur.execute(
-            "UPDATE channels SET link = %s WHERE channel_id = %s", (link, channel_id)
+            "UPDATE channels SET link = %s, is_public = COALESCE(%s, is_public) "
+            "WHERE channel_id = %s",
+            (link, is_public, channel_id),
         )
 
 

@@ -88,6 +88,7 @@ def test_guide_is_written_simply_and_covers_key_steps():
     assert "Платные разделы" in html
     assert "Если что-то не работает" in html
     assert "не ведёт диалоги между людьми" in html
+    assert "Публичный канал или приватный" in html, "владелец должен знать про охват"
 
 
 def test_new_owner_notification_has_guide_button(monkeypatch, fake_redis):
@@ -286,7 +287,7 @@ def test_document_buttons_do_not_look_like_checkboxes():
     labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
 
     documents = [t for t in labels if t.startswith("📜")]
-    assert len(documents) == 3, labels
+    assert len(documents) == 1, labels
     for label in documents:
         assert "📄" not in label
         assert not label.startswith(("⬜", "☑️"))
@@ -312,9 +313,25 @@ def test_consent_keyboard_has_two_separate_actions():
     payloads = _payloads(kb)
     assert "consent:pd" in payloads
     assert "consent:offer" in payloads
-    assert "https://example.amvera.tech/legal/privacy" in payloads
-    assert "https://example.amvera.tech/legal/consent" in payloads
-    assert "https://example.amvera.tech/legal/offer" in payloads
+    assert "https://example.amvera.tech/legal" in payloads, "одна ссылка на документы"
+    assert "https://example.amvera.tech/legal/privacy" not in payloads, (
+        "три ссылки подряд путались с чекбоксами"
+    )
+
+
+def test_legal_index_lists_all_documents():
+    """Страница /legal — меню выбора: все три документа на месте."""
+    html = _run(bot.handle_legal_doc(_legal_request("index"))).text
+    for href in ("/legal/privacy", "/legal/consent", "/legal/offer"):
+        assert f'href="{href}"' in html
+
+
+def test_each_document_returns_to_index():
+    """В конце каждого документа — возврат к списку."""
+    for name in ("privacy", "consent", "offer"):
+        html = _run(bot.handle_legal_doc(_legal_request(name))).text
+        assert 'href="/legal"' in html, f"{name}: нет ссылки на список документов"
+        assert "Ко всем документам" in html
 
 
 def test_bot_started_shows_gate_instead_of_menu(monkeypatch, fake_redis):

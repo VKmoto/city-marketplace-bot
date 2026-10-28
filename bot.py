@@ -390,10 +390,15 @@ async def _on_bot_added(update: dict, api: MaxAPI) -> None:
     try:
         info = await api.get_chat(int(chat_id))
         title = str(info.get("title") or "")
-        # Ссылка канала: по ней кнопка «Вернуться в канал» вернёт человека в канал
+        # Ссылка канала: по ней кнопка «Вернуться в канал» вернёт человека в канал.
+        # У приватного канала это ссылка-приглашение, а is_public = False.
         from models import set_channel_link
 
-        set_channel_link(int(chat_id), str(info.get("link") or ""))
+        set_channel_link(
+            int(chat_id),
+            str(info.get("link") or ""),
+            bool(info["is_public"]) if "is_public" in info else None,
+        )
     except Exception:
         logger.exception("Не удалось получить данные чата %s", chat_id)
     is_channel = bool(update.get("is_channel"))
@@ -584,14 +589,15 @@ async def _log_payment_setup() -> None:
 
 
 async def _backfill_channel_links(api: MaxAPI) -> None:
-    """Дозаполняет ссылки каналов и обновляет кнопки шапки на «назад в канал».
+    """Обновляет ссылки каналов и кнопки шапки на «назад в канал».
 
-    Каналы, добавленные раньше, не знают своей ссылки, а их шапка ведёт в бота без
-    параметра `start=ch_<id>` — значит кнопка «Вернуться в канал» у людей не появится.
-    Здесь мы один раз дозаполняем ссылку и перерисовываем клавиатуру нашей шапки.
+    Ссылку спрашиваем **каждый раз**, а не только когда её нет: у приватного
+    канала это ссылка-приглашение, и владелец может перевыпустить её — тогда
+    сохранённая ссылка перестаёт работать и кнопка «Вернуться в канал» ведёт
+    в никуда. Заодно узнаём и запоминаем тип канала (публичный/приватный).
     """
     from keyboards import kb_channel_header
-    from models import get_all_channels_for_admin, get_channel, set_channel_link
+    from models import get_all_channels_for_admin, set_channel_link
     from utils.common import bot_deep_link, extract_message_id
 
     try:
@@ -603,10 +609,12 @@ async def _backfill_channel_links(api: MaxAPI) -> None:
     for ch in get_all_channels_for_admin():
         channel_id = ch["channel_id"]
         try:
-            existing = get_channel(channel_id) or {}
-            if not existing.get("link"):
-                info = await api.get_chat(channel_id)
-                set_channel_link(channel_id, str((info or {}).get("link") or ""))
+            info = await api.get_chat(channel_id) or {}
+            set_channel_link(
+                channel_id,
+                str(info.get("link") or ""),
+                bool(info["is_public"]) if "is_public" in info else None,
+            )
 
             start_url = bot_deep_link(bot_username, f"ch_{channel_id}")
             if not start_url:

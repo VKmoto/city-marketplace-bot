@@ -215,7 +215,8 @@ def test_save_failure_is_reported(monkeypatch, fake_redis):
     assert "не удалось" in text.lower()
 
 
-def test_keyboard_shows_three_documents():
+def test_keyboard_shows_one_documents_link():
+    """Одна кнопка «Ознакомиться с документами» → страница со списком документов."""
     kb = kb_consent(False, False, "https://example.amtech")
     labels = _labels(kb)
-    assert sum(1 for label in labels if label.startswith("📜")) == 3
+    assert sum(1 for label in labels if label.startswith("📜")) == 1

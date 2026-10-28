@@ -106,7 +106,10 @@ def test_startup_refreshes_the_pinned_header(monkeypatch, fake_redis):
     saved = []
     monkeypatch.setattr(models, "get_all_channels_for_admin", lambda: [{"channel_id": 10}])
     monkeypatch.setattr(models, "get_channel", lambda cid: {"channel_id": cid, "link": ""})
-    monkeypatch.setattr(models, "set_channel_link", lambda cid, link: saved.append((cid, link)))
+    monkeypatch.setattr(
+        models, "set_channel_link",
+        lambda cid, link, is_public=None: saved.append((cid, link, is_public)),
+    )
     api = AsyncMock()
     api.get_username.return_value = "city_bot"
     api.get_chat.return_value = {"link": "https://max.ru/gorod"}
@@ -117,7 +120,7 @@ def test_startup_refreshes_the_pinned_header(monkeypatch, fake_redis):
 
     _run(bot_module._backfill_channel_links(api))
 
-    assert saved == [(10, "https://max.ru/gorod")]
+    assert saved == [(10, "https://max.ru/gorod", None)]
     api.update_message.assert_awaited_once()
     mid = api.update_message.await_args.args[0]
     kb = api.update_message.await_args.kwargs["attachments"][0]
@@ -133,9 +136,10 @@ def test_startup_skips_foreign_pinned_post(monkeypatch, fake_redis):
 
     monkeypatch.setattr(models, "get_all_channels_for_admin", lambda: [{"channel_id": 10}])
     monkeypatch.setattr(models, "get_channel", lambda cid: {"channel_id": cid, "link": "https://max.ru/gorod"})
-    monkeypatch.setattr(models, "set_channel_link", lambda cid, link: None)
+    monkeypatch.setattr(models, "set_channel_link", lambda cid, link, is_public=None: None)
     api = AsyncMock()
     api.get_username.return_value = "city_bot"
+    api.get_chat.return_value = {"link": "https://max.ru/gorod"}
     api.get_pinned_message.return_value = {"message": {"body": {
         "mid": "l-1", "text": "📦 Продам участок\n💰 5000 ₽",
     }}}

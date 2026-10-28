@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS channels (
     is_active BOOLEAN DEFAULT TRUE,
     is_paused BOOLEAN DEFAULT FALSE,
     pause_reason TEXT,
+    -- публичный канал или приватный (по ссылке-приглашению); NULL — ещё не узнали
+    is_public BOOLEAN,
     cooperation_ended_at TIMESTAMP,
     cooperation_ended_by BIGINT REFERENCES users(user_id),
     created_at TIMESTAMP DEFAULT NOW()
@@ -355,6 +357,9 @@ def init_db() -> None:
             cur.execute("ALTER TABLE listing_photos ALTER COLUMN file_id TYPE TEXT")
             # Ссылка на профиль продавца запоминается один раз и живёт в его карточке
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_link TEXT")
+            # Тип канала: публичный или приватный. Нужен, чтобы в админке было видно,
+            # почему у канала нет публичной ссылки и кнопки «Вернуться в канал»
+            cur.execute("ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_public BOOLEAN")
             # mid живого экрана: после перезапуска бот правит прежнее сообщение,
             # а не присылает новое (иначе в чате копятся дубли меню)
             cur.execute(

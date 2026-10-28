@@ -290,6 +290,15 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
         await _render_channels(user_id, api, msg_id)
         return
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
+    # Тип канала: у приватного нет публичной ссылки, подписаться можно только
+    # по приглашению — владельцу полезно видеть это в карточке.
+    visibility = ch.get("is_public")
+    if visibility is True:
+        visibility_line = "🌐 Публичный канал"
+    elif visibility is False:
+        visibility_line = "🔒 Приватный канал (по ссылке-приглашению)"
+    else:
+        visibility_line = "🌐 Тип канала: ещё не определён (обновится при старте)"
     owner_id = ch.get("owner_user_id")
     if owner_id:
         owner = get_user(owner_id) or {}
@@ -301,11 +310,15 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
         f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['title'])}\n\n"
         f"🌍 Город: {ch['city']}\n"
         f"📊  Статус: {status}\n"
+        f"{visibility_line}\n"
         f"{owner_line}\n"
         f"🆔  chat_id: {ch['channel_id']}"
     )
     if ch.get("pause_reason"):
         text += f"\n💬  Причина паузы: {ch['pause_reason']}"
+    if not ch.get("link"):
+        text += ("\n⚠️  Ссылка канала не получена — кнопка «Вернуться в канал» "
+                 "у людей не появится.")
     await edit(msg_id, api, text, kb_channel_card(channel_id, ch["is_paused"]))
 
 
@@ -1874,10 +1887,15 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         text = city
         add_channel(ch_id, text, text)
         log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=text)
-        # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека
+        # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека.
+        # is_public нужен карточке: у приватного канала ссылка — приглашение.
         try:
-            info = await api.get_chat(ch_id)
-            set_channel_link(ch_id, str((info or {}).get("link") or ""))
+            info = await api.get_chat(ch_id) or {}
+            set_channel_link(
+                ch_id,
+                str(info.get("link") or ""),
+                bool(info["is_public"]) if "is_public" in info else None,
+            )
         except Exception:
             logger.exception("Не удалось получить ссылку канала %s", ch_id)
         # Публикуем шапку в канал и пытаемся закрепить.
