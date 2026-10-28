@@ -1502,8 +1502,22 @@ def get_all_channels_for_admin() -> list[dict]:
 
 
 def update_channel_title(channel_id: int, new_title: str) -> None:
+    """Название канала — и в `title`, и в `city`.
+
+    В таблице два «названия»: `title` (имя канала, его правит админ и MAX при
+    переименовании в самом канале) и `city` (город, который видит покупатель в
+    выборе города). При подключении канала в оба поля пишется одно и то же, но
+    обновлялось только `title` — поэтому после переименования в боте и в MAX
+    город в боте (и раньше в мини-приложении) оставался старым.
+
+    Теперь название одно: переименование обновляет оба поля. `city` — VARCHAR(100),
+    поэтому длинное название туда обрезается.
+    """
     with db_cursor() as cur:
-        cur.execute("UPDATE channels SET title = %s WHERE channel_id = %s", (new_title, channel_id))
+        cur.execute(
+            "UPDATE channels SET title = %s, city = %s WHERE channel_id = %s",
+            (new_title, new_title[:100], channel_id),
+        )
 
 
 def deactivate_channel(channel_id: int) -> None:

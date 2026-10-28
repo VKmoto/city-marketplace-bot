@@ -1322,6 +1322,37 @@ def test_photo_input_allows_multiple_files():
     assert "multiple" in tag
 
 
+def test_rename_updates_the_city_too(monkeypatch):
+    """Название одно: после переименования город у покупателя не отстаёт."""
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    models.update_channel_title(-100, "Барахолка Геленджик")
+
+    sql, params = executed[0]
+    assert "SET title = %s, city = %s" in sql
+    assert params == ("Барахолка Геленджик", "Барахолка Геленджик", -100)
+
+    executed.clear()
+    models.update_channel_title(-100, "Ж" * 140)
+    _sql, params = executed[0]
+    assert len(params[1]) == 100, "city — VARCHAR(100), длинное имя обрезаем"
+
+
 def test_upsert_user_keeps_known_username(monkeypatch):
     """Мини-приложение не присылает ник — он не должен затирать сохранённый."""
     import models
