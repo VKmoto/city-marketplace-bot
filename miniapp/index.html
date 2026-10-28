@@ -31,7 +31,7 @@
           <span>Условия оферты</span>
         </label>
         <div class="card__links">
-          <a href="#" data-legal="index">📜 Ознакомиться с документами</a>
+          <a href="/legal">📜 Ознакомиться с документами</a>
         </div>
         <button class="btn btn--primary" id="consentSave">Подтвердить</button>
       </div>
@@ -169,6 +169,16 @@
   </nav>
 
   <div class="toast" id="toast" hidden></div>
+
+  <div class="dialog" id="dialog" hidden>
+    <div class="dialog__card">
+      <p class="dialog__text" id="dialogText"></p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" id="dialogNo">Отмена</button>
+        <button type="button" class="btn btn--danger" id="dialogYes">Удалить</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/app/app.js?v=__BUILD__"></script>
 </body>

@@ -72,6 +72,7 @@ certs/            # корневые сертификаты НУЦ Минциф�
 | POST | `/api/miniapp/consent` | отметки согласия (ПДн и оферта — по отдельности) |
 | POST | `/api/miniapp/submit` | создание объявления: модерация, города, фото |
 | POST | `/api/miniapp/update` | правка объявления; опубликованное уходит на повторную модерацию |
+| POST | `/api/miniapp/delete` | удаление своего объявления: посты снимаются, объявление уходит из каталога |
 | POST | `/api/miniapp/repeat` | «подать заново»: копия проданного или отклонённого |
 | GET | `/` | `bot is alive` — проверка, что контейнер поднялся |
 
@@ -238,7 +239,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 836 тестов
+python -m pytest        # 842 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

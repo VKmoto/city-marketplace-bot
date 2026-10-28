@@ -23,6 +23,7 @@
     similarId: null,
     editId: null,
     attemptId: null,
+    confirmAction: null,
     view: "create",
   };
 
@@ -94,10 +95,21 @@
     return match ? match[1] : "";
   }
 
-  function openLegal(name) {
-    var url = "/legal/" + name;
-    if (bridge && bridge.openLink) bridge.openLink(url);
-    else window.open(url, "_blank");
+  // === Диалог подтверждения ===
+  // Ссылки на документы — обычные <a href="/legal">: внутри MAX Bridge openLink
+  // с относительным адресом молча ничего не делает, а обычный переход работает
+  // в любом WebView. Поэтому перехват клика для них убран совсем.
+
+  function showConfirm(text, yesLabel, onYes) {
+    $("dialogText").textContent = text;
+    $("dialogYes").textContent = yesLabel || "Да";
+    state.confirmAction = onYes;
+    $("dialog").hidden = false;
+  }
+
+  function closeDialog() {
+    $("dialog").hidden = true;
+    state.confirmAction = null;
   }
 
   // === Черновик (только для новой подачи) ===
@@ -567,6 +579,29 @@
       .catch(function (error) { toast(error.message, true); });
   }
 
+  function deleteListing(listingId, title, after) {
+    // Удаление необратимо: сначала подтверждение, потом запрос. Пост в канале
+    // снимает сервер — так же, как при удалении из бота.
+    showConfirm(
+      "Удалить объявление" + (title ? " «" + title + "»" : "") +
+      "? Пост в канале исчезнет, объявление — из каталога.",
+      "Удалить",
+      function () {
+        api("/api/miniapp/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ listing_id: listingId }),
+        }).then(function () {
+          toast("Объявление удалено");
+          if (typeof after === "function") after();
+          else loadMine();
+        }).catch(function (error) {
+          toast(error.message, true);
+        });
+      }
+    );
+  }
+
   function repeatListing(listingId) {
     return api("/api/miniapp/repeat", {
       method: "POST",
@@ -978,6 +1013,12 @@
         again.addEventListener("click", function () { repeatListing(item.id); });
         actions.appendChild(again);
       }
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn--ghost btn--small btn--danger";
+      remove.textContent = "Удалить";
+      remove.addEventListener("click", function () { deleteListing(item.id, item.title); });
+      actions.appendChild(remove);
       if (actions.children.length) body.appendChild(actions);
     } else if (item.promoted) {
       var promo = document.createElement("span");
@@ -1046,7 +1087,18 @@
     }
 
     if (listing.contact) {
-      $("detailContactValue").textContent = listing.contact;
+      var value = $("detailContactValue");
+      value.innerHTML = "";
+      if (listing.phone_tel) {
+        // Телефон — ссылка tel:, как в посте канала: нажатие открывает звонок
+        var tel = document.createElement("a");
+        tel.className = "detail__phone";
+        tel.href = listing.phone_tel;
+        tel.textContent = listing.contact;
+        value.appendChild(tel);
+      } else {
+        value.textContent = listing.contact;
+      }
       $("detailContact").hidden = false;
     }
 
@@ -1069,6 +1121,17 @@
         repeat.addEventListener("click", function () { repeatListing(listing.id); });
         actions.appendChild(repeat);
       }
+
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn--ghost btn--wide btn--danger";
+      remove.textContent = "Удалить";
+      remove.addEventListener("click", function () {
+        deleteListing(listing.id, listing.title, function () {
+          showView("mine");
+        });
+      });
+      actions.appendChild(remove);
 
       var statusText = listing.status_text || "";
       if (statusText) {
@@ -1102,12 +1165,12 @@
         showView(tab.dataset.view);
       });
     });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-legal]"), function (link) {
-      link.addEventListener("click", function (event) {
-        event.preventDefault();
-        openLegal(link.dataset.legal);
-      });
+    $("dialogYes").addEventListener("click", function () {
+      var action = state.confirmAction;
+      closeDialog();
+      if (typeof action === "function") action();
     });
+    $("dialogNo").addEventListener("click", closeDialog);
     $("detailBack").addEventListener("click", function () { showView("catalog"); });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);

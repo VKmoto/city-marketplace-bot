@@ -57,6 +57,7 @@ def _routes(app: web.Application) -> None:
     app.router.add_get("/api/miniapp/listing/{id}", miniapp_api.handle_listing_detail)
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
+    app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
 
 
@@ -128,6 +129,7 @@ def _no_db(monkeypatch):
     monkeypatch.setattr(miniapp_api, "update_listing_field", lambda *a, **k: None)
     monkeypatch.setattr(miniapp_api, "replace_listing_photos", lambda lid, payloads: None)
     monkeypatch.setattr(miniapp_api, "send_listing_to_moderation", lambda lid: None)
+    monkeypatch.setattr(miniapp_api, "delete_listing", lambda lid: None)
     monkeypatch.setattr(miniapp_api, "log_action", lambda *a, **k: None)
     yield
 
@@ -884,14 +886,89 @@ def test_consent_is_the_first_screen():
 
     assert status == 200
     assert 'id="view-consent"' in html, "отдельный экран согласия"
-    assert 'data-legal="index"' in html, "одна ссылка на все документы"
-    assert 'data-legal="privacy"' not in html, "трёх ссылок быть не должно"
+    # Ссылка обычная: MAX Bridge openLink с относительным адресом не срабатывал,
+    # а обычный переход работает в любом WebView
+    assert 'href="/legal"' in html, "ссылка на документы ведёт на страницу со списком"
+    assert "data-legal" not in html, "перехват клика больше не нужен"
 
     root = pathlib.Path(__file__).resolve().parent.parent
     script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
     assert 'if (!state.consent)' in script, "дальше первого экрана не идём"
     assert '$("tabbar").hidden' in script, "вкладки прячем до согласия"
     assert 'state.view === "consent"' in script
+
+
+# ==================== Удаление объявления и телефон в карточке ====================
+
+def test_delete_own_listing(monkeypatch):
+    """Удаление: снимаем посты и помечаем объявление удалённым."""
+    import handlers.seller as seller
+
+    deleted = []
+    hidden = []
+    monkeypatch.setattr(miniapp_api, "delete_listing", lambda lid: deleted.append(lid))
+    monkeypatch.setattr(
+        seller, "_hide_channel_posts",
+        lambda api, lid: asyncio.sleep(0, result=hidden.append(lid)),
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/delete",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 200, data
+    assert data["ok"] is True
+    assert hidden == [42], "пост в канале снимается до смены статуса"
+    assert deleted == [42]
+
+
+def test_delete_rejects_foreign_listing(monkeypatch):
+    """Чужое объявление по номеру не удалить."""
+    deleted = []
+    monkeypatch.setattr(miniapp_api, "delete_listing", lambda lid: deleted.append(lid))
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": 424242, "title": "Чужое", "status": "active",
+    })
+
+    status, data = request(
+        "POST", "/api/miniapp/delete",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 404
+    assert data["error"] == "not_found"
+    assert deleted == []
+
+
+def test_delete_of_deleted_listing_is_idempotent(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(miniapp_api, "delete_listing", lambda lid: deleted.append(lid))
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "seller_id": USER_ID, "title": "Своё", "status": "deleted",
+    })
+
+    status, data = request(
+        "POST", "/api/miniapp/delete",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42},
+    )
+
+    assert status == 200
+    assert data["already"] is True
+    assert deleted == [], "повторно ничего не меняем"
+
+
+def test_listing_detail_has_phone_link():
+    """Телефон из контакта приходит готовой tel:-ссылкой, как в посте канала."""
+    status, data = request("GET", "/api/miniapp/listing/42",
+                           headers={"X-Init-Data": make_init_data()})
+
+    assert status == 200
+    assert data["listing"]["phone_tel"] == "tel:+79000000000"
 
 
 # ==================== Резервное хранилище ключей попыток ====================

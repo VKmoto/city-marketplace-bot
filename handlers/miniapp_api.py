@@ -22,6 +22,7 @@ from models import (
     attach_listing_to_channel,
     can_create_listing,
     create_listing,
+    delete_listing,
     get_active_channels,
     get_category,
     get_category_path,
@@ -45,6 +46,7 @@ from models import (
 )
 from utils import audit, miniapp, notify
 from utils.common import (
+    extract_phone,
     fmt_price,
     photo_display_url,
     photo_payload_for_storage,
@@ -88,7 +90,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-l"
+BUILD = "2026-10-28-m"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -604,6 +606,9 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
             "price_text": fmt_price(listing.get("price")),
             "description": listing.get("description") or "",
             "contact": listing.get("contact_info") or "",
+            # Готовая tel:-ссылка: в карточке телефон должен звонить, как в посте
+            # канала. Пустая строка — в контакте нет телефона, показываем текстом.
+            "phone_tel": extract_phone(listing.get("contact_info") or ""),
             "category_id": listing.get("category_id"),
             "category": _category_path_text(listing.get("category_id")),
             "status": listing["status"],
@@ -880,6 +885,45 @@ async def handle_submit(request: web.Request) -> web.Response:
                      details="мини-приложение")
     await _notify_staff(request, listing_id, title, price, channel_ids)
     logger.info("Мини-приложение: объявление %s создано пользователем %s", listing_id, user_id)
+    return _json({"ok": True, "listing_id": listing_id})
+
+
+@api_view
+async def handle_delete(request: web.Request) -> web.Response:
+    """Удаление своего объявления: снять посты из каналов и пометить удалённым.
+
+    Тот же порядок, что в боте: сначала посты (best-effort), потом статус. Если
+    пост снять не удалось, объявление всё равно уходит из каталога — иначе
+    продавец не сможет его убрать.
+    """
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+
+    listing_id = _int(body.get("listing_id"))
+    listing = get_listing(listing_id) if listing_id else None
+    if not listing or listing["seller_id"] != user_id:
+        return _error("Объявление не найдено.", status=404, code="not_found")
+    if listing["status"] == "deleted":
+        return _json({"ok": True, "listing_id": listing_id, "already": True})
+
+    api = request.app.get("max_api")
+    if api is not None:
+        try:
+            from handlers.seller import _hide_channel_posts
+
+            await _hide_channel_posts(api, listing_id)
+        except Exception:
+            logger.exception("Не удалось снять посты объявления %s", listing_id)
+
+    delete_listing(listing_id)
+    log_action(user_id, audit.ACTION_LISTING_DELETE, "listing", listing_id,
+               details="мини-приложение")
+    logger.info("Мини-приложение: объявление %s удалено продавцом %s", listing_id, user_id)
     return _json({"ok": True, "listing_id": listing_id})
 
 

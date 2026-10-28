@@ -1,5 +1,6 @@
 """Юридический контур: документы, согласие перед меню, удаление ПДн."""
 import asyncio
+import re
 import types
 from unittest.mock import AsyncMock
 
@@ -371,6 +372,30 @@ def test_shared_static_serves_only_known_files():
             assert getattr(exc, "status", None) == 404 or "NotFound" in type(exc).__name__
         else:
             raise AssertionError(f"ожидали 404 для {name!r}")
+
+
+def test_tables_are_mobile_friendly():
+    """Таблицы на телефоне разъезжались: теперь строка — карточка с подписями."""
+    for name in ("privacy", "offer"):
+        html = _run(bot.handle_legal_doc(_legal_request(name))).text
+        cells = re.findall(r"<td[^>]*>", html)
+        assert cells, f"{name}: таблица должна остаться"
+        assert all("data-label=" in cell for cell in cells), (
+            f"{name}: у каждой ячейки должна быть подпись колонки"
+        )
+
+    guide = _run(bot.handle_guide(types.SimpleNamespace(path="/moderator-guide"))).text
+    cells = re.findall(r"<td[^>]*>", guide)
+    assert cells
+    assert all("data-label=" in cell for cell in cells), "памятка модератора"
+
+
+def test_stylesheet_turns_tables_into_cards_on_phone():
+    css = _run(bot.handle_shared_static(
+        types.SimpleNamespace(match_info={"file": "docs.css"})
+    )).text
+    assert "@media (max-width: 700px)" in css
+    assert "attr(data-label)" in css
 
 
 def test_bot_started_shows_gate_instead_of_menu(monkeypatch, fake_redis):

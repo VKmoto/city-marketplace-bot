@@ -1088,6 +1088,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/miniapp/consent", miniapp_api.handle_consent)
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
+    app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)

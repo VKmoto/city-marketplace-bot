@@ -178,7 +178,9 @@ ol.steps > li::before {
   font-weight: 500;
 }
 
-/* Таблицы (реквизиты, права) */
+/* Таблицы: на десктопе обычная таблица, на телефоне — карточка на каждую строку.
+   Подписи колонок лежат в data-label у ячеек (проставлены в документах), поэтому
+   на узком экране каждая ячейка подписана и ничего не разъезжается. */
 table {
   width: 100%;
   border-collapse: collapse;
@@ -191,8 +193,33 @@ th, td {
   border: 1px solid var(--md-outline-variant);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 th { background: var(--md-surface-container); font-weight: 500; }
+
+@media (max-width: 700px) {
+  table, tbody, tr, td { display: block; width: auto; }
+  thead { display: none; }
+  table { border: 0; }
+  tr {
+    border: 1px solid var(--md-outline-variant);
+    border-radius: var(--md-corner-md);
+    padding: 12px 14px;
+    margin: 0 0 10px;
+  }
+  td { border: 0; padding: 0 0 10px; }
+  td:last-child { padding-bottom: 0; }
+  td::before {
+    content: attr(data-label);
+    display: block;
+    margin: 0 0 2px;
+    font-size: 12px;
+    line-height: 16px;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--md-on-surface-faint);
+  }
+}
 
 code {
   padding: 1px 6px;

@@ -270,6 +270,47 @@ main { padding: 12px var(--pad) 0; }
 .card--edit .btn--ghost { color: var(--md-on-primary-container); border-color: var(--md-on-primary-container); }
 .btn--wide { width: 100%; }
 .btn--small { min-height: 32px; padding: 0 16px; font-size: 13px; }
+.btn--danger {
+  background: var(--md-error);
+  color: var(--md-on-error);
+  border: 1px solid var(--md-error);
+}
+.btn--ghost.btn--danger {
+  background: transparent;
+  color: var(--md-error);
+}
+.btn--danger.btn--primary { color: var(--md-on-primary); }
+
+/* === Диалог подтверждения === */
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(28, 27, 31, 0.45);
+}
+.dialog[hidden] { display: none; }
+.dialog__card {
+  width: 100%;
+  max-width: 420px;
+  padding: 20px;
+  border-radius: var(--md-corner-xl);
+  background: #ffffff;
+  box-shadow: var(--md-elev-3);
+}
+.dialog__text {
+  margin: 0 0 16px;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--md-on-surface);
+}
+.dialog__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
 
 /* === Consent checkboxes === */
 .check {
@@ -521,4 +562,6 @@ main { padding: 12px var(--pad) 0; }
   gap: 8px;
 }
 .detail__label { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--md-on-surface-variant); }
+.detail__phone { color: var(--md-primary); text-decoration: none; font-weight: 500; }
+.detail__phone:active { text-decoration: underline; }
 .detail__actions { display: grid; gap: 8px; margin-top: 10px; }
