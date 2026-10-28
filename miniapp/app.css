@@ -32,6 +32,10 @@
   --md-on-surface: #201a1b;
   --md-surface-variant: #ffe8ec;
   --md-on-surface-variant: #524345;
+  /* Подсказки и плейсхолдеры: тот же тон, но вдвое светлее — на белых карточках
+     это 5.1 : 1 (AA), на розовом поле ввода — 4.0 : 1. Подпись у поля остаётся
+     тёмной, поэтому смысл не теряется. */
+  --md-on-surface-faint: #7a6b6d;
   --md-surface-dim: #f2dde2;
   --md-surface-container-lowest: #ffffff;
   --md-surface-container-low: #ffffff;
@@ -139,7 +143,7 @@ main { padding: 12px var(--pad) 0; }
   font-size: 14px;
   line-height: 20px;
   letter-spacing: 0.25px;
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface-faint);
 }
 .card--edit .card__text { color: var(--md-on-primary-container); }
 .card__links { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
@@ -204,7 +208,7 @@ main { padding: 12px var(--pad) 0; }
 .field__note {
   font-size: 12px;
   line-height: 16px;
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface-faint);
   font-variant-numeric: tabular-nums;
 }
 .field__row { display: flex; gap: 8px; align-items: flex-end; }
@@ -226,7 +230,7 @@ main { padding: 12px var(--pad) 0; }
   transition: border-color var(--md-dur) var(--md-easing),
               background var(--md-dur) var(--md-easing);
 }
-.input::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
+.input::placeholder { color: var(--md-on-surface-faint); opacity: 1; }
 .input:focus {
   outline: none;
   border-bottom: 2px solid var(--md-primary);
@@ -311,7 +315,18 @@ main { padding: 12px var(--pad) 0; }
   font-size: 24px;
   cursor: pointer;
 }
-.photo--loading { opacity: 0.5; }
+.photo--loading img { opacity: 0.4; }
+.photo__progress {
+  position: absolute;
+  left: 0; right: 0; top: 0; bottom: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-on-surface);
+  background: rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
 
 /* === Breadcrumb === */
 .crumb {
@@ -390,7 +405,7 @@ main { padding: 12px var(--pad) 0; }
 .badge--promo { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
 
 .empty, .hint {
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface-faint);
   font-size: 14px;
   line-height: 20px;
   letter-spacing: 0.25px;

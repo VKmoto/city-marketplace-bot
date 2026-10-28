@@ -22,10 +22,15 @@
     similarMode: false,
     similarId: null,
     editId: null,
+    attemptId: null,
     view: "create",
   };
 
   var bridge = window.WebApp || null;
+
+  // Номер последнего запроса каталога: ответы на старые запросы не перерисовывают
+  // список поверх свежих (при быстром наборе они приходят не по порядку).
+  var catalogSeq = 0;
 
   var ICON_EDIT = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:18px;height:18px;margin-right:8px;vertical-align:-4px"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
   var ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:18px;height:18px;margin-right:8px;vertical-align:-4px"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
@@ -57,11 +62,22 @@
         if (!response.ok) {
           var error = new Error(data.message || "Не получилось, попробуйте ещё раз");
           error.code = data.error;
+          // Статус нужен, чтобы отличить «сервер отказал» (попытку надо начинать
+          // заново) от «сеть моргнула» (повторяем ту же попытку).
+          error.status = response.status;
           throw error;
         }
         return data;
       });
     });
+  }
+
+  // Ключ попытки отправки: одно нажатие «Отправить» — один ключ. Живёт, пока не
+  // придёт определённый ответ: после успеха или отказа по форме создаётся новый,
+  // а при обрыве сети повтор идёт с тем же — так не появится второе объявление.
+  function newAttemptId() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return "a-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   }
 
   function readInitData() {
@@ -108,7 +124,16 @@
       $("price").value = draft.price || "";
       $("description").value = draft.description || "";
       $("contact").value = draft.contact || "";
-      state.selectedCities = draft.selectedCities || [];
+      // Город мог перестать принимать объявления, пока черновик лежал: такой
+      // чипс не отрисовать и не снять, а сервер откажет. Поэтому отбрасываем
+      // его сразу, а не оставляем человека в тупике.
+      var accepts = {};
+      (state.dicts.cities || []).forEach(function (city) {
+        if (city.accepts !== false) accepts[city.id] = true;
+      });
+      state.selectedCities = (draft.selectedCities || []).filter(function (id) {
+        return accepts[id];
+      });
       state.categoryPath = draft.categoryPath || [];
     } catch (e) { /* испорченный черновик игнорируем */ }
   }
@@ -118,6 +143,21 @@
   }
 
   // === Вкладки ===
+  function heroText() {
+    // Шапка говорит про то, что на экране: правка — это вкладка «Подать», и
+    // уходя в каталог, человек не должен читать «Изменяем объявление».
+    if (state.view === "catalog") return "Каталог объявлений";
+    if (state.view === "mine") return "Мои объявления";
+    if (state.view === "detail") return "Объявление";
+    return state.editId ? "Изменяем объявление" : "Подать объявление — за минуту";
+  }
+
+  function updateHero() {
+    // Без данных запуска шапка объясняет, что приложение открывают из чата.
+    if (!state.initData) return;
+    $("heroHint").textContent = heroText();
+  }
+
   function showView(name) {
     state.view = name;
     ["create", "catalog", "mine", "detail"].forEach(function (view) {
@@ -126,6 +166,7 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
       tab.classList.toggle("tab--on", tab.dataset.view === name);
     });
+    updateHero();
     if (name === "catalog") {
       renderCatalogCategories();
       loadCatalog();
@@ -168,11 +209,17 @@
   function renderCities() {
     var wrap = $("cityChips");
     wrap.innerHTML = "";
-    if (!state.dicts.cities.length) {
+    // Канал на паузе новые объявления не принимает — в форме его не предлагаем.
+    // Исключение: город уже выбран (черновик или правка) — его показываем, иначе
+    // человек не увидит, что именно выбрано, и не сможет снять.
+    var cities = (state.dicts.cities || []).filter(function (city) {
+      return city.accepts !== false || state.selectedCities.indexOf(city.id) >= 0;
+    });
+    if (!cities.length) {
       wrap.innerHTML = '<p class="hint">Пока нет городов, принимающих объявления.</p>';
       return;
     }
-    state.dicts.cities.forEach(function (city) {
+    cities.forEach(function (city) {
       var button = document.createElement("button");
       button.type = "button";
       var chosen = state.selectedCities.indexOf(city.id) >= 0;
@@ -312,6 +359,78 @@
   }
 
   // === Фото ===
+  var PHOTO_MAX_SIDE = 1600;                 // длинная сторона: дальше только лишний вес
+  var PHOTO_QUALITY = 0.85;
+  var PHOTO_SKIP_BYTES = 1.5 * 1024 * 1024;  // мелкие файлы не трогаем
+
+  function shrinkPhoto(file) {
+    /* Ужимает кадр в canvas: фото с телефона на 4–8 МБ уходит заметно быстрее и
+       гарантированно влезает в серверный лимит 10 МБ. Если браузер не умеет
+       (HEIC, нет createImageBitmap) — отправляем исходник, сервер проверит размер. */
+    if (!window.createImageBitmap || file.size <= PHOTO_SKIP_BYTES) {
+      return Promise.resolve(file);
+    }
+    return window.createImageBitmap(file).then(function (bitmap) {
+      var scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+      if (scale >= 1) {
+        if (bitmap.close) bitmap.close();
+        return file;
+      }
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (bitmap.close) bitmap.close();
+      return new Promise(function (resolve) {
+        canvas.toBlob(function (blob) {
+          resolve(blob && blob.size < file.size ? blob : file);
+        }, "image/jpeg", PHOTO_QUALITY);
+      });
+    }).catch(function () { return file; });
+  }
+
+  function uploadPhotoRequest(blob, filename, onProgress) {
+    /* XHR вместо fetch: только он отдаёт прогресс отправки, а фото — самое
+       долгое место формы. */
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/miniapp/photos");
+      xhr.setRequestHeader("X-Init-Data", state.initData);
+      xhr.upload.onprogress = function (event) {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+      xhr.onload = function () {
+        var data = {};
+        try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(data); return; }
+        var error = new Error(data.message || "Не удалось загрузить фото");
+        error.code = data.error;
+        error.status = xhr.status;
+        reject(error);
+      };
+      xhr.onerror = function () {
+        reject(new Error("Сеть недоступна — попробуйте ещё раз"));
+      };
+      var form = new FormData();
+      form.append("file", blob, filename);
+      xhr.send(form);
+    });
+  }
+
+  function updatePhotoProgress(entry) {
+    if (entry.label && entry.label.isConnected !== false) {
+      entry.label.textContent = (entry.progress || 0) + "%";
+    }
+  }
+
+  function releasePreview(photo) {
+    if (photo && photo.preview && photo.preview.indexOf("blob:") === 0) {
+      try { URL.revokeObjectURL(photo.preview); } catch (e) { /* ок */ }
+    }
+  }
+
   function renderPhotos() {
     var strip = $("photoStrip");
     strip.innerHTML = "";
@@ -324,11 +443,19 @@
         img.alt = "Фото " + (index + 1);
         box.appendChild(img);
       }
+      if (photo.uploading) {
+        var label = document.createElement("span");
+        label.className = "photo__progress";
+        label.textContent = (photo.progress || 0) + "%";
+        photo.label = label;
+        box.appendChild(label);
+      }
       var remove = document.createElement("button");
       remove.type = "button";
       remove.className = "photo__remove";
       remove.textContent = "✕";
       remove.addEventListener("click", function () {
+        releasePreview(photo);
         state.photos.splice(index, 1);
         renderPhotos();
       });
@@ -346,23 +473,34 @@
   }
 
   function uploadPhoto(file) {
-    var entry = { preview: URL.createObjectURL(file), uploading: true, payload: null };
+    var entry = {
+      preview: URL.createObjectURL(file),
+      uploading: true,
+      progress: 0,
+      payload: null,
+    };
     state.photos.push(entry);
     renderPhotos();
-    var form = new FormData();
-    form.append("file", file);
-    api("/api/miniapp/photos", { method: "POST", body: form })
-      .then(function (data) {
-        entry.payload = data.payload;
-        entry.uploading = false;
-        entry.preview = data.url || entry.preview;
-        renderPhotos();
-      })
-      .catch(function (error) {
-        state.photos = state.photos.filter(function (item) { return item !== entry; });
-        renderPhotos();
-        toast(error.message, true);
+
+    shrinkPhoto(file).then(function (prepared) {
+      var converted = prepared !== file;
+      var name = converted ? "photo.jpg" : (file.name || "photo.jpg");
+      return uploadPhotoRequest(prepared, name, function (percent) {
+        entry.progress = percent;
+        updatePhotoProgress(entry);
       });
+    }).then(function (data) {
+      entry.payload = data.payload;
+      entry.uploading = false;
+      entry.progress = 100;
+      entry.preview = data.url || entry.preview;
+      renderPhotos();
+    }).catch(function (error) {
+      releasePreview(entry);
+      state.photos = state.photos.filter(function (item) { return item !== entry; });
+      renderPhotos();
+      toast(error.message, true);
+    });
   }
 
   function photoPayloads() {
@@ -382,7 +520,7 @@
     $("editBanner").hidden = true;
     $("citiesHint").hidden = true;
     $("submitBtn").textContent = "Отправить объявление";
-    $("heroHint").textContent = "Подать объявление — за минуту";
+    updateHero();
     renderCities();
     renderCategories();
     renderPhotos();
@@ -393,7 +531,7 @@
     $("editBanner").hidden = false;
     $("citiesHint").hidden = false;
     $("submitBtn").textContent = "Сохранить изменения";
-    $("heroHint").textContent = "Изменяем объявление";
+    updateHero();
   }
 
   function startEdit(listingId) {
@@ -493,15 +631,21 @@
       });
     } else {
       payload.cities = state.selectedCities;
-      payload.query_id = (bridge && bridge.initDataUnsafe && bridge.initDataUnsafe.query_id) || "";
+      // Одна попытка — один ключ: двойной тап и повтор после таймаута вернут то же
+      // объявление, а не создадут второе.
+      if (!state.attemptId) state.attemptId = newAttemptId();
+      payload.attempt_id = state.attemptId;
       request = api("/api/miniapp/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      }).then(function () {
+      }).then(function (data) {
+        state.attemptId = null;
         resetForm();
         clearDraft();
-        toast("Объявление отправлено на проверку 🎉");
+        toast(data && data.duplicate
+          ? "Это объявление уже отправлено — оно в «Моих»"
+          : "Объявление отправлено на проверку 🎉");
         showView("mine");
       });
     }
@@ -511,6 +655,13 @@
         if (error.code === "consent_required") {
           state.consent = false;
           renderConsent();
+        }
+        // Сервер отказал по форме — следующая попытка должна быть новой.
+        // «pending» и «duplicate» — не отказ: повторяем ту же попытку.
+        // Без статуса (сеть, таймаут) ключ тоже сохраняем.
+        if (error.status >= 400 && error.status < 500 &&
+            error.code !== "pending" && error.code !== "duplicate") {
+          state.attemptId = null;
         }
         toast(error.message, true);
       })
@@ -532,9 +683,20 @@
     el.hidden = !text;
   }
 
+  // Текст ошибки — через textContent: серверные сообщения сейчас статические,
+  // но склейка строки в innerHTML рано или поздно выстрелит.
+  function showListMessage(list, text, className) {
+    var node = document.createElement("p");
+    node.className = className || "empty";
+    node.textContent = text;
+    list.innerHTML = "";
+    list.appendChild(node);
+  }
+
   function loadCatalog() {
     var query = catalogQuery();
     var list = $("catalogList");
+    var seq = ++catalogSeq;
     renderCatalogCategories();
     setCatalogStatus(query ? "Ищем…" : "");
     list.innerHTML = '<p class="hint">Ищем…</p>';
@@ -548,6 +710,9 @@
     }
     api("/api/miniapp/catalog?" + params.toString())
       .then(function (data) {
+        // Пока шёл запрос, человек мог набрать другой текст: ответ на старый
+        // запрос не должен перерисовать список поверх свежего.
+        if (seq !== catalogSeq) return;
         list.innerHTML = "";
         var header = data.header;
         $("catalogHeader").hidden = !header;
@@ -569,8 +734,22 @@
         data.items.forEach(function (item) { list.appendChild(renderItem(item, false)); });
       })
       .catch(function (error) {
-        list.innerHTML = '<p class="empty">Не удалось загрузить каталог: ' + error.message + "</p>";
+        if (seq !== catalogSeq) return;
+        showListMessage(list, "Не удалось загрузить каталог: " + error.message);
       });
+  }
+
+  function catalogCityNames() {
+    // Города для фильтра каталога: сюда входят и каналы на паузе — они не
+    // принимают новые объявления, но показывать уже опубликованное продолжают.
+    if (state.dicts.catalog_cities && state.dicts.catalog_cities.length) {
+      return state.dicts.catalog_cities;
+    }
+    var names = [];
+    (state.dicts.cities || []).forEach(function (city) {
+      if (city.city && names.indexOf(city.city) < 0) names.push(city.city);
+    });
+    return names;
   }
 
   function renderCityFilter() {
@@ -588,13 +767,13 @@
       loadCatalog();
     });
     wrap.appendChild(all);
-    state.dicts.cities.forEach(function (city) {
+    catalogCityNames().forEach(function (name) {
       var button = document.createElement("button");
       button.type = "button";
-      button.className = "chip" + (state.catalogCity === city.city ? " chip--on" : "");
-      button.textContent = city.city;
+      button.className = "chip" + (state.catalogCity === name ? " chip--on" : "");
+      button.textContent = name;
       button.addEventListener("click", function () {
-        state.catalogCity = city.city;
+        state.catalogCity = name;
         renderCityFilter();
         loadCatalog();
       });
@@ -724,7 +903,7 @@
         data.items.forEach(function (item) { list.appendChild(renderItem(item, true)); });
       })
       .catch(function (error) {
-        list.innerHTML = '<p class="empty">Не удалось загрузить: ' + error.message + "</p>";
+        showListMessage(list, "Не удалось загрузить: " + error.message);
       });
   }
 
@@ -924,8 +1103,9 @@
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
     $("editCancel").addEventListener("click", function () {
+      // Черновик новой подачи не трогаем: правка им не пользуется, а человек
+      // мог начать заполнять объявление и уйти в «Изменить» не сохранив.
       resetForm();
-      clearDraft();
       showView("mine");
     });
     $("photoInput").addEventListener("change", function (event) {

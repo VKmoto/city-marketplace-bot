@@ -5,7 +5,10 @@
 HTTP-слой: валидация, проверка согласия и передача в те же модели, что использует
 бот, чтобы модерация и публикация оставались едиными.
 """
+import hashlib
+import json
 import logging
+import re
 import time
 from functools import wraps
 from pathlib import Path
@@ -41,7 +44,13 @@ from models import (
     upsert_user,
 )
 from utils import audit, miniapp, notify
-from utils.common import fmt_price, photo_display_url, photo_token, published_photo_urls
+from utils.common import (
+    fmt_price,
+    photo_display_url,
+    photo_payload_for_storage,
+    photo_token,
+    published_photo_urls,
+)
 from utils.search_parser import parse_search_query
 from utils.validation import (
     DESCRIPTION_MAX,
@@ -75,18 +84,106 @@ STATUS_TEXT = {
 # «Подать заново» доступно только для завершённых объявлений
 REPEATABLE_STATUSES = ("sold", "rejected")
 
-# Метка сборки страницы. Меняется при заметных правках фронтенда и попадает
-# в адреса CSS/JS как `?v=...`, чтобы MAX не показывал старые файлы из кеша,
-# а также отдаётся на /api/miniapp/build — по ней видно, какой код реально живёт.
-BUILD = "2026-10-28-d"
+# Метка сборки страницы. Это единственное место, где она задана: в index.html
+# вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
+# CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
+# /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
+BUILD = "2026-10-28-k"
 
 
 def _json(data, status: int = 200) -> web.Response:
-    return web.json_response(data, status=status, dumps=lambda obj: __import__("json").dumps(obj, ensure_ascii=False))
+    return web.json_response(data, status=status,
+                             dumps=lambda obj: json.dumps(obj, ensure_ascii=False))
 
 
 def _error(message: str, status: int = 400, code: str = "invalid") -> web.Response:
     return _json({"error": code, "message": message}, status=status)
+
+
+# Ключ попытки от клиента: UUID или что-то похожее. Всё остальное игнорируем —
+# такие значения уходят в ключ Redis, лишние символы там ни к чему.
+_ATTEMPT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _attempt_key(info: dict, body: dict) -> str:
+    """Ключ попытки отправки: от клиента, иначе — отпечаток содержимого формы.
+
+    Новые клиенты присылают `attempt_id`, который создаётся на нажатие «Отправить»
+    и живёт до определённого ответа: повтор после таймаута не создаст второе
+    объявление, а исправленная форма — это уже новая попытка. Старые клиенты
+    `attempt_id` не знают: для них ключ — хеш содержимого плюс `query_id`, так что
+    двойной тап с тем же текстом склеивается, а любая правка даёт новую попытку.
+    """
+    user_id = info["user_id"]
+    raw = body.get("attempt_id")
+    if isinstance(raw, str) and _ATTEMPT_ID_RE.match(raw.strip()):
+        return f"attempt:{user_id}:{raw.strip()}"
+    canonical = {
+        "query_id": info.get("query_id") or "",
+        "cities": body.get("cities"),
+        "category_id": body.get("category_id"),
+        "title": body.get("title"),
+        "price": body.get("price"),
+        "description": body.get("description"),
+        "contact": body.get("contact"),
+        "photos": [
+            item.get("token") if isinstance(item, dict) else item
+            for item in (body.get("photos") or [])
+        ],
+    }
+    digest = hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    return f"attempt:{user_id}:h:{digest}"
+
+
+def _price_from(value) -> tuple[Optional[float], Optional[str]]:
+    """Цена из формы: пустое поле — это «бесплатно».
+
+    Подсказка под полем обещает «оставьте пустым — бесплатно», поэтому пустую
+    строку принимаем как 0. Отдельно от `parse_price`, который пустоту отвергает:
+    в боте бесплатность выбирают кнопкой, и там пустой ввод — ошибка.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 0.0, None
+    return parse_price(value)
+
+
+def _photo_payloads(raw) -> list[dict]:
+    """Payload'ы фото из формы — в том виде, в каком их примет MAX.
+
+    Из формы приходят `{"token": ...}` после загрузки. Но при правке фотографии
+    возвращаются из базы как есть, а там бывает и `{"url": ...}` (ссылка без
+    токена — так сохраняют фото из сообщений), и просто строка-токен. Раньше
+    фильтр требовал только `token`, и такие фото молча выпадали: правка оставляла
+    объявление без картинок.
+    """
+    result: list[dict] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str):
+            if item.strip():
+                result.append({"token": item.strip()})
+            continue
+        if isinstance(item, dict):
+            stored = photo_payload_for_storage(item)
+            # Только то, что MAX примет при отправке: token или ссылка. Иначе в
+            # базе окажется мусор, и пост уйдёт без картинки.
+            if stored and ("token" in stored or "url" in stored):
+                result.append(stored)
+    return result
+
+
+def _dedupe_rows(rows: list[dict]) -> list[dict]:
+    """Одно объявление — одна строка: при склейке нескольких каналов бывают дубли."""
+    seen: set = set()
+    result: list[dict] = []
+    for row in rows:
+        listing_id = row.get("listing_id")
+        if listing_id in seen:
+            continue
+        seen.add(listing_id)
+        result.append(row)
+    return result
 
 
 def api_view(func):
@@ -266,11 +363,18 @@ def _category_tree(limit_depth: int = 3) -> list[dict]:
 # ==================== Роуты ====================
 
 async def handle_index(request: web.Request) -> web.Response:
-    """Отдаёт страницу мини-приложения (тот же домен, что и API)."""
+    """Отдаёт страницу мини-приложения (тот же домен, что и API).
+
+    Номер сборки подставляем в ссылки на CSS/JS из одного места (`BUILD`), чтобы
+    `?v=` в странице и ответ `/api/miniapp/build` не могли разойтись.
+    """
     index = MINIAPP_DIR / "index.html"
     if not index.exists():
         return web.Response(status=404, text="miniapp not built")
-    return web.FileResponse(index, headers={"Cache-Control": "no-store"})
+    html = index.read_text(encoding="utf-8").replace("__BUILD__", BUILD)
+    return web.Response(
+        text=html, content_type="text/html", headers={"Cache-Control": "no-store"},
+    )
 
 
 async def handle_static(request: web.Request) -> web.Response:
@@ -306,13 +410,26 @@ async def handle_ping(request: web.Request) -> web.Response:
 @api_view
 async def handle_dicts(request: web.Request) -> web.Response:
     _auth(request)
+    channels = [ch for ch in get_active_channels() if ch["is_active"]]
+    # `accepts` — принимает ли город новые объявления. Пауза останавливает только
+    # приём: каталог по такому городу должен продолжать работать, поэтому в
+    # справочнике он есть, а в форме подачи — нет.
     cities = [
-        {"id": ch["channel_id"], "title": ch["title"], "city": ch["city"]}
-        for ch in get_active_channels()
-        if ch["is_active"] and not ch["is_paused"]
+        {
+            "id": ch["channel_id"],
+            "title": ch["title"],
+            "city": ch["city"],
+            "accepts": not ch["is_paused"],
+        }
+        for ch in channels
     ]
+    catalog_cities: list[str] = []
+    for ch in sorted(channels, key=lambda row: row["city"] or ""):
+        if ch["city"] and ch["city"] not in catalog_cities:
+            catalog_cities.append(ch["city"])
     return _json({
         "cities": cities,
+        "catalog_cities": catalog_cities,
         "categories": _category_tree(),
         "limits": {
             "cities": MAX_CITIES_PER_LISTING,
@@ -356,9 +473,9 @@ async def handle_catalog(request: web.Request) -> web.Response:
         category = get_category(source.get("category_id")) or {}
         header = {"title": "Похожие объявления", "subtitle": category.get("name") or ""}
     else:
-        channels = [
-            ch for ch in get_active_channels() if ch["is_active"] and not ch["is_paused"]
-        ]
+        # Пауза канала останавливает приём новых объявлений, но не показ уже
+        # опубликованных — поэтому в каталоге участвуют все активные каналы.
+        channels = [ch for ch in get_active_channels() if ch["is_active"]]
         if city_title:
             channels = [ch for ch in channels if ch["city"] == city_title]
 
@@ -370,12 +487,18 @@ async def handle_catalog(request: web.Request) -> web.Response:
 
             category_ids = get_category_descendants(category_id) or [category_id]
 
-        if channels and city_title:
-            rows = search_listings_in_channel(
-                channels[0]["channel_id"], None if category_ids else category_id,
-                words or None, exclude or None,
-                limit=CATALOG_PAGE, category_ids=category_ids,
-            )
+        if city_title:
+            # В городе может быть несколько каналов (например, районы) — собираем
+            # все. Города нет вовсе — отдаём пусто, а не весь каталог: иначе фильтр
+            # молча перестаёт фильтровать.
+            rows = []
+            for channel in channels:
+                rows.extend(search_listings_in_channel(
+                    channel["channel_id"], None if category_ids else category_id,
+                    words or None, exclude or None,
+                    limit=CATALOG_PAGE, category_ids=category_ids,
+                ))
+            rows = _dedupe_rows(rows)[:CATALOG_PAGE]
         else:
             rows = search_listings_across_channels(
                 None if category_ids else category_id,
@@ -531,7 +654,7 @@ async def handle_update(request: web.Request) -> web.Response:
     title, title_error = valid_title(body.get("title"))
     if title_error:
         return _error(title_error)
-    price, price_error = parse_price(body.get("price"))
+    price, price_error = _price_from(body.get("price"))
     if price_error:
         return _error(price_error)
     description, _note = valid_description(body.get("description"))
@@ -542,17 +665,23 @@ async def handle_update(request: web.Request) -> web.Response:
     if not category_id or not get_category(category_id):
         return _error("Выберите категорию.")
 
+    # Все проверки — до первой записи: иначе отказ (например, из-за числа фото)
+    # оставлял объявление с уже подменёнными полями.
+    photos = body.get("photos")
+    payloads = None
+    if isinstance(photos, list):
+        payloads = _photo_payloads(photos)
+        if len(payloads) > MAX_PHOTOS:
+            return _error(f"Фото может быть не больше {MAX_PHOTOS}.")
+        if photos and not payloads:
+            return _error("Не удалось прочитать фото — приложите их заново.")
+
     update_listing_field(listing_id, "title", title)
     update_listing_field(listing_id, "price", price)
     update_listing_field(listing_id, "description", description)
     update_listing_field(listing_id, "contact_info", contact)
     update_listing_field(listing_id, "category_id", category_id)
-
-    photos = body.get("photos")
-    if isinstance(photos, list):
-        payloads = [p for p in photos if isinstance(p, dict) and p.get("token")]
-        if len(payloads) > MAX_PHOTOS:
-            return _error(f"Фото может быть не больше {MAX_PHOTOS}.")
+    if payloads is not None:
         replace_listing_photos(listing_id, payloads)
 
     was_published = bool(get_listing_post_targets(listing_id))
@@ -659,9 +788,6 @@ async def handle_submit(request: web.Request) -> web.Response:
     user_id = info["user_id"]
     _remember_user(user_id)
 
-    if not miniapp.claim_query(info.get("query_id") or ""):
-        return _error("Объявление уже отправлено — не нужно нажимать ещё раз.",
-                      status=409, code="duplicate")
     if is_user_blocked(user_id):
         return _error("Подача объявлений заблокирована администратором.", status=403,
                       code="blocked")
@@ -680,7 +806,10 @@ async def handle_submit(request: web.Request) -> web.Response:
     channel_ids = body.get("cities") or []
     if not isinstance(channel_ids, list) or not channel_ids:
         return _error("Выберите хотя бы один город.")
-    channel_ids = [int(cid) for cid in channel_ids[:MAX_CITIES_PER_LISTING]]
+    try:
+        channel_ids = [int(cid) for cid in channel_ids[:MAX_CITIES_PER_LISTING]]
+    except (TypeError, ValueError):
+        return _error("Выберите хотя бы один город.")
     available = {
         ch["channel_id"]: ch for ch in get_active_channels()
         if ch["is_active"] and not ch["is_paused"]
@@ -695,7 +824,7 @@ async def handle_submit(request: web.Request) -> web.Response:
     title, title_error = valid_title(body.get("title"))
     if title_error:
         return _error(title_error)
-    price, price_error = parse_price(body.get("price"))
+    price, price_error = _price_from(body.get("price"))
     if price_error:
         return _error(price_error)
     description, _note = valid_description(body.get("description"))
@@ -706,7 +835,23 @@ async def handle_submit(request: web.Request) -> web.Response:
     photos = body.get("photos") or []
     if not isinstance(photos, list) or len(photos) > MAX_PHOTOS:
         return _error(f"Фото может быть не больше {MAX_PHOTOS}.")
-    photo_payloads = [p for p in photos if isinstance(p, dict) and p.get("token")]
+    photo_payloads = _photo_payloads(photos)
+    if photos and not photo_payloads:
+        return _error("Не удалось прочитать фото — приложите их заново.")
+
+    # Метка попытки ставится здесь — после всех проверок. Раньше ключ занимался
+    # первым, до валидации: любая ошибка в форме «съедала» попытку, и исправленную
+    # форму нельзя было отправить десять минут.
+    key = _attempt_key(info, body)
+    claimed, existing = miniapp.claim_attempt(key)
+    if not claimed:
+        if existing:
+            # Та же попытка уже создала объявление — отдаём его же (идемпотентный
+            # повтор после таймаута или двойного тапа), а не ошибку.
+            logger.info("Мини-приложение: повтор попытки, объявление %s уже создано", existing)
+            return _json({"ok": True, "listing_id": existing, "duplicate": True})
+        return _error("Отправляем — подождите пару секунд, объявление уже в работе.",
+                      status=409, code="pending")
 
     listing_id = create_listing(
         seller_id=user_id,
@@ -718,8 +863,14 @@ async def handle_submit(request: web.Request) -> web.Response:
         contact_shared=False,
     )
     if not listing_id:
+        miniapp.release_attempt(key)
         return _error("Не удалось сохранить объявление. Попробуйте ещё раз.", status=500,
                       code="save")
+
+    # Запоминаем объявление за попыткой сразу: если что-то ниже упадёт, повтор
+    # вернёт это же объявление, а не создаст второе.
+    miniapp.remember_attempt(key, listing_id)
+
     for channel_id in channel_ids:
         attach_listing_to_channel(listing_id, channel_id)
     for index, payload in enumerate(photo_payloads):

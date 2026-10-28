@@ -1004,6 +1004,9 @@ def search_listings_across_channels(
 
     Иначе поиск по несуществующему каналу (city_channel_id = NULL) всегда даёт
     «ничего не найдено», что и случилось при первом тесте.
+
+    Пауза канала останавливает только приём новых объявлений: уже опубликованное
+    продолжает находиться, поэтому `is_paused` здесь не фильтруется.
     """
     query = """
         SELECT l.listing_id, l.title, l.price, l.description, l.contact_info, l.is_promoted
@@ -1012,7 +1015,7 @@ def search_listings_across_channels(
             SELECT lc.listing_id
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
-            WHERE lc.status = 'active' AND c.is_active AND NOT c.is_paused
+            WHERE lc.status = 'active' AND c.is_active
         )
     """
     params: list = []
@@ -1053,7 +1056,7 @@ def count_listings_across_channels(
             SELECT lc.listing_id
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
-            WHERE lc.status = 'active' AND c.is_active AND NOT c.is_paused
+            WHERE lc.status = 'active' AND c.is_active
         )
     """
     params: list = []

@@ -124,3 +124,55 @@ def test_cities_done_after_pause_shows_notice(monkeypatch, fake_redis):
 
     text = api.update_message.await_args.args[1]
     assert "на паузе" in text
+
+# ==================== Пауза и каталог ====================
+#
+# Пауза останавливает приём новых объявлений, но не показ уже опубликованных:
+# иначе «канал на паузе» выключал бы и поиск по нему, а человек видел бы пустоту.
+
+class _SqlCursor:
+    def __init__(self):
+        self.sql = ""
+
+    def execute(self, sql, params=None):
+        self.sql = sql
+
+    def fetchall(self):
+        return []
+
+    def fetchone(self):
+        return {"c": 0}
+
+
+class _SqlCtx:
+    def __init__(self, cur):
+        self.cur = cur
+
+    def __enter__(self):
+        return self.cur
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_search_across_channels_ignores_pause(monkeypatch):
+    import models
+
+    cur = _SqlCursor()
+    monkeypatch.setattr(models, "db_cursor", lambda: _SqlCtx(cur))
+
+    models.search_listings_across_channels()
+
+    assert "is_paused" not in cur.sql, "объявления города на паузе должны находиться"
+    assert "c.is_active" in cur.sql, "удалённый канал по-прежнему не показываем"
+
+
+def test_count_across_channels_ignores_pause(monkeypatch):
+    import models
+
+    cur = _SqlCursor()
+    monkeypatch.setattr(models, "db_cursor", lambda: _SqlCtx(cur))
+
+    models.count_listings_across_channels()
+
+    assert "is_paused" not in cur.sql

@@ -11,23 +11,43 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
 import time
 from typing import Optional
 from urllib.parse import unquote
+
+import redis
+
+from config import REDIS_URL
+from utils import redis_guard
 
 logger = logging.getLogger("bot.miniapp")
 
 # Подпись старше часа считается просроченной: столько рекомендуем MAX.
 INIT_DATA_MAX_AGE = 60 * 60
 
-# Одно нажатие «Отправить» — одна отправка. `query_id` живёт в пределах сессии,
-# повтор того же значения означает повторную отправку формы.
-_QUERY_TTL = 10 * 60
-_seen_queries: dict[str, float] = {}
+# Одна попытка отправки — одно объявление. Ключ живёт 10 минут: этого хватает,
+# чтобы отсечь двойной тап и повтор после таймаута, и при этом человек не
+# «залипает» в блокировке, если решил подать объявление заново.
+ATTEMPT_TTL = 10 * 60
+
+_client: Optional[redis.Redis] = None
+
+# Резервное хранилище: {ключ: (момент истечения, id объявления или None)}
+_attempts: dict[str, tuple[float, Optional[int]]] = {}
+_attempts_lock = threading.Lock()
 
 
 class MiniAppAuthError(Exception):
     """Подпись отсутствует, подделана или просрочена."""
+
+
+def get_client() -> redis.Redis:
+    """Клиент Redis для ключей попыток (тот же DSN, что у FSM)."""
+    global _client
+    if _client is None:
+        _client = redis.from_url(REDIS_URL, decode_responses=True)
+    return _client
 
 
 def _hmac_sha256(key: bytes, message: bytes) -> bytes:
@@ -118,23 +138,75 @@ def validate_init_data(
     }
 
 
-def claim_query(query_id: str, ttl: int = _QUERY_TTL) -> bool:
-    """Отмечает `query_id` использованным: False — значит уже было.
+def claim_attempt(key: str, ttl: int = ATTEMPT_TTL) -> tuple[bool, Optional[int]]:
+    """Занимает ключ попытки: `(новая ли попытка, id уже созданного объявления)`.
 
-    Нужно, чтобы двойной тап по «Отправить» не создавал два объявления.
+    Возвращает `(True, None)` — попытку можно создавать; `(False, None)` — такая
+    попытка уже в работе (двойной тап); `(False, listing_id)` — объявление по этой
+    попытке уже создано и его можно отдать повторно.
+
+    Метку ставим только перед созданием, после всех проверок: иначе любая ошибка
+    валидации «съедала» бы попытку, и исправленную форму нельзя было отправить.
     """
-    if not query_id:
-        return True
-    now = time.monotonic()
-    for key, stamp in list(_seen_queries.items()):
-        if now - stamp > ttl:
-            _seen_queries.pop(key, None)
-    if query_id in _seen_queries:
-        return False
-    _seen_queries[query_id] = now
-    return True
+    if redis_guard.ready():
+        try:
+            client = get_client()
+            # SET NX — атомарно: из двух одновременных запросов ключ получит один.
+            if client.set(key, "", nx=True, ex=ttl):
+                return True, None
+            value = client.get(key) or ""
+            return False, int(value) if str(value).isdigit() else None
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+
+    now = time.time()
+    with _attempts_lock:
+        _prune_attempts(now)
+        item = _attempts.get(key)
+        if item is None:
+            _attempts[key] = (now + ttl, None)
+            return True, None
+        return False, item[1]
 
 
-def reset_queries() -> None:
-    """Сбрасывает историю отправок (для тестов)."""
-    _seen_queries.clear()
+def remember_attempt(key: str, listing_id: int, ttl: int = ATTEMPT_TTL) -> None:
+    """Запоминает, какое объявление создано этой попыткой.
+
+    Нужно, чтобы повтор (после таймаута или двойного тапа) получил тот же
+    `listing_id`, а не второе объявление.
+    """
+    listing_id = int(listing_id)
+    if redis_guard.ready():
+        try:
+            get_client().set(key, str(listing_id), ex=ttl)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    with _attempts_lock:
+        _attempts[key] = (time.time() + ttl, listing_id)
+
+
+def release_attempt(key: str) -> None:
+    """Снимает метку: создание не удалось, повтор должен пройти."""
+    if redis_guard.ready():
+        try:
+            get_client().delete(key)
+            return
+        except (redis.RedisError, OSError) as exc:
+            redis_guard.mark_broken(exc)
+    with _attempts_lock:
+        _attempts.pop(key, None)
+
+
+def _prune_attempts(now: float) -> None:
+    """Убирает истёкшие ключи из памяти. Вызывать под замком."""
+    for key, (expires, _listing_id) in list(_attempts.items()):
+        if expires < now:
+            _attempts.pop(key, None)
+
+
+def reset_attempts() -> None:
+    """Сбрасывает историю попыток (для тестов)."""
+    with _attempts_lock:
+        _attempts.clear()
+    redis_guard.reset()

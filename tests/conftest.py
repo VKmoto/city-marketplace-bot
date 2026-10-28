@@ -19,19 +19,22 @@ os.environ.setdefault("ADMIN_USER_ID", "1000000001")
 import fakeredis  # noqa: E402
 import middlewares.rate_limiter as rate_limiter  # noqa: E402
 import utils.fsm as fsm  # noqa: E402
+import utils.miniapp as miniapp_store  # noqa: E402
 
 import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def fake_redis(monkeypatch):
-    """Подменяет Redis-клиентов в fsm и rate_limiter на fakeredis."""
+    """Подменяет Redis-клиентов в fsm, rate_limiter и ключах попыток на fakeredis."""
     # между тестами чистим резервное хранилище в памяти и предохранитель Redis
     fsm.reset_memory()
     rate_limiter.reset_memory()
+    miniapp_store.reset_attempts()
     client = fakeredis.FakeStrictRedis(decode_responses=True)
     monkeypatch.setattr(fsm, "get_client", lambda: client)
     monkeypatch.setattr(rate_limiter, "get_redis", lambda: client)
+    monkeypatch.setattr(miniapp_store, "get_client", lambda: client)
     yield client
     client.flushall()
 

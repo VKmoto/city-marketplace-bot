@@ -90,9 +90,9 @@ def request(method: str, path: str, *, headers=None, json_body=None, setup=None)
 
 @pytest.fixture(autouse=True)
 def _reset_queries():
-    miniapp.reset_queries()
+    miniapp.reset_attempts()
     yield
-    miniapp.reset_queries()
+    miniapp.reset_attempts()
 
 
 @pytest.fixture(autouse=True)
@@ -174,9 +174,18 @@ def test_empty_init_data_is_rejected():
         miniapp.validate_init_data("", BOT_TOKEN)
 
 
-def test_query_id_is_claimed_once():
-    assert miniapp.claim_query("q-42") is True
-    assert miniapp.claim_query("q-42") is False
+def test_attempt_is_claimed_once():
+    """Одна попытка — одна запись; повтор отдаёт созданное объявление."""
+    key = "attempt:1:test"
+
+    assert miniapp.claim_attempt(key) == (True, None)
+    assert miniapp.claim_attempt(key) == (False, None), "попытка уже в работе"
+
+    miniapp.remember_attempt(key, 42)
+    assert miniapp.claim_attempt(key) == (False, 42), "повтор знает своё объявление"
+
+    miniapp.release_attempt(key)
+    assert miniapp.claim_attempt(key) == (True, None), "после снятия метки можно снова"
 
 
 # ==================== API ====================
@@ -281,19 +290,136 @@ def test_submit_rejects_bad_title(monkeypatch):
     assert "Название" in data["message"]
 
 
-def test_submit_rejects_duplicate_query(monkeypatch):
-    monkeypatch.setattr(miniapp_api, "has_full_consent", lambda uid, version: True)
-    monkeypatch.setattr(miniapp_api, "is_user_blocked", lambda uid: False)
-    monkeypatch.setattr(miniapp_api, "can_create_listing", lambda uid: True)
-    headers = {"X-Init-Data": make_init_data(query_id="q-dup")}
+def test_duplicate_attempt_returns_same_listing(monkeypatch):
+    """Двойной тап и повтор после таймаута не создают второе объявление."""
+    calls = []
 
-    request("POST", "/api/miniapp/submit", headers=headers,
-            json_body={"cities": [-100], "category_id": 1, "title": "Велосипед"})
-    status, data = request("POST", "/api/miniapp/submit", headers=headers,
-                           json_body={"cities": [-100], "category_id": 1, "title": "Велосипед"})
+    def fake_create(**kwargs):
+        calls.append(kwargs["title"])
+        return 555
+
+    monkeypatch.setattr(miniapp_api, "create_listing", fake_create)
+    headers = {"X-Init-Data": make_init_data(query_id="q-att")}
+    body = {
+        "cities": [-100], "category_id": 1, "title": "Велосипед",
+        "attempt_id": "6f1c3a2e-1bcd-4f00-9a11-2c3d4e5f6a7b",
+        "contact": "+7 900 000-00-00",
+    }
+
+    first, data1 = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+    second, data2 = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert first == 200, data1
+    assert data1["listing_id"] == 555
+    assert second == 200, data2
+    assert data2["duplicate"] is True, "повтор отдаёт то же объявление, а не ошибку"
+    assert data2["listing_id"] == 555
+    assert calls == ["Велосипед"], "объявление создано один раз"
+
+
+def test_validation_error_does_not_burn_attempt(monkeypatch):
+    """Отказ по форме не занимает попытку: исправленную форму можно отправить."""
+    created = []
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.append(kwargs["title"]) or 555)
+    headers = {"X-Init-Data": make_init_data(query_id="q-fix")}
+    body = {"cities": [-100], "category_id": 1, "title": "ок", "attempt_id": "fix-1",
+            "contact": "+7 900 000-00-00"}
+
+    bad, data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert bad == 400
+    assert "Название" in data["message"]
+
+    body["title"] = "Велосипед в хорошем состоянии"
+    ok, data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert ok == 200, data
+    assert created == ["Велосипед в хорошем состоянии"]
+
+
+def test_new_attempt_creates_second_listing(monkeypatch):
+    """Следующее нажатие — новая попытка: человек может подать ещё объявление."""
+    created = []
+
+    def fake_create(**kwargs):
+        created.append(kwargs["title"])
+        return 500 + len(created)
+
+    monkeypatch.setattr(miniapp_api, "create_listing", fake_create)
+    headers = {"X-Init-Data": make_init_data(query_id="q-many")}
+    body = {"cities": [-100], "category_id": 1, "title": "Велосипед",
+            "attempt_id": "one", "contact": "+7 900 000-00-00"}
+
+    request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+    body["attempt_id"] = "two"
+    status, data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert status == 200, data
+    assert data["listing_id"] == 502
+    assert created == ["Велосипед", "Велосипед"]
+
+
+def test_failed_creation_releases_attempt(monkeypatch):
+    """Не удалось сохранить — метку снимаем, иначе повтор упирался бы в «в работе»."""
+    results = [None, 777]
+
+    def fake_create(**kwargs):
+        return results.pop(0)
+
+    monkeypatch.setattr(miniapp_api, "create_listing", fake_create)
+    headers = {"X-Init-Data": make_init_data(query_id="q-retry")}
+    body = {"cities": [-100], "category_id": 1, "title": "Велосипед",
+            "attempt_id": "retry-1", "contact": "+7 900 000-00-00"}
+
+    first, _data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+    second, data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert first == 500
+    assert second == 200, data
+    assert data["listing_id"] == 777
+
+
+def test_old_client_duplicate_detected_by_content(monkeypatch):
+    """Без `attempt_id`: тот же текст склеивается, исправленный — новая попытка."""
+    created = []
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.append(kwargs["title"]) or 555)
+    headers = {"X-Init-Data": make_init_data(query_id="q-old")}
+    body = {"cities": [-100], "category_id": 1, "title": "Велосипед",
+            "contact": "+7 900 000-00-00"}
+
+    request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+    second, data = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert second == 200
+    assert data["duplicate"] is True
+
+    body["title"] = "Другой велосипед"
+    third, data3 = request("POST", "/api/miniapp/submit", headers=headers, json_body=body)
+
+    assert third == 200, data3
+    assert "duplicate" not in data3
+    assert created == ["Велосипед", "Другой велосипед"]
+
+
+def test_in_flight_attempt_reports_pending(monkeypatch):
+    """Пока первая отправка в работе, вторая просит подождать, а не создаёт дубль."""
+    monkeypatch.setattr(miniapp_api, "create_listing", lambda **kwargs: 555)
+    body = {"cities": [-100], "category_id": 1, "title": "Велосипед",
+            "attempt_id": "busy-1", "contact": "+7 900 000-00-00"}
+    miniapp.claim_attempt(
+        miniapp_api._attempt_key({"user_id": USER_ID, "query_id": "q-busy"}, body)
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-busy")},
+        json_body=body,
+    )
 
     assert status == 409
-    assert data["error"] == "duplicate"
+    assert data["error"] == "pending"
 
 
 # ==================== Правка и «подать заново» ====================
@@ -572,3 +698,176 @@ def test_header_does_not_list_cities():
     assert "Городские объявления" in data["raw"]
     for city in ("Новороссийск", "Анапа", "Геленджик"):
         assert city not in data["raw"], f"{city} не должен быть зашит в шапку"
+
+
+# ==================== Цена, фото, пауза, метка сборки ====================
+
+def test_submit_accepts_empty_price_as_free(monkeypatch):
+    """Подсказка «оставьте пустым — бесплатно» должна работать, а не отказывать."""
+    created = {}
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.update(kwargs) or 555)
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-free")},
+        json_body={
+            "cities": [-100], "category_id": 1, "title": "Плед отдам даром",
+            "price": "", "description": "Забирайте", "contact": "+7 900 000-00-00",
+        },
+    )
+
+    assert status == 200, data
+    assert created["price"] == 0.0
+
+
+def test_submit_accepts_missing_price_as_free(monkeypatch):
+    created = {}
+    monkeypatch.setattr(miniapp_api, "create_listing",
+                        lambda **kwargs: created.update(kwargs) or 555)
+
+    status, data = request(
+        "POST", "/api/miniapp/submit",
+        headers={"X-Init-Data": make_init_data(query_id="q-free-2")},
+        json_body={
+            "cities": [-100], "category_id": 1, "title": "Плед отдам даром",
+            "contact": "+7 900 000-00-00",
+        },
+    )
+
+    assert status == 200, data
+    assert created["price"] == 0.0
+
+
+def test_update_accepts_empty_price_as_free(monkeypatch):
+    updated = {}
+    monkeypatch.setattr(
+        miniapp_api, "update_listing_field",
+        lambda lid, field, value: updated.__setitem__(field, value),
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": None}),
+        json_body={
+            "listing_id": 42, "category_id": 11, "title": "Велосипед",
+            "price": "", "contact": "+7 900 111-11-11", "photos": [],
+        },
+    )
+
+    assert status == 200, data
+    assert updated["price"] == 0.0
+
+
+def test_update_keeps_photo_without_token(monkeypatch):
+    """В базе бывает `{"url": ...}` и строка-токен: правка не должна их терять."""
+    saved = {}
+    monkeypatch.setattr(miniapp_api, "replace_listing_photos",
+                        lambda lid, payloads: saved.update(payloads=payloads))
+    monkeypatch.setattr(miniapp_api, "get_listing_photos", lambda lid: [
+        {"url": "https://i.oneme.ru/i?r=a"}, "tok-b",
+    ])
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": None}),
+        json_body={
+            "listing_id": 42, "category_id": 11, "title": "Велосипед",
+            "price": "2000", "contact": "+7 900 111-11-11",
+            "photos": [{"url": "https://i.oneme.ru/i?r=a"}, "tok-b"],
+        },
+    )
+
+    assert status == 200, data
+    assert saved["payloads"] == [{"url": "https://i.oneme.ru/i?r=a"}, {"token": "tok-b"}]
+
+
+def test_update_writes_nothing_when_photos_rejected(monkeypatch):
+    """Отказ по числу фото не должен оставлять объявление с подменёнными полями."""
+    written = []
+    monkeypatch.setattr(miniapp_api, "update_listing_field",
+                        lambda lid, field, value: written.append(field))
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": None}),
+        json_body={
+            "listing_id": 42, "category_id": 11, "title": "Велосипед",
+            "price": "2000", "contact": "+7 900 111-11-11",
+            "photos": [{"token": f"t{i}"} for i in range(6)],
+        },
+    )
+
+    assert status == 400
+    assert "Фото" in data["message"]
+    assert written == []
+
+
+def test_dicts_expose_paused_city_for_catalog(monkeypatch):
+    """Город на паузе: в форме подачи его нет, в фильтре каталога — есть."""
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: [
+        {"channel_id": -100, "title": "Городок", "city": "Геленджик",
+         "is_active": True, "is_paused": True},
+    ])
+    monkeypatch.setattr(miniapp_api, "get_root_categories", lambda: [])
+    monkeypatch.setattr(miniapp_api, "get_subcategories", lambda parent: [])
+
+    status, data = request("GET", "/api/miniapp/dicts",
+                           headers={"X-Init-Data": make_init_data()})
+
+    assert status == 200
+    assert data["cities"][0]["accepts"] is False, "в форме город не предлагаем"
+    assert data["catalog_cities"] == ["Геленджик"], "в каталоге он остаётся"
+
+
+def test_catalog_searches_paused_city(monkeypatch):
+    """Пауза останавливает приём, а не показ: объявления города обязаны находиться."""
+    monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: [
+        {"channel_id": -100, "title": "Городок", "city": "Геленджик",
+         "is_active": True, "is_paused": True},
+    ])
+    called = []
+
+    def fake_search(channel_id, category_id=None, words=None, exclude=None,
+                    limit=50, category_ids=None):
+        called.append(channel_id)
+        return [{"listing_id": 5, "title": "Плед", "price": 500}]
+
+    monkeypatch.setattr("models.search_listings_in_channel", fake_search)
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?city=" + quote("Геленджик"),
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert called == [-100]
+    assert [item["id"] for item in data["items"]] == [5]
+
+
+def test_catalog_unknown_city_returns_empty(monkeypatch):
+    """Города нет — пусто, а не весь каталог: иначе фильтр молча не фильтрует."""
+    called = []
+    monkeypatch.setattr("models.search_listings_across_channels",
+                        lambda *a, **k: called.append(1) or [])
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?city=" + quote("Атлантида"),
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert data["items"] == []
+    assert called == []
+
+
+def test_index_page_uses_single_build_marker():
+    """Страница и /api/miniapp/build не могут разойтись: номер подставляет сервер."""
+    status, data = request("GET", "/app")
+
+    assert status == 200
+    assert "__BUILD__" not in data["raw"], "плейсхолдер должен быть заменён"
+    assert data["raw"].count(f"?v={miniapp_api.BUILD}") == 2, "CSS и JS — одной сборки"

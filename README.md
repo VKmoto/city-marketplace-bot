@@ -61,10 +61,10 @@ certs/            # корневые сертификаты НУЦ Минциф�
 | GET | `/moderator-guide` | памятка модератора |
 | GET | `/app`, `/app/`, `/app/{file}` | мини-приложение «Подать объявление» (страница и её файлы) |
 | GET | `/api/miniapp/build`, `/api/miniapp/ping` | метка сборки страницы и проверка запуска |
-| GET | `/api/miniapp/dicts` | справочники: города, категории, лимиты |
+| GET | `/api/miniapp/dicts` | справочники: города (с признаком приёма объявлений), категории, лимиты |
 | GET | `/api/miniapp/catalog` | каталог с поиском: `q`, `city`, `category`; `similar_to` — «Похожие объявления» |
 | GET | `/api/miniapp/my` | мои объявления со статусами |
-| GET | `/api/miniapp/listing/{id}` | объявление для формы правки (только своё) |
+| GET | `/api/miniapp/listing/{id}` | карточка объявления и форма правки: своё — всегда, чужое — только опубликованное |
 | POST | `/api/miniapp/photos` | загрузка фото из мини-приложения в MAX |
 | POST | `/api/miniapp/consent` | отметки согласия (ПДн и оферта — по отдельности) |
 | POST | `/api/miniapp/submit` | создание объявления: модерация, города, фото |
@@ -235,7 +235,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 800 тестов
+python -m pytest        # 816 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

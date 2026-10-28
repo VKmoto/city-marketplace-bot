@@ -88,7 +88,9 @@ def _extract_source_chat_id(callback: dict) -> Optional[int]:
 # ==================== Экраны ====================
 
 async def _render_city_screen(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
-    cities = [c for c in get_active_channels() if c["is_active"] and not c["is_paused"]]
+    # Пауза канала останавливает приём новых объявлений, но каталог по городу
+    # продолжает работать — поэтому в списке для покупателя город остаётся.
+    cities = [c for c in get_active_channels() if c["is_active"]]
     if not cities:
         # Плашка-предупреждение отдельно, меню с кнопками — в живом экране
         from handlers import menu as menu_handler
@@ -388,9 +390,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
 
         if source_chat_id:
-            # Автовыбор города — сразу к категориям
+            # Автовыбор города — сразу к категориям. Город на паузе тоже годится:
+            # новые объявления там не принимают, а смотреть каталог можно.
             channel = get_channel(source_chat_id)
-            if channel and channel["is_active"] and not channel["is_paused"]:
+            if channel and channel["is_active"]:
                 fsm.update_data(user_id, city_channel_id=source_chat_id)
                 fsm.set_state(user_id, S.BUYER_CATEGORY)
                 await _render_category_screen(user_id, api, msg_id)

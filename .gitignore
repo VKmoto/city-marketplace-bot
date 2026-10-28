@@ -6,5 +6,6 @@ __pycache__/
 .vscode/
 .pytest_cache/
 pytest-of-*/
+pytest-cache-files-*/
 .tmp_check_names/
 .tmp_check_ephemeral/
