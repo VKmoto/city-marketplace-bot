@@ -95,24 +95,6 @@ async def handle_root_post(request: web.Request) -> web.Response:
     )
 
 
-async def handle_payment_probe(request: web.Request) -> web.Response:
-    """Проверка адреса уведомлений: сюда можно зайти браузером.
-
-    Самая дорогая ошибка настройки — указать в кабинете корень домена: `/` отвечает
-    «bot is alive», и уведомления выглядят как доставленные, но платежи не
-    подтверждаются. Эта ручка отвечает текстом, по которому видно, что адрес верный.
-    """
-    provider = request.match_info.get("provider", "")
-    hint = (
-        "Адрес уведомлений верный.\n\n"
-        f"ЮKassa присылает сюда POST на /payments/{provider} — открывать этот адрес в "
-        "браузере нужно только для проверки.\n"
-        "Если в кабинете указан просто домен без /payments/yookassa — платежи не "
-        "подтверждаются, хотя деньги списываются."
-    )
-    return web.Response(text=hint, content_type="text/plain")
-
-
 async def handle_payment_notification(request: web.Request) -> web.Response:
     """HTTP-уведомление платёжного провайдера (ЮMoney / ЮKassa).
 
@@ -1159,7 +1141,6 @@ def create_app() -> web.Application:
     app = web.Application(client_max_size=12 * 1024 * 1024)
     app.router.add_post("/webhook", handle_webhook)
     app.router.add_post("/payments/{provider}", handle_payment_notification)
-    app.router.add_get("/payments/{provider}", handle_payment_probe)
     app.router.add_post("/", handle_root_post)
     app.router.add_get("/pay/{result}", handle_pay_result)
     app.router.add_get("/legal", handle_legal_doc)

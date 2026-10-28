@@ -57,7 +57,6 @@ certs/            # корневые сертификаты НУЦ Минциф�
 |---|---|---|
 | POST | `/webhook` | приём апдейтов MAX (проверка `X-Max-Bot-Api-Secret`, подтверждение callback, очередь воркеров) |
 | POST | `/payments/{provider}` | уведомления ЮKassa/ЮMoney; статус подтверждается запросом в API |
-| GET | `/payments/{provider}` | проверка адреса уведомлений: открыли в браузере — ответил текст, значит адрес в кабинете верный |
 | GET | `/pay/{result}` | страница «оплата прошла / не прошла» с кнопкой возврата в бота |
 | GET | `/legal`, `/legal/`, `/legal/{doc}` | документы из `legal/` (белый список файлов) |
 | GET | `/guide` | гайд для владельцев каналов |
@@ -247,7 +246,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 906 тестов
+python -m pytest        # 905 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```
