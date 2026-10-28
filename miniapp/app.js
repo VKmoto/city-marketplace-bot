@@ -231,22 +231,43 @@
 
   function renderCategories() {
     var wrap = $("categoryChips");
-    var path = state.categoryPath;
-    var parent = path.length > 1 ? findNode(state.dicts.categories, path.slice(0, -1)) : null;
-    var nodes = parent ? (parent.children || []) : state.dicts.categories;
+    var path = state.categoryPath.slice();
+    var current = path.length ? findNode(state.dicts.categories, path) : null;
+    // Раздел мог исчезнуть из словаря — начинаем с верхнего уровня, а не висим.
+    if (path.length && !current) {
+      path = [];
+      state.categoryPath = [];
+    }
     wrap.innerHTML = "";
-    if (!nodes.length) {
+
+    // Выбранный раздел подсвечен и остаётся видимым, рядом — его подразделы:
+    // объявления подаются в самую глубину, поэтому клик ведёт вниз, а не в сторону.
+    var entries = [];
+    if (current) entries.push({ node: current, selected: true });
+    (current ? current.children || [] : state.dicts.categories || []).forEach(function (child) {
+      entries.push({ node: child, selected: false });
+    });
+
+    if (!entries.length) {
       wrap.innerHTML = '<p class="hint">Разделы ещё не настроены.</p>';
+      $("categoryPath").textContent = categoryLabel();
       return;
     }
-    nodes.forEach(function (node) {
+
+    entries.forEach(function (entry) {
+      var node = entry.node;
       var button = document.createElement("button");
       button.type = "button";
-      var chosen = path.length && path[path.length - 1] === node.id;
-      button.className = "chip chip--cat" + (chosen ? " chip--on" : "");
+      button.className = "chip chip--cat" + (entry.selected ? " chip--on" : "");
       button.textContent = node.name;
+      if (entry.selected) button.setAttribute("aria-pressed", "true");
       button.addEventListener("click", function () {
-        state.categoryPath = path.slice(0, -1).concat([node.id]);
+        if (entry.selected) {
+          // Повторное нажатие снимает выбор и поднимает на уровень выше
+          state.categoryPath = path.slice(0, -1);
+        } else {
+          state.categoryPath = path.concat([node.id]);
+        }
         renderCategories();
         saveDraft();
       });
@@ -256,7 +277,7 @@
     if (path.length) {
       var back = document.createElement("button");
       back.type = "button";
-      back.className = "chip";
+      back.className = "chip chip--back";
       back.textContent = "← Назад";
       back.addEventListener("click", function () {
         state.categoryPath = path.slice(0, -1);

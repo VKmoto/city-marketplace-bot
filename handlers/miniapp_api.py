@@ -408,14 +408,14 @@ async def handle_catalog(request: web.Request) -> web.Response:
 async def handle_my(request: web.Request) -> web.Response:
     info = _auth(request)
     _remember_user(info["user_id"])
-    cities_map = get_listing_cities([
-        row["listing_id"] for row in get_seller_listings(info["user_id"])
-    ])
+    rows = [row for row in get_seller_listings(info["user_id"]) if row["status"] != "deleted"]
+    listing_ids = [row["listing_id"] for row in rows]
+    cities_map = get_listing_cities(listing_ids)
+    # Ссылки на фото временные — берём свежие у MAX, как и в каталоге
+    photo_map = await _fresh_photo_urls(request.app.get("max_api"), listing_ids)
     items = []
-    for row in get_seller_listings(info["user_id"]):
-        if row["status"] == "deleted":
-            continue
-        photos = get_listing_photos(row["listing_id"])
+    for row in rows:
+        urls = photo_map.get(row["listing_id"], [])
         items.append({
             "id": row["listing_id"],
             "title": row["title"],
@@ -423,7 +423,7 @@ async def handle_my(request: web.Request) -> web.Response:
             "status": row["status"],
             "status_text": STATUS_TEXT.get(row["status"], row["status"]),
             "cities": cities_map.get(row["listing_id"], []),
-            "photo": _photo_url(photos[0]) if photos else None,
+            "photo": next((url for url in urls if url), None),
         })
     return _json({"items": items})
 

@@ -545,3 +545,30 @@ def test_catalog_nav_helps_walk_categories():
     assert "setCatalogPath(path.slice(0, -1))" in script, "снятие выбора поднимает на уровень выше"
     assert "chip--back" in script
     assert "← Назад" in script
+
+
+def test_my_listings_get_fresh_photos(monkeypatch):
+    """«Мои» показывает фото так же, как каталог: ссылку берём у MAX, не из базы."""
+    monkeypatch.setattr(miniapp_api, "get_seller_listings", lambda uid: [
+        {"listing_id": 21, "title": "Плед", "price": 2400, "status": "active"},
+    ])
+
+    async def fake_urls(api, listing_ids):
+        return {21: ["https://i.oneme.ru/i?r=mine"]}
+
+    monkeypatch.setattr(miniapp_api, "_fresh_photo_urls", fake_urls)
+
+    status, data = request("GET", "/api/miniapp/my", headers={"X-Init-Data": make_init_data()})
+
+    assert status == 200
+    assert data["items"][0]["photo"] == "https://i.oneme.ru/i?r=mine"
+
+
+def test_header_does_not_list_cities():
+    """В шапке нет перечисления городов: приложение не ограничено тремя городами."""
+    status, data = request("GET", "/app")
+
+    assert status == 200
+    assert "Городские объявления" in data["raw"]
+    for city in ("Новороссийск", "Анапа", "Геленджик"):
+        assert city not in data["raw"], f"{city} не должен быть зашит в шапку"
