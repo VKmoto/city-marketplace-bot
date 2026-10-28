@@ -165,6 +165,21 @@ def test_title_and_contact_limits():
     assert valid_contact("а" * 300)[1]
 
 
+def test_phone_without_plus_is_normalized():
+    """MAX отдаёт контакт из кнопки «Поделиться» цифрами без плюса."""
+    assert valid_contact("79384044419")[0] == "+79384044419"
+    assert valid_contact("89384044419")[0] == "+79384044419"
+    assert valid_contact("9384044419")[0] == "+79384044419"
+    assert valid_contact("8 938 404-44-19")[0] == "+79384044419"
+
+
+def test_contact_with_text_or_plus_is_kept_as_is():
+    """Чужой текст и уже отформатированный номер не переписываем."""
+    assert valid_contact("+7 900 000-00-00")[0] == "+7 900 000-00-00"
+    assert valid_contact("Марина, 8 938 404-44-19")[0] == "Марина, 8 938 404-44-19"
+    assert valid_contact("только почта@пример.рф")[0] == "только почта@пример.рф"
+
+
 def test_description_is_trimmed_to_limit():
     value, note = valid_description("я" * (DESCRIPTION_MAX + 50))
     assert len(value) == DESCRIPTION_MAX

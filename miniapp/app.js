@@ -240,17 +240,16 @@
       toast("Нужны обе отметки — это два отдельных согласия", true);
       return;
     }
-    var requests = ["pd", "offer"].map(function (kind) {
-      return api("/api/miniapp/consent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: kind, accepted: true }),
-      });
-    });
-    Promise.all(requests)
-      .then(function (results) {
-        var last = results[results.length - 1] || {};
-        state.consent = !!last.consent;
+    // Оба согласия — одним запросом и одной транзакцией на сервере. Пока это были
+    // два параллельных запроса, каждый читал состояние до коммита другого, ответ
+    // приходил с consent: false, и человек видел «не удалось сохранить».
+    api("/api/miniapp/consent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kinds: ["pd", "offer"], accepted: true }),
+    })
+      .then(function (data) {
+        state.consent = !!(data && data.consent);
         renderConsent();
         if (state.consent) routeStart();
         toast(state.consent ? "Спасибо! Теперь можно подавать" : "Не удалось сохранить согласие", !state.consent);

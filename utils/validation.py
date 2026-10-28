@@ -25,6 +25,9 @@ QUERY_MAX = 100                  # длина поискового запрос�
 QUERY_WORDS_MAX = 10             # слов в запросе
 QUERY_WORD_MAX = 32              # длина одного слова
 
+# Контакт, который состоит только из номера: цифры, пробелы и обычные разделители
+_PHONE_ONLY = re.compile(r"^\+?[\d\s()\-]{7,25}$")
+
 
 def clean_text(value: Optional[str], limit: Optional[int] = None) -> str:
     """Убирает управляющие и невидимые символы, обрезает пробелы и длину.
@@ -88,9 +91,31 @@ def valid_description(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]
     return (text or None), None
 
 
+def normalize_contact_phone(text: str) -> str:
+    """Телефон без «+» приводим к виду «+7XXXXXXXXXX».
+
+    MAX отдаёт контакт из кнопки «Поделиться контактом» цифрами без плюса
+    (`79384044419`), и объявление публиковалось с «номером», который не выглядит
+    как телефон. Если в контакте есть ещё текст («Марина, 8 900…») — не трогаем:
+    переформатировать чужие слова нельзя.
+    """
+    text = (text or "").strip()
+    if not text or "+" in text or not _PHONE_ONLY.match(text):
+        return text
+    digits = re.sub(r"\D", "", text)
+    if len(digits) == 11 and digits[0] in "78":
+        digits = "7" + digits[1:]
+    elif len(digits) == 10:
+        digits = "7" + digits
+    else:
+        return text
+    return "+" + digits
+
+
 def valid_contact(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     """Контакт: 3–255 символов (ограничение колонки в БД)."""
     text = clean_text(raw, CONTACT_MAX + 50)
+    text = normalize_contact_phone(text)
     if len(text) < CONTACT_MIN:
         return None, "Контакт слишком короткий."
     if len(text) > CONTACT_MAX:

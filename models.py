@@ -16,11 +16,18 @@ logger = logging.getLogger("bot.models")
 # ==================== Пользователи ====================
 
 def upsert_user(user_id: int, username: Optional[str] = None) -> None:
+    """Создаёт пользователя или обновляет имя. Пустое имя не затирает известное.
+
+    Мини-приложение вызывает это без ника (в initData он не всегда есть), и раньше
+    `username = NULL` стирал имя, которое бот уже сохранил, — ломались ссылки
+    «написать продавцу».
+    """
     with db_cursor() as cur:
         cur.execute(
             """
             INSERT INTO users (user_id, username) VALUES (%s, %s)
-            ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username
+            ON CONFLICT (user_id) DO UPDATE
+                SET username = COALESCE(EXCLUDED.username, users.username)
             """,
             (user_id, username),
         )
@@ -53,6 +60,55 @@ def set_user_consent(user_id: int, kind: str, version: str) -> None:
                     consent_version = EXCLUDED.consent_version
             """,
             (user_id, version, version),
+        )
+
+
+def set_user_consents(user_id: int, kinds: list, version: str) -> None:
+    """Пишет обе отметки согласия **одним** запросом.
+
+    Зачем: мини-приложение показывает две галочки и подтверждает их разом. Когда
+    это были два параллельных запроса, каждый успевал прочитать состояние до
+    коммита другого, ответ приходил с `consent: false`, и человек видел «не удалось
+    сохранить» — со второго раза получалось. Один запрос убирает гонку.
+    """
+    pd = "pd" in kinds
+    offer = "offer" in kinds
+    if not pd and not offer:
+        return
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, consent_pd_at, consent_pd_version,
+                               consent_offer_at, consent_offer_version, consent_version)
+            VALUES (
+                %s,
+                CASE WHEN %s THEN NOW() END,
+                CASE WHEN %s THEN %s END,
+                CASE WHEN %s THEN NOW() END,
+                CASE WHEN %s THEN %s END,
+                %s
+            )
+            ON CONFLICT (user_id) DO UPDATE SET
+                consent_pd_at = CASE WHEN %s THEN NOW()
+                                     ELSE users.consent_pd_at END,
+                consent_pd_version = CASE WHEN %s THEN EXCLUDED.consent_pd_version
+                                          ELSE users.consent_pd_version END,
+                consent_offer_at = CASE WHEN %s THEN NOW()
+                                        ELSE users.consent_offer_at END,
+                consent_offer_version = CASE WHEN %s THEN EXCLUDED.consent_offer_version
+                                             ELSE users.consent_offer_version END,
+                consent_version = CASE WHEN %s THEN EXCLUDED.consent_version
+                                       ELSE users.consent_version END
+            """,
+            (
+                user_id,
+                pd, pd, version,
+                offer, offer, version,
+                version,
+                pd, pd,
+                offer, offer,
+                pd or offer,
+            ),
         )
 
 

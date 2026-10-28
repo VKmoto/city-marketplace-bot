@@ -40,7 +40,7 @@ from models import (
     log_action,
     replace_listing_photos,
     send_listing_to_moderation,
-    set_user_consent,
+    set_user_consents,
     update_listing_field,
     upsert_user,
 )
@@ -90,7 +90,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-o"
+BUILD = "2026-10-28-p"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -766,22 +766,39 @@ async def handle_repeat(request: web.Request) -> web.Response:
 
 @api_view
 async def handle_consent(request: web.Request) -> web.Response:
-    """Отметки согласия из мини-приложения (те же две галочки, что в боте)."""
+    """Отметки согласия из мини-приложения (те же две галочки, что в боте).
+
+    Принимает одну отметку (`kind`) или сразу обе (`kinds`). Мини-приложение шлёт
+    обе одним запросом: два параллельных запроса читали состояние до коммита
+    другого, и первый ответ приходил с `consent: false` — человек видел ошибку и
+    подтверждал со второго раза.
+    """
     info = _auth(request)
     _remember_user(info["user_id"])
-    body = await request.json()
-    kind = (body.get("kind") or "").strip()
-    if kind not in ("pd", "offer"):
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Не удалось прочитать данные формы.")
+
+    raw_kinds = body.get("kinds")
+    if isinstance(raw_kinds, list):
+        kinds = [str(kind).strip() for kind in raw_kinds]
+    else:
+        kinds = [(body.get("kind") or "").strip()]
+    kinds = [kind for kind in kinds if kind in ("pd", "offer")]
+    if not kinds:
         return _error("Неизвестный тип согласия.")
+
     accepted = bool(body.get("accepted"))
     if accepted:
-        set_user_consent(info["user_id"], kind, LEGAL_VERSION)
+        set_user_consents(info["user_id"], kinds, LEGAL_VERSION)
     else:
         from models import clear_user_consent
 
-        clear_user_consent(info["user_id"], kind)
+        for kind in kinds:
+            clear_user_consent(info["user_id"], kind)
     return _json({
-        "kind": kind,
+        "kinds": kinds,
         "accepted": accepted,
         "consent": has_full_consent(info["user_id"], LEGAL_VERSION),
     })

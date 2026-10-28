@@ -58,6 +58,7 @@ def _routes(app: web.Application) -> None:
     app.router.add_post("/api/miniapp/submit", miniapp_api.handle_submit)
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
     app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
+    app.router.add_post("/api/miniapp/consent", miniapp_api.handle_consent)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
 
 
@@ -1175,3 +1176,113 @@ def test_remember_release_and_purge_attempts(monkeypatch):
     assert executed[1][1] == ("k",)
 
     assert "expires_at < NOW()" in executed[2][0]
+
+
+# ==================== Согласие: одна запись на две галочки ====================
+
+def test_consent_saves_both_kinds_in_one_call(monkeypatch):
+    """Две галочки — один запрос: параллельные читали состояние до коммита."""
+    saved = {}
+    monkeypatch.setattr(
+        miniapp_api, "set_user_consents",
+        lambda uid, kinds, version: saved.update(user=uid, kinds=list(kinds)),
+    )
+
+    status, data = request(
+        "POST", "/api/miniapp/consent",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"kinds": ["pd", "offer"], "accepted": True},
+    )
+
+    assert status == 200, data
+    assert saved["kinds"] == ["pd", "offer"]
+    assert data["consent"] is True
+
+
+def test_consent_accepts_single_kind(monkeypatch):
+    """Старый формат с одной отметкой продолжает работать."""
+    saved = []
+    monkeypatch.setattr(
+        miniapp_api, "set_user_consents",
+        lambda uid, kinds, version: saved.append(list(kinds)),
+    )
+
+    status, _data = request(
+        "POST", "/api/miniapp/consent",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"kind": "pd", "accepted": True},
+    )
+
+    assert status == 200
+    assert saved == [["pd"]]
+
+
+def test_consent_rejects_unknown_kind(monkeypatch):
+    called = []
+    monkeypatch.setattr(miniapp_api, "set_user_consents",
+                        lambda uid, kinds, version: called.append(kinds))
+
+    status, data = request(
+        "POST", "/api/miniapp/consent",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"kinds": ["nope"], "accepted": True},
+    )
+
+    assert status == 400
+    assert data["error"] == "invalid"
+    assert called == []
+
+
+def test_set_user_consents_writes_both_columns(monkeypatch):
+    """Обе отметки пишутся одним SQL: иначе между ними видно «полусогласие»."""
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    models.set_user_consents(7, ["pd", "offer"], "2026-10-25")
+
+    sql, params = executed[0]
+    assert len(executed) == 1, "один запрос, а не два"
+    assert "consent_pd_at" in sql and "consent_offer_at" in sql
+    assert params[0] == 7
+
+    executed.clear()
+    models.set_user_consents(7, ["nope"], "2026-10-25")
+    assert executed == [], "неизвестный тип ничего не пишет"
+
+
+def test_upsert_user_keeps_known_username(monkeypatch):
+    """Мини-приложение не присылает ник — он не должен затирать сохранённый."""
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append(sql)
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    models.upsert_user(7, None)
+
+    assert "COALESCE(EXCLUDED.username, users.username)" in executed[0]
