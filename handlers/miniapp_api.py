@@ -50,6 +50,7 @@ from models import (
     get_listing_post_targets,
     get_payment,
     get_pending_payment_for,
+    get_pending_payments_for_user,
     get_pins_for_listings,
     get_root_categories,
     get_seller_listings,
@@ -567,6 +568,54 @@ async def handle_catalog(request: web.Request) -> web.Response:
     return _json({
         "items": items, "query": query, "city": city_title, "header": header,
     })
+
+
+@api_view
+async def handle_payments_sync(request: web.Request) -> web.Response:
+    """Сверяет незакрытые заявки продавца с ЮKassa и включает оплаченные.
+
+    Услуга включалась только уведомлением банка. Если уведомление не дошло (адрес не
+    настроен в кабинете, задержка, сеть), деньги списаны, а объявление не выделено —
+    ровно то, что видел продавец. Приложение зовёт этот обработчик сразу после
+    возврата из оплаты, поэтому услуга включается даже без вебхука.
+    """
+    info = _auth(request)
+    user_id = info["user_id"]
+    _remember_user(user_id)
+    api = request.app.get("max_api")
+    if api is None or not payment_api.yookassa_enabled():
+        return _json({"checked": 0, "activated": 0})
+
+    pending = get_pending_payments_for_user(user_id)
+    if not pending:
+        return _json({"checked": 0, "activated": 0})
+
+    from utils.billing import activate_paid_payment
+
+    activated = 0
+    for payment in pending:
+        external_id = str(payment.get("external_id") or "")
+        if not external_id or external_id.startswith("p"):
+            # «p…» — локальная заготовка: платёж у провайдера так и не создался
+            continue
+        confirmed = await payment_api.fetch_yookassa_payment(external_id)
+        if not confirmed or confirmed.get("status") != "succeeded":
+            continue
+        amount = (confirmed.get("amount") or {}).get("value")
+        try:
+            if amount is not None and float(payment["amount"]) != float(
+                str(amount).replace(",", ".")
+            ):
+                logger.warning(
+                    "Сверка оплаты: сумма не совпала у заявки #%s", payment["payment_id"]
+                )
+                continue
+        except (TypeError, ValueError):
+            pass
+        if await activate_paid_payment(api, payment):
+            activated += 1
+            logger.info("Оплата подтверждена сверкой, заявка #%s", payment["payment_id"])
+    return _json({"checked": len(pending), "activated": activated})
 
 
 @api_view

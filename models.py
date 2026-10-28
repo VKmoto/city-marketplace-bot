@@ -2263,6 +2263,25 @@ def get_pending_payment_for(listing_id: int, kind: str) -> Optional[dict]:
         return cur.fetchone()
 
 
+def get_pending_payments_for_user(user_id: int, limit: int = 10) -> list[dict]:
+    """Незакрытые заявки продавца — их сверяем с провайдером при возврате из оплаты.
+
+    Уведомление от банка может не дойти (кабинет не настроен, сеть, задержка), и
+    тогда деньги списаны, а услуга не включена. Приложение сразу после оплаты
+    спрашивает у нас «а всё пришло?» — и мы проверяем эти заявки напрямую.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM payments
+            WHERE user_id = %s AND status = 'pending'
+            ORDER BY created_at DESC LIMIT %s
+            """,
+            (user_id, limit),
+        )
+        return cur.fetchall()
+
+
 def create_payment(
     listing_id: int,
     user_id: int,

@@ -59,6 +59,7 @@ def _routes(app: web.Application) -> None:
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
     app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
     app.router.add_post("/api/miniapp/promote", miniapp_api.handle_promote)
+    app.router.add_post("/api/miniapp/payments/sync", miniapp_api.handle_payments_sync)
     app.router.add_post("/api/miniapp/consent", miniapp_api.handle_consent)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
 
@@ -1574,6 +1575,111 @@ def test_upsert_user_keeps_known_username(monkeypatch):
     models.upsert_user(7, None)
 
     assert "COALESCE(EXCLUDED.username, users.username)" in executed[0]
+
+
+# ==================== Сверка оплаты по возвращении ====================
+
+def _pending_payment(**overrides):
+    payment = {
+        "payment_id": 77, "user_id": USER_ID, "listing_id": 42,
+        "kind": "promotion", "days": 3, "amount": 99, "external_id": "ext-1",
+        "status": "pending",
+    }
+    payment.update(overrides)
+    return payment
+
+
+def _sync_request():
+    return request(
+        "POST", "/api/miniapp/payments/sync",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body={},
+    )
+
+
+def test_payments_sync_activates_a_paid_request(monkeypatch):
+    """Вебхук мог не дойти — сверяемся с ЮKassa сами и включаем услугу."""
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: True)
+    monkeypatch.setattr(miniapp_api, "get_pending_payments_for_user",
+                        lambda uid, limit=10: [_pending_payment()])
+
+    async def confirmed(external_id):
+        return {"status": "succeeded", "amount": {"value": "99.00"}}
+
+    monkeypatch.setattr(miniapp_api.payment_api, "fetch_yookassa_payment", confirmed)
+    activated = []
+
+    async def fake_activate(api, payment):
+        activated.append(payment["payment_id"])
+        return True
+
+    monkeypatch.setattr("utils.billing.activate_paid_payment", fake_activate)
+
+    status, data = _sync_request()
+
+    assert status == 200, data
+    assert data == {"checked": 1, "activated": 1}
+    assert activated == [77]
+
+
+def test_payments_sync_leaves_unpaid_requests(monkeypatch):
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: True)
+    monkeypatch.setattr(miniapp_api, "get_pending_payments_for_user",
+                        lambda uid, limit=10: [_pending_payment()])
+
+    async def not_paid(external_id):
+        return {"status": "pending"}
+
+    monkeypatch.setattr(miniapp_api.payment_api, "fetch_yookassa_payment", not_paid)
+    called = []
+    monkeypatch.setattr("utils.billing.activate_paid_payment",
+                        lambda api, payment: called.append(payment))
+
+    status, data = _sync_request()
+
+    assert status == 200
+    assert data == {"checked": 1, "activated": 0}
+    assert called == []
+
+
+def test_payments_sync_checks_the_amount(monkeypatch):
+    """Чужая сумма не должна включать услугу."""
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: True)
+    monkeypatch.setattr(miniapp_api, "get_pending_payments_for_user",
+                        lambda uid, limit=10: [_pending_payment()])
+
+    async def other_amount(external_id):
+        return {"status": "succeeded", "amount": {"value": "1.00"}}
+
+    monkeypatch.setattr(miniapp_api.payment_api, "fetch_yookassa_payment", other_amount)
+    called = []
+    monkeypatch.setattr("utils.billing.activate_paid_payment",
+                        lambda api, payment: called.append(payment))
+
+    status, data = _sync_request()
+
+    assert data["activated"] == 0
+    assert called == []
+
+
+def test_payments_sync_skips_local_placeholders(monkeypatch):
+    """У заявки остался локальный external_id — у провайдера её нет, не дёргаем API."""
+    monkeypatch.setattr(miniapp_api.payment_api, "yookassa_enabled", lambda: True)
+    monkeypatch.setattr(miniapp_api, "get_pending_payments_for_user",
+                        lambda uid, limit=10: [_pending_payment(external_id="p123")])
+    called = []
+
+    async def fetch(external_id):
+        called.append(external_id)
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(miniapp_api.payment_api, "fetch_yookassa_payment", fetch)
+
+    status, data = _sync_request()
+
+    assert data == {"checked": 1, "activated": 0}
+    assert called == []
 
 
 # ==================== Платные услуги из приложения ====================

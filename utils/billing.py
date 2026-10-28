@@ -14,6 +14,26 @@ from max_api import MaxAPI
 logger = logging.getLogger("bot.billing")
 
 
+async def activate_paid_payment(api: MaxAPI, payment: dict) -> bool:
+    """Заявка оплачена: закрываем её, включаем услугу и говорим продавцу.
+
+    Единая точка для двух путей: уведомление банка (`process_payment_notification`)
+    и сверка по возвращении из оплаты (`/api/miniapp/payments/sync`). Второй нужен,
+    когда уведомление не дошло: деньги списаны, а услуга молчит. `False` — заявку
+    уже обработали раньше (повторное уведомление ничего не включает дважды).
+    """
+    if not models.mark_payment_succeeded(payment["payment_id"]):
+        return False
+    text = await apply_successful_payment(api, payment)
+    try:
+        from utils import notify
+
+        await notify.send_service(api, payment["user_id"], text)
+    except Exception:
+        logger.exception("Не удалось уведомить продавца об оплате")
+    return True
+
+
 async def apply_successful_payment(api: MaxAPI, payment: dict) -> str:
     """Включает оплаченную услугу и возвращает текст сообщения продавцу."""
     title = _listing_title(payment)

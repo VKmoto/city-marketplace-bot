@@ -1105,6 +1105,26 @@
   }
 
   // === Мои объявления ===
+  // === Проверка оплаты после возврата ===
+  function syncPayments() {
+    /* Услуга включается уведомлением банка, но оно может не дойти. Приложение
+       сразу после возврата из браузера спрашивает сервер: «деньги пришли?» —
+       сервер сверяет заявку с ЮKassa и включает услугу сам. */
+    if (!state.initData) return Promise.resolve();
+    return api("/api/miniapp/payments/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })
+      .then(function (data) {
+        if (data && data.activated) {
+          toast("Оплата подтверждена — услуга включена");
+          loadMine();
+        }
+      })
+      .catch(function () { /* не мешаем: вебхук всё равно обработает оплату */ });
+  }
+
   function loadMine() {
     var list = $("mineList");
     list.innerHTML = '<p class="hint">Загружаем…</p>';
@@ -1372,9 +1392,12 @@
       leaveSimilar();
       loadCatalog();
     });
-    // Вернулись из браузера после оплаты — обновляем «Мои», чтобы статус был свежим
+    // Вернулись из браузера после оплаты — сверяем заявку с ЮKassa и обновляем «Мои»
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible" && state.view === "mine") loadMine();
+      if (document.visibilityState !== "visible") return;
+      if (state.view === "mine") {
+        syncPayments().then(loadMine);
+      }
     });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
@@ -1445,9 +1468,10 @@
       return;
     }
     if (param === "mine") {
-      // Сюда ведёт страница успешной оплаты: сразу показываем «Мои объявления»,
-      // где оплаченная услуга уже видна
+      // Сюда ведёт страница успешной оплаты: сразу показываем «Мои объявления»
+      // и на всякий случай сверяем заявку с ЮKassa — вебхук мог не дойти
       showView("mine");
+      syncPayments();
       return;
     }
     showView("create");

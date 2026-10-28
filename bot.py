@@ -200,10 +200,8 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
     """Выполняется в потоке-воркере: подтверждает оплату и включает продвижение."""
     from utils import payments
     from models import (
-        activate_promotion,
         get_payment,
         get_payment_by_external_id,
-        mark_payment_succeeded,
     )
 
     payment = None
@@ -255,17 +253,10 @@ async def process_payment_notification(api: MaxAPI, provider: str, data: dict) -
         except (TypeError, ValueError):
             logger.warning("Не удалось сравнить суммы для заявки #%s", payment["payment_id"])
 
-    if mark_payment_succeeded(payment["payment_id"]):
-        # Единая точка: и продвижение, и платное размещение включаются одинаково
-        from utils.billing import apply_successful_payment
+    from utils.billing import activate_paid_payment
 
-        text = await apply_successful_payment(api, payment)
+    if await activate_paid_payment(api, payment):
         logger.info("Оплата подтверждена (%s), заявка #%s", provider, payment["payment_id"])
-        try:
-            await notify.send_service(api, payment["user_id"], text)
-        except Exception:
-            logger.exception("Не удалось уведомить продавца об оплате")
-
 
 async def _process_cancelled_payment(api: MaxAPI, parsed: dict, get_payment, get_by_external) -> None:
     """`payment.canceled`: деньги не пришли — закрываем заявку и говорим продавцу.
@@ -1154,6 +1145,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/miniapp/update", miniapp_api.handle_update)
     app.router.add_post("/api/miniapp/delete", miniapp_api.handle_delete)
     app.router.add_post("/api/miniapp/promote", miniapp_api.handle_promote)
+    app.router.add_post("/api/miniapp/payments/sync", miniapp_api.handle_payments_sync)
     app.router.add_post("/api/miniapp/repeat", miniapp_api.handle_repeat)
     app.router.add_get("/", lambda r: web.Response(text="bot is alive"))
     app.on_startup.append(on_startup)
