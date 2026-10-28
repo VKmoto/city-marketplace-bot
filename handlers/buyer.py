@@ -13,6 +13,7 @@ from models import (
     get_root_categories,
     get_subcategories,
     get_category_path,
+    get_category,
     get_category_descendants,
     get_channel,
     get_user,
@@ -290,43 +291,46 @@ async def _warn_and_menu(user_id: int, api: MaxAPI, msg_id: Optional[str], warni
 async def _render_similar(
     user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int
 ) -> None:
-    """Похожие объявления: тот же раздел и город, без текущего объявления."""
+    """Похожие объявления: раздел целиком и все города — как подборка в приложении.
+
+    Раньше искали только в первом канале объявления, по точному `category_id` и без
+    самого объявления: при двух похожих вещах в одном разделе список оказывался
+    пустым. Теперь это каталог с включёнными всеми городами и разделом (вместе с
+    вложенными), а исходное объявление остаётся в подборке.
+    """
     listing = get_listing(listing_id)
     if not listing:
         await _warn_and_menu(user_id, api, msg_id, "❌ Объявление не найдено.")
         return
-    channel_ids = get_listing_channel_ids(listing_id)
-    if not channel_ids:
-        await _warn_and_menu(
-            user_id, api, msg_id, "📌 Похожих объявлений пока нет — загляни в каталог."
-        )
-        return
-    channel_id = channel_ids[0]
-    similar = [
-        l for l in search_listings_in_channel(
-            channel_id, listing.get("category_id"), limit=6
-        )
-        if l["listing_id"] != listing_id
-    ][:5]
+    category_id = listing.get("category_id")
+    category_ids = None
+    if category_id:
+        category_ids = get_category_descendants(category_id) or [category_id]
+    similar = search_listings_across_channels(
+        None if category_ids else category_id,
+        limit=5, category_ids=category_ids,
+    )
     if not similar:
         await _warn_and_menu(
             user_id, api, msg_id,
-            "📌 В этом разделе пока нет других объявлений — загляни в каталог.",
+            "📌 Похожих объявлений пока нет — загляни в каталог.",
         )
         return
 
-    # Контекст каталога, чтобы «Назад к списку» из карточки вёл в список раздела
-    channel = get_channel(channel_id)
-    city = channel["city"] if channel else "?"
+    # Контекст каталога, чтобы «Назад к списку» из карточки вёл в список канала,
+    # откуда пришли (сама подборка — по всем городам).
+    channel_ids = get_listing_channel_ids(listing_id)
+    channel_id = channel_ids[0] if channel_ids else None
     fsm.update_data(
-        user_id, city_channel_id=channel_id, category_id=listing.get("category_id")
+        user_id, city_channel_id=channel_id, category_id=category_id
     )
     fsm.set_state(user_id, S.BUYER_LIST)
-    await render(
-        user_id, api, msg_id,
-        f"📌 Похожие объявления в {city}:",
-        kb_similar_listings(similar, listing_id),
-    )
+    category = get_category(category_id) or {}
+    title = "📌 Похожие объявления"
+    if category.get("name"):
+        title += f" — {category['name']}"
+    title += " (все города):"
+    await render(user_id, api, msg_id, title, kb_similar_listings(similar, listing_id))
 
 
 async def _render_card_screen(user_id: int, api: MaxAPI, msg_id: Optional[str], listing_id: int) -> None:

@@ -116,13 +116,22 @@ def _listing(lid=7, category=3, seller=777, title="Велосипед"):
             "status": "active"}
 
 
-def test_similar_screen_shows_other_listings(monkeypatch, fake_redis):
+def test_similar_screen_uses_all_cities_and_section(monkeypatch, fake_redis):
+    """Как в приложении: раздел целиком, все города, исходное объявление остаётся."""
     monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
     monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
-    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Тестовый городок"})
-    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
-        _listing(7), _listing(8, title="Самокат"), _listing(9, title="Гироскутер"),
-    ])
+    monkeypatch.setattr(buyer, "get_category", lambda cid: {"name": "Спорт"})
+    monkeypatch.setattr(buyer, "get_category_descendants", lambda cid: [3, 4])
+    called = {}
+
+    def fake_search(category_id=None, words=None, exclude=None, limit=10,
+                    category_ids=None):
+        called.update(category_id=category_id, category_ids=category_ids)
+        return [
+            _listing(7), _listing(8, title="Самокат"), _listing(9, title="Гироскутер"),
+        ]
+
+    monkeypatch.setattr(buyer, "search_listings_across_channels", fake_search)
     api = _api()
     fsm.clear(UID)
     fsm.set_msg_id(UID, "m-1")
@@ -131,9 +140,10 @@ def test_similar_screen_shows_other_listings(monkeypatch, fake_redis):
 
     text = api.update_message.await_args.args[1]
     assert "Похожие объявления" in text
+    assert "Спорт" in text and "все города" in text
+    assert called["category_ids"] == [3, 4], "раздел вместе с вложенными"
     kb = api.update_message.await_args.kwargs["attachments"][0]
     payloads = [b["payload"] for row in _buttons(kb) for b in row]
-    assert "buyer_card:7" not in payloads[:-1], "текущее объявление не показываем"
     assert "buyer_card:8" in payloads and "buyer_card:9" in payloads
     assert payloads[-1] == "buyer_card:7", "назад в карточку"
 
@@ -146,26 +156,10 @@ def test_similar_without_others_shows_menu(monkeypatch, fake_redis):
 
     monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
     monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
-    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
-        _listing(7),
-    ])
-    monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
-    api = _api()
-    fsm.clear(UID)
-
-    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
-
-    assert "нет других объявлений" in called.get("warning", "")
-
-
-def test_similar_without_channel_shows_menu(monkeypatch, fake_redis):
-    called = {}
-
-    async def fake_warn(user_id, api, msg_id, warning):
-        called["warning"] = warning
-
-    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
-    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [])
+    monkeypatch.setattr(buyer, "get_category_descendants", lambda cid: [3])
+    monkeypatch.setattr(buyer, "search_listings_across_channels",
+                        lambda category_id=None, words=None, exclude=None, limit=10,
+                        category_ids=None: [])
     monkeypatch.setattr(buyer, "_warn_and_menu", fake_warn)
     api = _api()
     fsm.clear(UID)
@@ -173,6 +167,29 @@ def test_similar_without_channel_shows_menu(monkeypatch, fake_redis):
     _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
 
     assert "Похожих объявлений пока нет" in called.get("warning", "")
+
+
+def test_similar_works_without_channel(monkeypatch, fake_redis):
+    """Подборка идёт по всем городам — канал объявления для неё не нужен."""
+    monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
+    monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [])
+    monkeypatch.setattr(buyer, "get_category", lambda cid: {"name": "Спорт"})
+    monkeypatch.setattr(buyer, "get_category_descendants", lambda cid: [3])
+    monkeypatch.setattr(
+        buyer, "search_listings_across_channels",
+        lambda category_id=None, words=None, exclude=None, limit=10, category_ids=None: [
+            _listing(8, title="Самокат"),
+        ],
+    )
+    api = _api()
+    fsm.clear(UID)
+    fsm.set_msg_id(UID, "m-1")
+
+    _run(buyer.on_callback({"payload": "similar:7", "user": {"user_id": UID}}, api))
+
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    payloads = [b["payload"] for row in _buttons(kb) for b in row]
+    assert "buyer_card:8" in payloads
 
 
 def test_start_with_similar_payload_opens_similar(monkeypatch, fake_redis):
@@ -208,10 +225,14 @@ def test_start_payload_parser():
 def test_similar_sets_catalog_context_for_back(monkeypatch, fake_redis):
     monkeypatch.setattr(buyer, "get_listing", lambda lid: _listing(lid))
     monkeypatch.setattr(buyer, "get_listing_channel_ids", lambda lid: [10])
-    monkeypatch.setattr(buyer, "get_channel", lambda cid: {"city": "Город"})
-    monkeypatch.setattr(buyer, "search_listings_in_channel", lambda cid, cat, limit=6: [
-        _listing(8, title="Самокат"),
-    ])
+    monkeypatch.setattr(buyer, "get_category", lambda cid: {"name": "Спорт"})
+    monkeypatch.setattr(buyer, "get_category_descendants", lambda cid: [3])
+    monkeypatch.setattr(
+        buyer, "search_listings_across_channels",
+        lambda category_id=None, words=None, exclude=None, limit=10, category_ids=None: [
+            _listing(8, title="Самокат"),
+        ],
+    )
     api = _api()
     fsm.clear(UID)
 
@@ -220,3 +241,4 @@ def test_similar_sets_catalog_context_for_back(monkeypatch, fake_redis):
     state, data, _ = fsm.get_state(UID)
     assert state == S.BUYER_LIST
     assert data.get("city_channel_id") == 10
+    assert data.get("category_id") == 3
