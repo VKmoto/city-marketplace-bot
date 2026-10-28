@@ -632,6 +632,13 @@ async def _log_payment_setup() -> None:
         payments.yookassa_notification_url(),
     )
     logger.info("После оплаты человек вернётся на %s", PAYMENT_RETURN_URL)
+    if not PAYMENT_RETURN_URL.startswith("https://"):
+        # ЮKassa отклоняет платёж с неподходящим return_url, а сообщение в
+        # мини-приложении общее — без этой строки причину не найти
+        logger.warning(
+            "PAYMENT_RETURN_URL не начинается с https:// — ЮKassa может отклонить "
+            "создание платежа: %r", PAYMENT_RETURN_URL,
+        )
 
 
 async def _backfill_channel_links(api: MaxAPI) -> None:

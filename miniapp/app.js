@@ -712,13 +712,13 @@
     var actions = [];
     if (highlight.length) {
       actions.push({
-        label: "⭐ Выделить — от " + minPrice(highlight) + " ₽",
+        label: "⭐ Выделить\nот " + minPrice(highlight) + " ₽",
         onClick: function () { choosePromoteDuration(item, "highlight", highlight); },
       });
     }
     if (pin.length) {
       actions.push({
-        label: "📌 Закрепить в канале — от " + minPrice(pin) + " ₽",
+        label: "📌 Закрепить в канале\nот " + minPrice(pin) + " ₽",
         onClick: function () { choosePromoteDuration(item, "pin", pin); },
       });
     }

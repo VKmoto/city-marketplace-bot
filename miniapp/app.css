@@ -313,7 +313,17 @@ main { padding: 12px var(--pad) 0; }
   gap: 8px;
   justify-content: flex-end;
 }
-.dialog__actions .btn { flex: 1 1 auto; }
+.dialog__actions .btn {
+  flex: 1 1 auto;
+  /* Подпись услуги с ценой длиннее кнопки: переносим её сами, по \n, и не режем
+     «₽» на отдельную строку — иначе кнопка выглядит поехавшей */
+  white-space: pre-line;
+  height: auto;
+  min-height: 44px;
+  padding: 10px 16px;
+  line-height: 1.25;
+  text-align: center;
+}
 
 /* Кнопка «Выделить» — отдельной строкой под «Изменить / Удалить» */
 .item__promote {

@@ -187,9 +187,12 @@ YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Секреты «старого» протокола и кошелька ЮMoney — нужны только при их использовании
 YOOKASSA_PAYMENT_PASSWORD = os.getenv("YOOKASSA_PAYMENT_PASSWORD", "")
 YOOMONEY_NOTIFICATION_SECRET = os.getenv("YOOMONEY_NOTIFICATION_SECRET", "")
-# Куда ЮKassa вернёт покупателя после оплаты (по умолчанию — страница бота)
-PAYMENT_RETURN_URL = os.getenv(
-    "PAYMENT_RETURN_URL", f"{WEBHOOK_URL.rstrip('/')}/pay/success"
+# Куда ЮKassa вернёт покупателя после оплаты (по умолчанию — страница бота).
+# Пустая переменная в панели — частая причина отказа: ЮKassa отклоняет платёж
+# без корректного return_url, поэтому пустоту заменяем значением по умолчанию.
+PAYMENT_RETURN_URL = (
+    os.getenv("PAYMENT_RETURN_URL", "").strip()
+    or f"{WEBHOOK_URL.rstrip('/')}/pay/success"
 )
 LISTINGS_PER_PAGE = 5                # объявлений на страницу каталога
 MODERATION_QUEUE_ALERT = 5           # напоминание модератору, если очередь > 5

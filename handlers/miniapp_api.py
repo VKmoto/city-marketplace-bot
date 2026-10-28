@@ -109,7 +109,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-q"
+BUILD = "2026-10-28-r"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -937,10 +937,21 @@ async def handle_promote(request: web.Request) -> web.Response:
     )
     url = ((created or {}).get("confirmation") or {}).get("confirmation_url")
     if not url:
-        # Заявку закрываем: иначе она висела бы «ожидает оплаты» и мешала новой
-        mark_payment_cancelled(payment_id)
-        return _error("Не удалось создать ссылку на оплату. Попробуйте позже.",
-                      status=502, code="pay")
+        # Заявку не закрываем: ссылку не дал провайдер, а не человек. Повтор
+        # переиспользует её, поэтому платёж не потеряется и дублей не будет.
+        # В лог — всё, что нужно для разбора: без этого «не удалось создать
+        # ссылку» не отличить от неверных ключей, пустого return_url и сбоя сети.
+        logger.warning(
+            "ЮKassa не дала ссылку на оплату: заявка #%s, %s, %s дн., сумма %s ₽, "
+            "return_url=%r, провайдер включён=%s",
+            payment_id, kind, days, amount, PAYMENT_RETURN_URL,
+            payment_api.yookassa_enabled(),
+        )
+        return _error(
+            "Оплата сейчас не открылась. Попробуйте ещё раз через минуту — "
+            "заявка уже создана.",
+            status=502, code="pay",
+        )
     if created.get("id"):
         set_payment_external_id(payment_id, created["id"])
     log_action(user_id, audit.ACTION_PAYMENT_CREATED, "payment", payment_id,
@@ -954,9 +965,10 @@ async def handle_promote(request: web.Request) -> web.Response:
 
 
 def _payment_description(option: str, listing: dict, days: int, channel_id) -> str:
+    """Строка для чека: без служебных id — их видит покупатель в банке."""
     title = str(listing.get("title") or "")[:40]
     if option == "pin":
-        return f"Закреп объявления «{title}» в канале {channel_id} на {days} дн."
+        return f"Закреп объявления «{title}» в канале на {days} дн."
     return f"Выделение объявления «{title}» на {days} дн."
 
 

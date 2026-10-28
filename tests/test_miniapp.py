@@ -1391,3 +1391,28 @@ def test_promote_without_provider_explains(monkeypatch):
 
     assert status == 503
     assert data["error"] == "payments_off"
+
+
+def test_promote_keeps_request_when_provider_fails(monkeypatch):
+    """Провайдер не дал ссылку — заявку не закрываем: повтор её переиспользует."""
+    _patch_payments(monkeypatch)
+    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
+    monkeypatch.setattr(miniapp_api, "get_channel_pin", lambda cid: None)
+    cancelled = []
+    monkeypatch.setattr(miniapp_api, "mark_payment_cancelled",
+                        lambda pid: cancelled.append(pid))
+
+    async def no_link(payment, return_url, description):
+        return None
+
+    monkeypatch.setattr(miniapp_api.payment_api, "create_yookassa_payment", no_link)
+
+    status, data = request(
+        "POST", "/api/miniapp/promote",
+        headers={"X-Init-Data": make_init_data()},
+        json_body={"listing_id": 42, "option": "pin", "days": 3, "channel_id": -100},
+    )
+
+    assert status == 502
+    assert data["error"] == "pay"
+    assert cancelled == [], "заявка остаётся живой"
