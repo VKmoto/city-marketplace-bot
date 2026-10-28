@@ -1502,21 +1502,28 @@ def get_all_channels_for_admin() -> list[dict]:
 
 
 def update_channel_title(channel_id: int, new_title: str) -> None:
-    """Название канала — и в `title`, и в `city`.
+    """Настоящее название канала в MAX — только для админки.
 
-    В таблице два «названия»: `title` (имя канала, его правит админ и MAX при
-    переименовании в самом канале) и `city` (город, который видит покупатель в
-    выборе города). При подключении канала в оба поля пишется одно и то же, но
-    обновлялось только `title` — поэтому после переименования в боте и в MAX
-    город в боте (и раньше в мини-приложении) оставался старым.
+    В MAX канал может называться как угодно («Объявления Москвы», «Отдам даром
+    Москва»), а в нашей системе у него одно стандартное имя — `city` («Москва»).
+    Поэтому это поле не показывается продавцу и покупателю: его правит MAX, когда
+    канал переименовывают в мессенджере, и по нему админ узнаёт канал в списке.
+    """
+    with db_cursor() as cur:
+        cur.execute("UPDATE channels SET title = %s WHERE channel_id = %s", (new_title, channel_id))
 
-    Теперь название одно: переименование обновляет оба поля. `city` — VARCHAR(100),
-    поэтому длинное название туда обрезается.
+
+def rename_channel_city(channel_id: int, new_city: str) -> None:
+    """Системное название («Москва») — то, что видят продавцы и покупатели везде.
+
+    Отдельная сущность от `title`: в MAX канал называется «Объявления Москвы», а в
+    каталоге, постах, у продавца и покупателя — «Москва». Меняется в админке
+    («Переименовать»), в MAX на это не влияет.
     """
     with db_cursor() as cur:
         cur.execute(
-            "UPDATE channels SET title = %s, city = %s WHERE channel_id = %s",
-            (new_title, new_title[:100], channel_id),
+            "UPDATE channels SET city = %s WHERE channel_id = %s",
+            (new_city[:100], channel_id),
         )
 
 
@@ -1892,7 +1899,7 @@ def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
 
     Нужно «Моим объявлениям»: закрепить объявление можно в конкретном канале
     города, и приложение должно знать, какие города у него есть. В `city` —
-    актуальное название канала, то же, что в каталоге.
+    системное название («Москва»), как в каталоге.
     """
     if not listing_ids:
         return {}
@@ -1900,11 +1907,11 @@ def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
         cur.execute(
             """
             SELECT lc.listing_id, c.channel_id,
-                   COALESCE(NULLIF(c.title, ''), c.city) AS city
+                   COALESCE(NULLIF(c.city, ''), c.title) AS city
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
             WHERE lc.listing_id = ANY(%s) AND lc.status = 'active'
-            ORDER BY COALESCE(NULLIF(c.title, ''), c.city)
+            ORDER BY COALESCE(NULLIF(c.city, ''), c.title)
             """,
             (list(listing_ids),),
         )
@@ -1918,24 +1925,23 @@ def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
 
 
 def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
-    """Название канала объявления — так, как его видит человек.
+    """Системное название канала объявления («Москва») — то, что видит человек.
 
-    Берём `channels.title`, а не `city`: название канала админ правит в боте
-    («Переименовать»), и после этого старое `city` оставалось в каталоге и в
-    «Моих объявлениях» навсегда. `city` — запасной вариант для строк, где
-    название пустое.
+    Именно `city`, а не `title`: в MAX канал называется «Объявления Москвы», и это
+    не должно попадать в каталог. `title` — запасной вариант для строк, где
+    системное имя пустое.
     """
     if not listing_ids:
         return {}
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT lc.listing_id, COALESCE(NULLIF(c.title, ''), c.city) AS city
+            SELECT lc.listing_id, COALESCE(NULLIF(c.city, ''), c.title) AS city
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
             WHERE lc.listing_id = ANY(%s)
               AND lc.status IN ('active', 'pending', 'publishing')
-            ORDER BY COALESCE(NULLIF(c.title, ''), c.city)
+            ORDER BY COALESCE(NULLIF(c.city, ''), c.title)
             """,
             (list(listing_ids),),
         )

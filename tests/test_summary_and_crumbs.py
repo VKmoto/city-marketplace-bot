@@ -112,7 +112,9 @@ def test_admin_channel_card_has_full_path(monkeypatch):
     _run(admin._render_channel_card(ADMIN_USER_ID, api, "m1", 1))
 
     text = api.update_message.await_args.args[1]
-    assert "👑 Админ-панель · 📢 Каналы · Барахолка" in text
+    # В крошке — системное название («Москва»), а не имя канала в MAX («Барахолка»)
+    assert "👑 Админ-панель · 📢 Каналы · Москва" in text
+    assert "📣 Канал в MAX: Барахолка" in text
 
 
 def test_admin_audit_screen_has_breadcrumb(monkeypatch):

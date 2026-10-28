@@ -330,7 +330,7 @@ def kb_moderator_channels(channels: list[dict]) -> dict:
     rows: list[list[tuple[str, str]]] = []
     for ch in _cap(channels):
         mark = "⏸ " if ch.get("is_paused") else ""
-        rows.append([(f"{mark}{ch['title']} — {ch['city']}", f"mod_ch:{ch['channel_id']}")])
+        rows.append([(f"{mark}{ch['city']} — {ch['title']}", f"mod_ch:{ch['channel_id']}")])
     rows.append([("⬅️  В меню", "mod_menu")])
     return inline_kb(rows)
 

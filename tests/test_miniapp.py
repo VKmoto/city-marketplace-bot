@@ -827,9 +827,7 @@ def test_dicts_expose_paused_city_for_catalog(monkeypatch):
 
     assert status == 200
     assert data["cities"][0]["accepts"] is False, "в форме город не предлагаем"
-    assert data["catalog_cities"] == ["Городок"], (
-        "в каталоге он остаётся — под текущим названием канала"
-    )
+    assert data["catalog_cities"] == ["Геленджик"], "в каталоге он остаётся"
 
 
 def test_catalog_searches_paused_city(monkeypatch):
@@ -848,7 +846,7 @@ def test_catalog_searches_paused_city(monkeypatch):
     monkeypatch.setattr("models.search_listings_in_channel", fake_search)
 
     status, data = request(
-        "GET", "/api/miniapp/catalog?city=" + quote("Городок"),
+        "GET", "/api/miniapp/catalog?city=" + quote("Геленджик"),
         headers={"X-Init-Data": make_init_data()},
     )
 
@@ -1270,8 +1268,8 @@ def test_set_user_consents_writes_both_columns(monkeypatch):
     assert executed == [], "неизвестный тип ничего не пишет"
 
 
-def test_listing_cities_use_current_channel_title(monkeypatch):
-    """Переименовали канал в боте — каталог не должен показывать старое `city`."""
+def test_listing_cities_use_system_name(monkeypatch):
+    """В MAX канал может называться «Объявления Москвы», а в системе — «Москва»."""
     import models
 
     executed = []
@@ -1281,7 +1279,7 @@ def test_listing_cities_use_current_channel_title(monkeypatch):
             executed.append(sql)
 
         def fetchall(self):
-            return [{"listing_id": 5, "city": "Барахолка Геленджик"}]
+            return [{"listing_id": 5, "city": "Москва"}]
 
     class Ctx:
         def __enter__(self):
@@ -1292,8 +1290,8 @@ def test_listing_cities_use_current_channel_title(monkeypatch):
 
     monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
 
-    assert models.get_listing_cities([5]) == {5: ["Барахолка Геленджик"]}
-    assert "COALESCE(NULLIF(c.title, ''), c.city)" in executed[0]
+    assert models.get_listing_cities([5]) == {5: ["Москва"]}
+    assert "COALESCE(NULLIF(c.city, ''), c.title)" in executed[0]
 
 
 def test_listing_limit_is_twenty(monkeypatch):
@@ -1322,8 +1320,8 @@ def test_photo_input_allows_multiple_files():
     assert "multiple" in tag
 
 
-def test_rename_updates_the_city_too(monkeypatch):
-    """Название одно: после переименования город у покупателя не отстаёт."""
+def test_rename_channel_city_does_not_touch_max_title(monkeypatch):
+    """«Переименовать» меняет системное название, имя канала в MAX не трогает."""
     import models
 
     executed = []
@@ -1341,16 +1339,42 @@ def test_rename_updates_the_city_too(monkeypatch):
 
     monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
 
-    models.update_channel_title(-100, "Барахолка Геленджик")
+    models.rename_channel_city(-100, "Москва")
 
     sql, params = executed[0]
-    assert "SET title = %s, city = %s" in sql
-    assert params == ("Барахолка Геленджик", "Барахолка Геленджик", -100)
+    assert "SET city = %s" in sql and "title" not in sql
+    assert params == ("Москва", -100)
 
     executed.clear()
-    models.update_channel_title(-100, "Ж" * 140)
+    models.rename_channel_city(-100, "М" * 140)
     _sql, params = executed[0]
-    assert len(params[1]) == 100, "city — VARCHAR(100), длинное имя обрезаем"
+    assert len(params[0]) == 100, "city — VARCHAR(100), длинное имя обрезаем"
+
+
+def test_max_title_change_does_not_touch_city(monkeypatch):
+    """Переименование в MAX обновляет только имя канала в MAX."""
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    models.update_channel_title(-100, "Объявления Москвы")
+
+    sql, params = executed[0]
+    assert "SET title = %s" in sql and "city" not in sql
+    assert params == ("Объявления Москвы", -100)
 
 
 def test_upsert_user_keeps_known_username(monkeypatch):

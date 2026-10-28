@@ -668,12 +668,12 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
 
 
 def _channel_name(channel: dict) -> str:
-    """Название канала для человека: его правит админ в боте (`title`).
+    """Системное название канала («Москва»), а не имя в MAX.
 
-    `city` — то, что вводили при подключении канала; после переименования оно
-    остаётся старым, поэтому в интерфейсе показываем title.
+    В MAX канал может называться «Объявления Москвы» — это только для админки.
+    Продавец и покупатель видят стандартное имя из `city`.
     """
-    return str(channel.get("title") or channel.get("city") or "").strip()
+    return str(channel.get("city") or channel.get("title") or "").strip()
 
 
 def _category_path_text(category_id) -> str:

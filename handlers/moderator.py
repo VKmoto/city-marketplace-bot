@@ -38,7 +38,7 @@ from models import (
     get_subcategories,
     get_category,
     set_channel_paused,
-    update_channel_title,
+    rename_channel_city,
     mark_channel_messages_deleted,
     end_channel_cooperation,
     get_stats_for_channel,
@@ -467,8 +467,8 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     status = "⏸ Пауза" if ch["is_paused"] else "🟢  Активен"
     text = (
         f"{breadcrumb(_crumb(user_id), '📢 Мой канал')}\n\n"
-        f"📢  {ch['title']}\n"
-        f"🌍 Город: {ch['city']}\n"
+        f"📢  {ch['city']}\n"
+        f"📣  Канал в MAX: {ch['title']}\n"
         f"📊  Статус: {status}\n"
         f"🎭 Твоя роль: {'владелец канала' if is_owner else 'модератор'}"
     )
@@ -806,7 +806,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.set_state(user_id, S.MOD_CH_RENAME)
         fsm.update_data(user_id, channel_id=channel_id)
-        await edit(msg_id, api, "Введи новое название канала:", kb_back())
+        await edit(msg_id, api,
+                   "Введи название города в системе (например, «Москва»).\n"
+                   "Его увидят покупатели и продавцы; название канала в MAX "
+                   "останется как есть.", kb_back())
         return
 
     # === ПЛАТНЫЕ РАЗДЕЛЫ КАНАЛА ===
@@ -1070,7 +1073,9 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         if not is_channel_owner(user_id, ch_id):
             await _deny_owner(user_id, api, msg_id)
             return
-        update_channel_title(ch_id, text)
+        # Меняем системное имя («Москва»), а не название канала в MAX: в каталоге
+        # и в объявлениях люди видят именно его
+        rename_channel_city(ch_id, text)
         log_action(user_id, audit.ACTION_CHANNEL_RENAME, "channel", ch_id, ch_id, details=text)
         fsm.set_state(user_id, S.IDLE)
         await _render_channel_card(user_id, api, msg_id, ch_id)

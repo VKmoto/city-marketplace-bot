@@ -650,7 +650,7 @@ async def _backfill_channel_links(api: MaxAPI) -> None:
     в никуда. Заодно узнаём и запоминаем тип канала (публичный/приватный).
     """
     from keyboards import kb_channel_header
-    from models import get_all_channels_for_admin, set_channel_link
+    from models import get_all_channels_for_admin, set_channel_link, update_channel_title
     from utils.common import bot_deep_link, extract_message_id
 
     try:
@@ -668,6 +668,12 @@ async def _backfill_channel_links(api: MaxAPI) -> None:
                 str(info.get("link") or ""),
                 bool(info["is_public"]) if "is_public" in info else None,
             )
+            # Название канала в MAX могло измениться, пока бот был выключен:
+            # держим его актуальным (в интерфейсе показывается системное имя `city`)
+            max_title = str(info.get("title") or "").strip()
+            if max_title and max_title != (ch.get("title") or ""):
+                update_channel_title(channel_id, max_title)
+                logger.info("Название канала %s в MAX обновлено: %s", channel_id, max_title)
 
             start_url = bot_deep_link(bot_username, f"ch_{channel_id}")
             if not start_url:

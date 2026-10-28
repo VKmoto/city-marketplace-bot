@@ -24,7 +24,7 @@ from models import (
     set_channel_link,
     set_channel_owner,
     get_channel,
-    update_channel_title,
+    rename_channel_city,
     deactivate_channel,
     set_channel_paused,
     assign_moderator,
@@ -307,8 +307,9 @@ async def _render_channel_card(user_id: int, api: MaxAPI, msg_id: Optional[str],
     else:
         owner_line = "👑 Владелец не назначен"
     text = (
-        f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['title'])}\n\n"
-        f"🌍 Город: {ch['city']}\n"
+        f"{breadcrumb(ADMIN_CRUMB, '📢 Каналы', ch['city'])}\n\n"
+        f"🌍 Название в системе: {ch['city']}\n"
+        f"📣 Канал в MAX: {ch['title']}\n"
         f"📊  Статус: {status}\n"
         f"{visibility_line}\n"
         f"{owner_line}\n"
@@ -578,7 +579,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             return
         fsm.set_state(user_id, S.ADMIN_CH_RENAME)
         fsm.update_data(user_id, channel_id=ch_id)
-        await edit(msg_id, api, "Введи новое название канала:", kb_back())
+        await edit(msg_id, api,
+                   "Введи название города в системе (например, «Москва»).\n"
+                   "Именно его увидят продавцы и покупатели; название канала в MAX "
+                   "останется как есть.", kb_back())
         return
 
     if payload.startswith("admin_ch_owner:"):
@@ -1773,20 +1777,27 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         if error:
             await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
             return
-        text = city
-        add_channel(ch_id, text, text)
-        log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=text)
-        # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека.
-        # is_public нужен карточке: у приватного канала ссылка — приглашение.
+        # Настоящее имя канала в MAX узнаём у API, чтобы «Объявления Москвы» не
+        # стало названием города: в системе у канала будет введённое «Москва».
         try:
             info = await api.get_chat(ch_id) or {}
-            set_channel_link(
-                ch_id,
-                str(info.get("link") or ""),
-                bool(info["is_public"]) if "is_public" in info else None,
-            )
         except Exception:
-            logger.exception("Не удалось получить ссылку канала %s", ch_id)
+            info = {}
+            logger.exception("Не удалось получить данные канала %s", ch_id)
+        max_title = str(info.get("title") or "").strip() or city
+        add_channel(ch_id, max_title, city)
+        log_action(user_id, audit.ACTION_CHANNEL_ADD, "channel", ch_id, ch_id, details=city)
+        # Запоминаем ссылку канала: по ней кнопка «Вернуться в канал» вернёт человека.
+        # is_public нужен карточке: у приватного канала ссылка — приглашение.
+        if info:
+            try:
+                set_channel_link(
+                    ch_id,
+                    str(info.get("link") or ""),
+                    bool(info["is_public"]) if "is_public" in info else None,
+                )
+            except Exception:
+                logger.exception("Не удалось сохранить ссылку канала %s", ch_id)
         # Публикуем шапку в канал и пытаемся закрепить.
         # Кнопки ведут в бота со ссылкой на этот канал (start=ch_<id>): тогда в меню
         # появляется кнопка «Вернуться в канал».
@@ -1832,13 +1843,13 @@ async def on_message(message: dict, api: MaxAPI) -> None:
         await _render_channels(user_id, api, msg_id)
         return
     if state == S.ADMIN_CH_RENAME:
-        name, error = _valid_name(text, "название канала")
+        name, error = _valid_name(text, "название города")
         if error:
             await edit(msg_id, api, f"❌ {error}\nЕщё раз:", kb_back())
             return
         ch_id = data.get("channel_id")
         if ch_id:
-            update_channel_title(ch_id, name)
+            rename_channel_city(ch_id, name)
         fsm.set_state(user_id, S.IDLE)
         if ch_id:
             await _render_channel_card(user_id, api, msg_id, ch_id)
