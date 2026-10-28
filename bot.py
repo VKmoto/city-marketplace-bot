@@ -179,6 +179,7 @@ async def handle_pay_result(request: web.Request) -> web.Response:
     """
     ok = request.match_info.get("result") == "success"
     from utils.common import mini_app_link
+    from utils.pay_page import render_pay_page
 
     bot_link = ""
     app_link = ""
@@ -191,45 +192,7 @@ async def handle_pay_result(request: web.Request) -> web.Response:
     except Exception:
         logger.exception("Не удалось получить username бота для страницы оплаты")
 
-    if ok:
-        title = "Оплата получена"
-        text = (
-            "Платёж прошёл. Откройте «Мои объявления» — услуга уже включена: "
-            "выделенное объявление стоит первым в каталоге."
-        )
-    else:
-        title = "Оплата не завершена"
-        text = (
-            "Платёж не прошёл, деньги не списаны. Вернитесь в приложение и попробуйте "
-            "ещё раз или выберите другой способ оплаты."
-        )
-    if ok and app_link:
-        button = (
-            f'<a class="btn" href="{app_link}">Открыть «Мои объявления»</a>'
-            + (f'<p class="hint"><a href="{bot_link}">Открыть бота MAX</a></p>'
-               if bot_link else "")
-        )
-    else:
-        button = (
-            f'<a class="btn" href="{bot_link}">Вернуться в бота MAX</a>'
-            if bot_link
-            else "<p>Вернитесь в приложение MAX вручную.</p>"
-        )
-    html = (
-        "<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        f"<title>{title}</title><style>"
-        "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;"
-        "padding:32px 20px;background:#e7f1fa;color:#12161a}"
-        ".card{max-width:420px;margin:0 auto;background:#fff;border-radius:18px;"
-        "padding:24px 20px;box-shadow:0 1px 3px rgba(16,40,60,.12)}"
-        "h1{font-size:20px;margin:0 0 12px}p{font-size:15px;line-height:1.5;margin:0 0 18px}"
-        ".btn{display:block;text-align:center;text-decoration:none;background:#2f9fd6;"
-        "color:#fff;font-size:16px;padding:14px;border-radius:12px}"
-        ".hint{font-size:13px;color:#6d7a86;margin:14px 0 0}"
-        f"</style></head><body><div class='card'><h1>{title}</h1><p>{text}</p>"
-        f"{button}<p class='hint'>Эту страницу можно закрыть.</p></div></body></html>"
-    )
+    html = render_pay_page(ok=ok, app_link=app_link, bot_link=bot_link)
     return web.Response(text=html, content_type="text/html")
 
 

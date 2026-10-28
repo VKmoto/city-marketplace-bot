@@ -35,14 +35,38 @@ def test_success_page_keeps_bot_link_as_backup():
     assert "https://max.ru/se1_bot" in html, "бот остаётся запасным путём"
 
 
-def test_fail_page_keeps_bot_button():
+def test_fail_page_leads_back_to_the_app():
+    """Неудача тоже возвращает в приложение — попробовать ещё раз, — а бот запасным."""
     api = AsyncMock()
     api.get_username.return_value = "se1_bot"
 
     html = _run(bot.handle_pay_result(_Request("fail", api))).text
 
+    assert "startapp=mine" in html
     assert "https://max.ru/se1_bot" in html
-    assert "startapp=mine" not in html
+    assert "Оплата не завершена" in html
+
+
+def test_pay_page_matches_the_miniapp_design():
+    """Страница в палитре мини-приложения, а не отдельный «чужой» сайт."""
+    api = AsyncMock()
+    api.get_username.return_value = "se1_bot"
+
+    html = _run(bot.handle_pay_result(_Request("success", api))).text
+
+    assert "#5b2bd6" in html, "фиолетовый primary мини-приложения"
+    assert "#fff0f2" in html, "тёплая бумажная подложка"
+    assert "Барахолка" in html, "тот же бренд, что в приложении"
+
+
+def test_page_escapes_the_username():
+    """username приходит из MAX — в разметку только экранированным."""
+    api = AsyncMock()
+    api.get_username.return_value = 'bad"name<script>'
+
+    html = _run(bot.handle_pay_result(_Request("success", api))).text
+
+    assert "<script>" not in html
 
 
 def test_success_page_without_username_says_so():
