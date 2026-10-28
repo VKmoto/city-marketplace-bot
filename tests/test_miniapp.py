@@ -827,7 +827,9 @@ def test_dicts_expose_paused_city_for_catalog(monkeypatch):
 
     assert status == 200
     assert data["cities"][0]["accepts"] is False, "в форме город не предлагаем"
-    assert data["catalog_cities"] == ["Геленджик"], "в каталоге он остаётся"
+    assert data["catalog_cities"] == ["Городок"], (
+        "в каталоге он остаётся — под текущим названием канала"
+    )
 
 
 def test_catalog_searches_paused_city(monkeypatch):
@@ -846,7 +848,7 @@ def test_catalog_searches_paused_city(monkeypatch):
     monkeypatch.setattr("models.search_listings_in_channel", fake_search)
 
     status, data = request(
-        "GET", "/api/miniapp/catalog?city=" + quote("Геленджик"),
+        "GET", "/api/miniapp/catalog?city=" + quote("Городок"),
         headers={"X-Init-Data": make_init_data()},
     )
 
@@ -1266,6 +1268,58 @@ def test_set_user_consents_writes_both_columns(monkeypatch):
     executed.clear()
     models.set_user_consents(7, ["nope"], "2026-10-25")
     assert executed == [], "неизвестный тип ничего не пишет"
+
+
+def test_listing_cities_use_current_channel_title(monkeypatch):
+    """Переименовали канал в боте — каталог не должен показывать старое `city`."""
+    import models
+
+    executed = []
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            executed.append(sql)
+
+        def fetchall(self):
+            return [{"listing_id": 5, "city": "Барахолка Геленджик"}]
+
+    class Ctx:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(models, "db_cursor", lambda: Ctx())
+
+    assert models.get_listing_cities([5]) == {5: ["Барахолка Геленджик"]}
+    assert "COALESCE(NULLIF(c.title, ''), c.city)" in executed[0]
+
+
+def test_listing_limit_is_twenty(monkeypatch):
+    import models
+    from config import MAX_LISTINGS_PER_SELLER
+
+    assert MAX_LISTINGS_PER_SELLER == 20, "лимит поднят с 5 до 20"
+
+    monkeypatch.setattr(models, "count_active_listings", lambda uid: 19)
+    assert models.can_create_listing(1) is True
+
+    monkeypatch.setattr(models, "count_active_listings", lambda uid: 20)
+    assert models.can_create_listing(1) is False
+
+    monkeypatch.setattr(models, "count_active_listings", lambda uid: 19)
+    assert models.can_create_listing(1) is True
+
+
+def test_photo_input_allows_multiple_files():
+    """Пачка фото: иначе человек добавляет по одной штуке."""
+    status, data = request("GET", "/app")
+
+    assert status == 200
+    html = data["raw"]
+    tag = html.split('id="photoInput"')[1].split(">")[0]
+    assert "multiple" in tag
 
 
 def test_upsert_user_keeps_known_username(monkeypatch):

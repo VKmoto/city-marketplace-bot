@@ -1371,7 +1371,16 @@
       showView("mine");
     });
     $("photoInput").addEventListener("change", function (event) {
-      Array.prototype.forEach.call(event.target.files || [], uploadPhoto);
+      var files = Array.prototype.slice.call(event.target.files || []);
+      var limit = (state.dicts.limits && state.dicts.limits.photos) || 5;
+      var free = limit - state.photos.length;
+      if (files.length > free) {
+        // Выбрали больше, чем осталось места: грузим первые свободные, остальные
+        // отбрасываем с понятным сообщением, иначе сервер откажет всем скопом
+        toast("Можно добавить ещё " + Math.max(0, free) + " фото из " + limit, true);
+        files = files.slice(0, Math.max(0, free));
+      }
+      files.forEach(uploadPhoto);
       event.target.value = "";
     });
     $("description").addEventListener("input", function () {

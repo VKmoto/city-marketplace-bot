@@ -130,6 +130,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `ADMIN_USER_ID` | нет | user_id админа в MAX (даёт доступ к админ-панели) |
 | `TIMEZONE` | нет | Часовой пояс для показа времени (`Europe/Moscow`) |
 | `MAX_CATEGORY_LEVELS` | нет | Максимальная вложенность категорий (3) |
+| `MAX_LISTINGS_PER_SELLER` | нет | Сколько активных объявлений может быть у продавца (20) |
 | `PROMOTION_ENABLED` | нет | Показывать ли платное продвижение объявлений (`true`) |
 | `PROMOTION_BASE_PRICE` | нет | Базовая цена продвижения: 3 дня = она, 7 = ×2, 30 = ×8 (99) |
 | `PIN_PRICE_3` | нет | Цена закрепа объявления в канале на 3 дня (299) |
@@ -243,7 +244,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 866 тестов
+python -m pytest        # 869 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

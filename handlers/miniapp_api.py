@@ -109,7 +109,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-r"
+BUILD = "2026-10-28-s"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -448,9 +448,8 @@ async def handle_dicts(request: web.Request) -> web.Response:
         for ch in channels
     ]
     catalog_cities: list[str] = []
-    for ch in sorted(channels, key=lambda row: row["city"] or ""):
-        if ch["city"] and ch["city"] not in catalog_cities:
-            catalog_cities.append(ch["city"])
+    for name in sorted({_channel_name(ch) for ch in channels} - {""}):
+        catalog_cities.append(name)
     return _json({
         "cities": cities,
         "catalog_cities": catalog_cities,
@@ -512,7 +511,7 @@ async def handle_catalog(request: web.Request) -> web.Response:
         # опубликованных — поэтому в каталоге участвуют все активные каналы.
         channels = [ch for ch in get_active_channels() if ch["is_active"]]
         if city_title:
-            channels = [ch for ch in channels if ch["city"] == city_title]
+            channels = [ch for ch in channels if _channel_name(ch) == city_title]
 
         # Категория-раздел: показываем и сам узел, и всё вложенное — как «всё в разделе»
         # в боте, иначе выбрав «Одежда» человек не увидит «Женское» и «Детское»
@@ -666,6 +665,15 @@ async def handle_listing_detail(request: web.Request) -> web.Response:
         "can_edit": is_owner,
         "can_repeat": is_owner and listing["status"] in REPEATABLE_STATUSES,
     })
+
+
+def _channel_name(channel: dict) -> str:
+    """Название канала для человека: его правит админ в боте (`title`).
+
+    `city` — то, что вводили при подключении канала; после переименования оно
+    остаётся старым, поэтому в интерфейсе показываем title.
+    """
+    return str(channel.get("title") or channel.get("city") or "").strip()
 
 
 def _category_path_text(category_id) -> str:

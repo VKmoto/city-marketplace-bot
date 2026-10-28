@@ -108,7 +108,11 @@ if (REDIS_URL or "").strip():
 MAX_CATEGORY_LEVELS = _env_int("MAX_CATEGORY_LEVELS", 3)
 if MAX_CATEGORY_LEVELS < 1:
     MAX_CATEGORY_LEVELS = 1
-MAX_LISTINGS_PER_SELLER = 5          # лимит активных объявлений на продавца
+MAX_LISTINGS_PER_SELLER = _env_int("MAX_LISTINGS_PER_SELLER", 20)  # активных на продавца
+if MAX_LISTINGS_PER_SELLER < 1:
+    raise RuntimeError(
+        f"MAX_LISTINGS_PER_SELLER должен быть 1 или больше, а сейчас '{MAX_LISTINGS_PER_SELLER}'"
+    )
 MAX_CITIES_PER_LISTING = 5           # лимит городов на одно объявление
 MAX_PHOTOS_PER_LISTING = 5           # лимит фото на объявление
 LISTING_AUTODELETE_DAYS = 30         # автоудаление через 30 дней

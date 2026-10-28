@@ -1877,18 +1877,20 @@ def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
     """Опубликованные каналы объявлений: {listing_id: [{"id", "city"}]}.
 
     Нужно «Моим объявлениям»: закрепить объявление можно в конкретном канале
-    города, и приложение должно знать, какие города у него есть.
+    города, и приложение должно знать, какие города у него есть. В `city` —
+    актуальное название канала, то же, что в каталоге.
     """
     if not listing_ids:
         return {}
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT lc.listing_id, c.channel_id, c.city
+            SELECT lc.listing_id, c.channel_id,
+                   COALESCE(NULLIF(c.title, ''), c.city) AS city
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
             WHERE lc.listing_id = ANY(%s) AND lc.status = 'active'
-            ORDER BY c.city
+            ORDER BY COALESCE(NULLIF(c.title, ''), c.city)
             """,
             (list(listing_ids),),
         )
@@ -1902,21 +1904,24 @@ def get_listing_channels(listing_ids: list[int]) -> dict[int, list[dict]]:
 
 
 def get_listing_cities(listing_ids: list[int]) -> dict[int, list[str]]:
-    """Города публикации для набора объявлений — одним запросом.
+    """Название канала объявления — так, как его видит человек.
 
-    Нужно каталогу мини-приложения: иначе на каждую карточку шёл бы свой запрос.
+    Берём `channels.title`, а не `city`: название канала админ правит в боте
+    («Переименовать»), и после этого старое `city` оставалось в каталоге и в
+    «Моих объявлениях» навсегда. `city` — запасной вариант для строк, где
+    название пустое.
     """
     if not listing_ids:
         return {}
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT lc.listing_id, c.city
+            SELECT lc.listing_id, COALESCE(NULLIF(c.title, ''), c.city) AS city
             FROM listing_channels lc
             JOIN channels c ON c.channel_id = lc.channel_id
             WHERE lc.listing_id = ANY(%s)
               AND lc.status IN ('active', 'pending', 'publishing')
-            ORDER BY c.city
+            ORDER BY COALESCE(NULLIF(c.title, ''), c.city)
             """,
             (list(listing_ids),),
         )
