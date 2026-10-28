@@ -1212,6 +1212,7 @@
       });
     });
     $("detailBack").addEventListener("click", function () { showView("catalog"); });
+    $("detailBackBottom").addEventListener("click", function () { showView("catalog"); });
     $("consentSave").addEventListener("click", saveConsent);
     $("createForm").addEventListener("submit", submitForm);
     $("editCancel").addEventListener("click", function () {

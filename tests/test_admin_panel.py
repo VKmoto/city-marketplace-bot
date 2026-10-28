@@ -91,3 +91,18 @@ def test_panel_is_not_sent_when_max_returns_no_mid(monkeypatch, fake_redis):
     _run(admin.on_callback(_callback(), api))
 
     assert fsm.get_state(ADMIN_USER_ID)[1].get("admin_panel_msg_id") is None
+
+
+def test_settings_have_no_temporary_buttons():
+    """«Обновить кнопки в постах» и «Диагностика фото» были временными костылями."""
+    import keyboards
+
+    kb = keyboards.kb_settings(True)
+    payloads = [btn["payload"] for row in kb["payload"]["buttons"] for btn in row]
+    labels = [btn["text"] for row in kb["payload"]["buttons"] for btn in row]
+
+    assert "admin_refresh_posts" not in payloads
+    assert "admin_photo_diag" not in payloads
+    assert not any("Обновить кнопки" in text for text in labels)
+    assert not any("Диагностика фото" in text for text in labels)
+    assert "admin_backup" in payloads, "остальные настройки на месте"

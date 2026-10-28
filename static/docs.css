@@ -198,7 +198,9 @@ th, td {
 th { background: var(--md-surface-container); font-weight: 500; }
 
 @media (max-width: 700px) {
-  table, tbody, tr, td { display: block; width: auto; }
+  table, tbody, tr, td, th { display: block; width: auto; }
+  /* Шапка не нужна: у каждой ячейки есть data-label. Длинные слова в узкой
+     колонке рвались на части («Усл уга») — именно поэтому шапку скрываем */
   thead { display: none; }
   table { border: 0; }
   tr {

@@ -974,6 +974,20 @@ def test_listing_detail_has_phone_link():
     assert data["listing"]["phone_tel"] == "tel:+79000000000"
 
 
+def test_listing_card_has_a_second_back_button():
+    """Внизу длинной карточки — дубль «Назад»: верхняя кнопка уезжает из вида."""
+    status, data = request("GET", "/app")
+    html = data["raw"]
+
+    assert status == 200
+    assert 'id="detailBackBottom"' in html
+    assert html.count("← Назад") == 2, "одна кнопка сверху, одна внизу"
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
+    assert '$("detailBackBottom").addEventListener' in script
+
+
 # ==================== Резервное хранилище ключей попыток ====================
 #
 # Redis на Amvera чаще всего недоступен, поэтому ключи попыток должны жить в базе:

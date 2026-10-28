@@ -425,7 +425,20 @@ main { padding: 12px var(--pad) 0; }
   letter-spacing: 0.4px;
   color: var(--md-on-surface-variant);
 }
-.item__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+/* Кнопки в карточке «Моих» — одной строкой: две кнопки должны помещаться рядом,
+   поэтому отступы внутри меньше, а подписи не переносятся */
+.item__actions .btn--small {
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
 
 .badge {
   display: inline-block;
@@ -565,3 +578,9 @@ main { padding: 12px var(--pad) 0; }
 .detail__phone { color: var(--md-primary); text-decoration: none; font-weight: 500; }
 .detail__phone:active { text-decoration: underline; }
 .detail__actions { display: grid; gap: 8px; margin-top: 10px; }
+/* Дубль «Назад» внизу длинной карточки: во всю ширину, чтобы легко попасть пальцем */
+#detailBackBottom {
+  width: 100%;
+  height: 40px;
+  justify-content: center;
+}

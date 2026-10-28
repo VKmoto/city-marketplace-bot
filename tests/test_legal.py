@@ -383,11 +383,13 @@ def test_tables_are_mobile_friendly():
         assert all("data-label=" in cell for cell in cells), (
             f"{name}: у каждой ячейки должна быть подпись колонки"
         )
+        assert "<thead>" in html, f"{name}: шапка таблицы должна быть в thead"
 
     guide = _run(bot.handle_guide(types.SimpleNamespace(path="/moderator-guide"))).text
     cells = re.findall(r"<td[^>]*>", guide)
     assert cells
     assert all("data-label=" in cell for cell in cells), "памятка модератора"
+    assert "<thead>" in guide, "шапка таблицы должна быть в thead"
 
 
 def test_stylesheet_turns_tables_into_cards_on_phone():
@@ -396,6 +398,7 @@ def test_stylesheet_turns_tables_into_cards_on_phone():
     )).text
     assert "@media (max-width: 700px)" in css
     assert "attr(data-label)" in css
+    assert "thead { display: none; }" in css, "иначе шапка рвётся на буквы"
 
 
 def test_bot_started_shows_gate_instead_of_menu(monkeypatch, fake_redis):

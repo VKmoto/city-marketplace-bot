@@ -1031,14 +1031,6 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _send_summary_now(user_id, api, msg_id)
         return
 
-    if payload == "admin_refresh_posts":
-        await _refresh_posts_buttons(user_id, api, msg_id)
-        return
-
-    if payload == "admin_photo_diag":
-        await _photo_diagnostics(user_id, api, msg_id)
-        return
-
     if payload == "admin_backup":
         from handlers import menu as menu_handler
 
@@ -1611,109 +1603,6 @@ async def _send_summary_now(user_id: int, api: MaxAPI, msg_id: Optional[str]) ->
         logger.exception("Не удалось собрать сводку по кнопке")
         await notify.send_warning(api, user_id, "⚠️ Не удалось собрать сводку — смотри лог.")
         return
-    await menu_handler.notify_and_render(
-        user_id, api, msg_id, text,
-        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
-        kb_settings(get_hourly_summary(user_id)),
-    )
-
-
-async def _photo_diagnostics(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
-    """Показывает, что именно возвращает MAX про фото опубликованных объявлений.
-
-    Нужна, когда в мини-приложении вместо фотографий заглушки: по отчёту видно, есть
-    ли у объявления посты, сколько в них вложений и приходят ли ссылки на картинки.
-    """
-    from handlers import menu as menu_handler
-    from models import get_listing_mids, get_listing_photos, get_published_posts
-    from utils.common import photo_display_url, published_photo_urls
-
-    posts = get_published_posts(limit=5)
-    listing_ids = []
-    for row in posts:
-        if row["listing_id"] not in listing_ids:
-            listing_ids.append(row["listing_id"])
-
-    lines: list[str] = [f"Постов опубликовано: {len(posts)}"]
-    mids_map = get_listing_mids(listing_ids)
-    all_mids = sorted({str(mid) for mids in mids_map.values() for mid in mids})
-    lines.append(f"id сообщений: {len(all_mids)}")
-
-    result = await api.get_messages_result(all_mids)
-    messages = result.get("messages") if isinstance(result, dict) else None
-    if "error" in (result or {}):
-        lines.append(f"Ответ MAX с ошибкой: {str(result.get('error'))[:200]}")
-    lines.append(f"Сообщений от MAX: {len(messages or [])}")
-
-    from handlers.miniapp_api import _message_body, _message_image_urls
-
-    urls_by_mid: dict[str, list[str]] = {}
-    if messages:
-        first = messages[0]
-        lines.append(f"Ключи первого сообщения: {sorted(first)[:6] if isinstance(first, dict) else type(first).__name__}")
-    for message in messages or []:
-        if not isinstance(message, dict):
-            continue
-        body = _message_body(message)
-        mid = body.get("mid")
-        urls = _message_image_urls(message)
-        if mid:
-            urls_by_mid[str(mid)] = urls
-        found = published_photo_urls(message)
-        lines.append(
-            f"  mid={mid}: картинок {len(urls)}, "
-            f"по токену {len(found)}, вложений {len(body.get('attachments') or [])}"
-        )
-
-    for listing_id in listing_ids[:3]:
-        photos = get_listing_photos(listing_id)
-        keys = [sorted(p.keys())[:4] if isinstance(p, dict) else "строка" for p in photos]
-        from_attachments = sum(len(urls_by_mid.get(str(mid), [])) for mid in mids_map.get(listing_id, []))
-        lines.append(
-            f"#{listing_id}: фото {len(photos)}, ключи {keys[:2]}, "
-            f"ссылок во вложениях {from_attachments}"
-        )
-
-    text = "🔍 Диагностика фото\n" + "\n".join(lines)
-    await menu_handler.notify_and_render(
-        user_id, api, msg_id,
-        text[:3500],
-        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
-        kb_settings(get_hourly_summary(user_id)),
-    )
-
-
-async def _refresh_posts_buttons(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
-    """Пересобирает кнопки в уже опубликованных постах — по кнопке в настройках.
-
-    Клавиатура — часть сообщения, поэтому после смены набора кнопок старые посты
-    нужно переписать. Текст и фото берём из объявления, как при публикации.
-    """
-    import asyncio
-
-    from handlers import menu as menu_handler
-    from handlers.publishing import refresh_post_buttons
-    from utils import notify
-
-    await menu_handler.notify_and_render(
-        user_id, api, msg_id,
-        "🔁 Пересобираю кнопки в опубликованных постах — это займёт несколько секунд.",
-        breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),
-        kb_settings(get_hourly_summary(user_id)),
-    )
-    try:
-        report = await refresh_post_buttons(api, apply=True)
-    except Exception:
-        logger.exception("Не удалось пересобрать кнопки в постах")
-        await notify.send_warning(api, user_id, "⚠️ Не удалось обновить кнопки — смотри лог.")
-        return
-    text = (
-        f"🔁 Готово: обновлено постов — {report['updated']}, ошибок — {report['failed']}."
-    )
-    if report["total"] == 0:
-        text = "🔁 Опубликованных постов нет — обновлять нечего."
-    if report["failed"]:
-        text += "\n\nНе удалось обновить:\n" + "\n".join(report["errors"][:5])
     await menu_handler.notify_and_render(
         user_id, api, msg_id, text,
         breadcrumb(ADMIN_CRUMB, "⚙️ Настройки"),

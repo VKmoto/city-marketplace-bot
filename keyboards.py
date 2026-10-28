@@ -634,8 +634,6 @@ def kb_settings(summary_on: bool = True) -> dict:
         [(summary_label, "admin_set_summary")],
         [("👁 Показать сводку сейчас", "admin_summary_now")],
         [("🔔 Тихий режим (сводка)", "admin_notify")],
-        [("🔁 Обновить кнопки в постах", "admin_refresh_posts")],
-        [("🔍 Диагностика фото", "admin_photo_diag")],
         [("💾 Резервная копия сейчас", "admin_backup")],
         [("⬅️  В меню", "admin_menu")],
     ])
