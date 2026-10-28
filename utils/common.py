@@ -70,6 +70,35 @@ def _is_display_url(url) -> bool:
     return "/upload" not in lowered and "upload." not in lowered
 
 
+_IMAGE_URL_KEYS = ("url", "src", "photo_url", "photoUrl", "link")
+
+
+def _deep_image_url(node, depth: int = 0) -> Optional[str]:
+    """Первый http-адрес картинки на любой глубине payload.
+
+    Зачем: у фото, загруженных через `/uploads`, MAX раскладывает ответ по-своему,
+    и известных мест (`url`, `photos.*.url`, `files[]`) не хватает — в каталоге
+    оставалась заглушка, хотя в канале картинка есть. Обход по всем уровням находит
+    ссылку, где бы она ни лежала.
+    """
+    if depth > 6:
+        return None
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in _IMAGE_URL_KEYS and _is_display_url(value):
+                return value
+        for value in node.values():
+            found = _deep_image_url(value, depth + 1)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _deep_image_url(item, depth + 1)
+            if found:
+                return found
+    return None
+
+
 def photo_display_url(payload) -> Optional[str]:
     """Публичная ссылка на изображение — для превью в каталоге мини-приложения.
 
@@ -93,6 +122,8 @@ def photo_display_url(payload) -> Optional[str]:
                 nested = item.get("url") if isinstance(item, dict) else None
                 if _is_display_url(nested):
                     return nested
+        # Последний шанс: обходим весь payload, где бы ссылка ни оказалась
+        return _deep_image_url(payload)
     return None
 
 

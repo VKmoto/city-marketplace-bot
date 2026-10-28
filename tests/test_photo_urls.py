@@ -116,6 +116,38 @@ def test_listing_without_posts_has_no_urls(monkeypatch):
     assert api.calls == [], "незачем спрашивать MAX про неопубликованное объявление"
 
 
+def test_empty_result_is_not_cached(monkeypatch):
+    """Пока объявление на модерации, поста нет. Пустоту запоминать нельзя.
+
+    Иначе после одобрения мини-приложение ещё десять минут показывало бы заглушку.
+    """
+    _patch(monkeypatch, {7: [{"token": "t-7"}]}, {})
+
+    _run(miniapp_api._fresh_photo_urls(_FakeApi([]), [7]))
+
+    monkeypatch.setattr(miniapp_api, "get_listing_mids", lambda ids: {7: ["mid-7"]})
+    api = _FakeApi([_message("mid-7", "t-7", "https://i.oneme.ru/i?r=after")])
+    urls = _run(miniapp_api._fresh_photo_urls(api, [7]))
+
+    assert urls == {7: ["https://i.oneme.ru/i?r=after"]}
+    assert api.calls == [["mid-7"]], "после публикации спрашиваем MAX снова"
+
+
+def test_deeply_nested_url_is_found(monkeypatch):
+    """У загруженных фото MAX раскладывает ссылку в неожиданной вложенности."""
+    _patch(monkeypatch, {5: [{"token": "t-5"}]}, {5: ["mid-5"]})
+    api = _FakeApi([{"message": {"body": {"mid": "mid-5", "attachments": [
+        {"type": "image", "payload": {
+            "token": "t-5",
+            "photo": {"files": [{"url": "https://i.oneme.ru/i?r=nested"}]},
+        }},
+    ]}}}])
+
+    urls = _run(miniapp_api._fresh_photo_urls(api, [5]))
+
+    assert urls == {5: ["https://i.oneme.ru/i?r=nested"]}
+
+
 def test_max_failure_does_not_break_catalogue(monkeypatch):
     _patch(monkeypatch, {5: [{"token": "t-5"}]}, {5: ["mid-5"]})
     api = _FakeApi([], fail=True)

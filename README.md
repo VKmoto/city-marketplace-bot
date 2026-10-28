@@ -42,7 +42,7 @@ tools/            # диагностика и проверки: check_connection
                   # check_names.py (неопределённые имена), check_docs.py (документация ↔ код),
                   # net_diag.py (DNS → TCP → TLS 1.2/1.3 → HTTPS до своего домена
                   # и до контрольного хоста), check_ephemeral.py («вечные» уведомления
-                  # мимо notify), refresh_post_buttons.py
+                  # мимо notify), photo_diag.py (что MAX отдаёт про фото объявления), refresh_post_buttons.py
                   # пересборка кнопок в уже опубликованных постах (--apply)
 miniapp/          # мини-приложение «Подать объявление»: index.html, app.css, app.js
                   # (без сборки; открывается как /app, API — /api/miniapp/*)
@@ -239,7 +239,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 851 тест
+python -m pytest        # 853 теста
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 ```

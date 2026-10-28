@@ -321,7 +321,10 @@ async def _fresh_photo_urls(api, listing_ids: list[int]) -> dict[int, list[str]]
                 url = ordered[index]
             urls.append(url)
         result[listing_id] = urls
-        if photos:
+        # Пустой результат не кэшируем: пока объявление на модерации поста ещё нет,
+        # ссылок нет ни одной. Если запомнить эту пустоту на 10 минут, после
+        # одобрения мини-приложение продолжит показывать заглушку.
+        if photos and any(urls):
             _listing_photo_cache[listing_id] = (list(urls), now + PHOTO_URL_TTL)
         if photos and not any(urls):
             logger.warning(
