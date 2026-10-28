@@ -1089,6 +1089,8 @@
     state.similarMode = true;
     state.similarId = listingId;
     $("searchInput").value = "";
+    // Поиск по словам в подборке не участвует: прячем поле, чтобы оно не обманывало
+    $("searchInput").style.display = "none";
     renderCityFilter();
     renderCatalogCategories();
     showView("catalog");
@@ -1098,6 +1100,7 @@
     state.similarMode = false;
     state.similarId = null;
     $("catalogHeader").hidden = true;
+    $("searchInput").style.display = "";
     renderCityFilter();
     renderCatalogCategories();
   }
@@ -1358,6 +1361,10 @@
     });
     $("detailBack").addEventListener("click", function () { showView("catalog"); });
     $("detailBackBottom").addEventListener("click", function () { showView("catalog"); });
+    $("similarExit").addEventListener("click", function () {
+      leaveSimilar();
+      loadCatalog();
+    });
     // Вернулись из браузера после оплаты — обновляем «Мои», чтобы статус был свежим
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible" && state.view === "mine") loadMine();

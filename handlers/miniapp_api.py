@@ -109,7 +109,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-s"
+BUILD = "2026-10-28-t"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -489,23 +489,28 @@ async def handle_catalog(request: web.Request) -> web.Response:
     header = None
     rows: list[dict] = []
     if similar_to:
-        # Та же логика, что у кнопки «Похожие объявления» в боте: канал объявления
-        # плюс его категория, само объявление из подборки исключаем
+        # «Похожие объявления» — это каталог с включёнными всеми городами и
+        # категорией исходного объявления: раздел целиком (узел и вложенные) плюс
+        # все города. Само объявление из подборки не убираем — оно тоже подходит.
         source = get_listing(similar_to)
         if not source:
             return _error("Объявление не найдено.", status=404, code="not_found")
-        channel_ids = get_listing_channel_ids(similar_to)
-        if channel_ids:
-            rows = search_listings_in_channel(
-                channel_ids[0], source.get("category_id"), limit=CATALOG_PAGE,
-            )
-        else:
-            rows = search_listings_across_channels(
-                source.get("category_id"), limit=CATALOG_PAGE,
-            )
-        rows = [row for row in rows if row["listing_id"] != similar_to]
-        category = get_category(source.get("category_id")) or {}
-        header = {"title": "Похожие объявления", "subtitle": category.get("name") or ""}
+        similar_category = source.get("category_id")
+        category_ids = None
+        if similar_category:
+            from models import get_category_descendants
+
+            category_ids = get_category_descendants(similar_category) or [similar_category]
+        rows = search_listings_across_channels(
+            None if category_ids else similar_category,
+            limit=CATALOG_PAGE, category_ids=category_ids,
+        )
+        rows = _dedupe_rows(rows)[:CATALOG_PAGE]
+        category = get_category(similar_category) or {}
+        subtitle = category.get("name") or ""
+        if subtitle:
+            subtitle += " · все города"
+        header = {"title": "Похожие объявления", "subtitle": subtitle}
     else:
         # Пауза канала останавливает приём новых объявлений, но не показ уже
         # опубликованных — поэтому в каталоге участвуют все активные каналы.

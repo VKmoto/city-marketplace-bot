@@ -569,37 +569,6 @@ def test_repeat_rejects_active_listing(monkeypatch):
     assert data["error"] == "status"
 
 
-def test_catalog_similar_excludes_source(monkeypatch):
-    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
-        "listing_id": lid, "seller_id": USER_ID, "title": "Велосипед",
-        "category_id": 11, "status": "active",
-    })
-    monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: [-100])
-    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"name": "Спорт"})
-    monkeypatch.setattr(
-        miniapp_api, "get_listing_cities", lambda ids: {},
-    )
-    import handlers.miniapp_api as module
-
-    def fake_search(channel_id, category_id=None, words=None, exclude=None, limit=50):
-        return [
-            {"listing_id": 42, "title": "Велосипед", "price": 1500},
-            {"listing_id": 43, "title": "Самокат", "price": 2000},
-        ]
-
-    monkeypatch.setattr("models.search_listings_in_channel", fake_search)
-
-    status, data = request(
-        "GET", "/api/miniapp/catalog?similar_to=42",
-        headers={"X-Init-Data": make_init_data()},
-    )
-
-    assert status == 200, data
-    assert [item["id"] for item in data["items"]] == [43]
-    assert data["header"]["title"] == "Похожие объявления"
-    assert data["header"]["subtitle"] == "Спорт"
-
-
 # ==================== Каталог по разделам ====================
 
 def test_catalog_category_includes_subcategories(monkeypatch):
@@ -1308,6 +1277,71 @@ def test_listing_limit_is_twenty(monkeypatch):
 
     monkeypatch.setattr(models, "count_active_listings", lambda uid: 19)
     assert models.can_create_listing(1) is True
+
+
+def test_similar_searches_all_cities_and_keeps_the_listing(monkeypatch):
+    """«Похожие» — это каталог: все города + категория исходного объявления."""
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "category_id": 7, "title": "Замиокулькас",
+    })
+    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {"name": "Растения"})
+    monkeypatch.setattr("models.get_category_descendants", lambda cid: [7, 8])
+
+    called = {}
+
+    def fake_search(category_id=None, words=None, exclude=None, limit=50,
+                    category_ids=None):
+        called.update(category_id=category_id, category_ids=category_ids)
+        return [{"listing_id": 42, "title": "Роза", "price": 400}]
+
+    monkeypatch.setattr("models.search_listings_across_channels", fake_search)
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?similar_to=42",
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert called["category_ids"] == [7, 8], "раздел целиком, как в каталоге"
+    assert called["category_id"] is None
+    assert [item["id"] for item in data["items"]] == [42], (
+        "само объявление из подборки не убираем"
+    )
+    assert data["header"]["title"] == "Похожие объявления"
+    assert "все города" in data["header"]["subtitle"]
+
+
+def test_similar_without_category_shows_everything(monkeypatch):
+    """У объявления нет категории — показываем каталог, а не пустоту."""
+    monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
+        "listing_id": lid, "category_id": None, "title": "Плед",
+    })
+    monkeypatch.setattr(miniapp_api, "get_category", lambda cid: {})
+    called = {}
+
+    def fake_search(category_id=None, words=None, exclude=None, limit=50,
+                    category_ids=None):
+        called.update(category_id=category_id, category_ids=category_ids)
+        return [{"listing_id": 5, "title": "Плед", "price": 500}]
+
+    monkeypatch.setattr("models.search_listings_across_channels", fake_search)
+
+    status, data = request(
+        "GET", "/api/miniapp/catalog?similar_to=5",
+        headers={"X-Init-Data": make_init_data()},
+    )
+
+    assert status == 200, data
+    assert called["category_id"] is None and called["category_ids"] is None
+    assert [item["id"] for item in data["items"]] == [5]
+
+
+def test_similar_screen_has_a_way_back():
+    """Из подборки «Похожие» можно вернуться в обычный каталог, а не только вкладкой."""
+    status, data = request("GET", "/app")
+
+    assert status == 200
+    assert 'id="similarExit"' in data["raw"]
 
 
 def test_photo_input_allows_multiple_files():
