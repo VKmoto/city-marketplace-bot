@@ -109,6 +109,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | [`docs/ROLES.md`](docs/ROLES.md) | роли (админ, модератор канала, продавец, покупатель), права, схема, улучшения |
 | [`docs/AMVERA-DEPLOY.md`](docs/AMVERA-DEPLOY.md) | деплой и разбор причин «не подключается к базе» |
 | [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | оплата, продвижение и платное размещение в разделах канала: как работает, как подключить провайдера |
+| [`docs/YOOKASSA-MEMO.md`](docs/YOOKASSA-MEMO.md) | короткая памятка для ЮKassa: что за приложение, что покупают, как проходит оплата, как проверить |
 | [`docs/YOOKASSA-VERIFICATION.md`](docs/YOOKASSA-VERIFICATION.md) | подготовка к проверке ЮKassa: путь по кнопкам, чек-лист, что включить после одобрения |
 | [`docs/GIT-ACCESS.md`](docs/GIT-ACCESS.md) | вход в GitHub по токену (без окон) |
 | [`docs/OUTREACH.md`](docs/OUTREACH.md) | письмо и коммерческое предложение владельцу канала: как приглашать партнёров |
