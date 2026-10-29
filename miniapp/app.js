@@ -285,6 +285,39 @@
   }
 
   // === Города и категории ===
+  // Города для формы правки. В карточке объявления два поля: `cities` — названия для
+  // показа и `city_ids` — каналы. Выбор идёт строго по каналам: если взять названия,
+  // чипы не совпадут с id, город перестанет сниматься, а сохранение упадёт на разборе
+  // числа (ровно так и случилось в 3cfd658).
+  function citiesForEdit(data) {
+    return (data.city_ids || []).map(Number).filter(function (id) {
+      return !isNaN(id);
+    });
+  }
+
+  // Нажатие на город: снять, добавить или отказать. Возвращает решение строкой,
+  // чтобы это можно было проверить тестом без DOM: removed | added | last | limit | invalid.
+  function toggleCity(cityId, limit) {
+    var id = Number(cityId);
+    if (isNaN(id)) {
+      return "invalid";
+    }
+    var index = state.selectedCities.indexOf(id);
+    if (index >= 0) {
+      // Последний город снять нельзя: объявлению нужно хотя бы одно место
+      if (state.selectedCities.length === 1) {
+        return "last";
+      }
+      state.selectedCities.splice(index, 1);
+      return "removed";
+    }
+    if (state.selectedCities.length >= (limit || 5)) {
+      return "limit";
+    }
+    state.selectedCities.push(id);
+    return "added";
+  }
+
   function renderCities() {
     var wrap = $("cityChips");
     wrap.innerHTML = "";
@@ -305,20 +338,17 @@
       button.className = "chip chip--city" + (chosen ? " chip--on" : "");
       button.textContent = city.city || city.title;
       button.addEventListener("click", function () {
-        var index = state.selectedCities.indexOf(city.id);
-        if (index >= 0) {
-          // Последний город снять нельзя: объявлению нужно хотя бы одно место
-          if (state.selectedCities.length === 1) {
-            toast("Оставьте хотя бы один город", true);
-            return;
-          }
-          state.selectedCities.splice(index, 1);
-        } else {
-          if (state.selectedCities.length >= (state.dicts.limits.cities || 5)) {
-            toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
-            return;
-          }
-          state.selectedCities.push(city.id);
+        var result = toggleCity(city.id, state.dicts.limits.cities || 5);
+        if (result === "last") {
+          toast("Оставьте хотя бы один город", true);
+          return;
+        }
+        if (result === "limit") {
+          toast("Больше " + (state.dicts.limits.cities || 5) + " городов нельзя", true);
+          return;
+        }
+        if (result === "invalid") {
+          return;
         }
         renderCities();
         saveDraft();
@@ -617,11 +647,9 @@
         resetForm();
         state.editId = listingId;
         // В ответе есть и `cities` (названия — для показа), и `city_ids` (каналы — для
-        // выбора). Раньше брали `cities`: в состоянии оказывались строки, чипы не
-        // совпадали с id, город не снимался, а сохранение падало на разборе id.
-        state.selectedCities = (data.city_ids || []).map(Number).filter(function (id) {
-          return !isNaN(id);
-        });
+        // выбора). Берём каналы: иначе в состоянии окажутся строки, чипы не совпадут
+        // с id, город не снимется, а сохранение упадёт на разборе id.
+        state.selectedCities = citiesForEdit(data);
         state.categoryPath = pathToCategory(data.listing.category_id, state.dicts.categories) || [];
         $("title").value = data.listing.title || "";
         $("price").value = data.listing.price == null ? "" : String(data.listing.price);
@@ -1533,6 +1561,16 @@
         else bridge.disableClosingConfirmation();
       }, 4000);
     }
+  }
+
+  // Тестовый крючок для прогона клиента в CI (tests/js). В приложении флага нет,
+  // поэтому наружу ничего не публикуется.
+  if (window.__MINIAPP_HARNESS__) {
+    window.__miniapp = {
+      state: state,
+      citiesForEdit: citiesForEdit,
+      toggleCity: toggleCity,
+    };
   }
 
   document.addEventListener("DOMContentLoaded", boot);

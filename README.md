@@ -251,7 +251,13 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 python -m pytest        # 931 тест
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
+node --check miniapp/app.js  # синтаксис клиента
+node tests/js/miniapp.test.mjs  # прогон клиента: логика формы правки городов
 ```
+
+Клиентские тесты (`tests/js`) грузят настоящий `app.js` в `vm` с маленькими заглушками
+DOM и проверяют решения формы: города выбираются по `city_ids`, нажатие снимает город,
+лимит работает. В CI то же самое запускается как `node --test tests/js`.
 
 Тесты покрывают: парсер поиска (включая регистр и опечатки), клиент MAX API (заголовок
 `Authorization` без Bearer, извлечение `message_id` из `body.mid`, ретраи), FSM на

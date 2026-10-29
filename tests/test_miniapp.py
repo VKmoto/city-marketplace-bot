@@ -685,12 +685,17 @@ def test_update_with_city_names_returns_400_not_500(monkeypatch):
 
 
 def test_edit_sends_city_ids_not_names():
-    """Форма правки берёт идентификаторы каналов, а не названия городов."""
+    """Форма правки берёт идентификаторы каналов, а не названия городов.
+
+    Поведение проверяют клиентские тесты (`tests/js`), здесь — дешёвая страховка на
+    уровне исходника: сборка городов живёт в `citiesForEdit` и читает `city_ids`.
+    """
     root = pathlib.Path(__file__).resolve().parent.parent
     script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
 
-    assert "state.selectedCities = (data.city_ids || [])" in script
-    assert "state.selectedCities = (data.cities || [])" not in script
+    assert "function citiesForEdit(data)" in script
+    assert "(data.city_ids || [])" in script
+    assert "(data.cities || [])" not in script
 
 
 def test_update_removes_a_city(monkeypatch):
