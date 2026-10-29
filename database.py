@@ -158,7 +158,8 @@ CREATE TABLE IF NOT EXISTS payments (
     status VARCHAR(20) DEFAULT 'pending',
     external_id VARCHAR(255),
     created_at TIMESTAMP DEFAULT NOW(),
-    paid_at TIMESTAMP
+    paid_at TIMESTAMP,
+    email VARCHAR(100)
 );
 
 CREATE TABLE IF NOT EXISTS dialogs (
@@ -420,6 +421,9 @@ def init_db() -> None:
             cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS payout_id INT")
             # Кто одобрил объявление: публикация после оплаты должна сохранить автора
             cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS approved_by BIGINT")
+            # Почта для чека: её человек оставляет на странице после оплаты (необязательно).
+            # Без неё чек НПД отправить некуда — раньше адрес нигде не спрашивался.
+            cur.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS email VARCHAR(100)")
             # Доля владельца канала в процентах от начислений (остальное — комиссия админа)
             cur.execute(
                 "ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner_share_percent INT DEFAULT 100"

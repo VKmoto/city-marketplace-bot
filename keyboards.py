@@ -142,8 +142,43 @@ def kb_payments(payments: list[dict]) -> dict:
         title = p.get("listing_title") or f"объявление #{p.get('listing_id')}"
         mark = "📢 " if (p.get("kind") or "promotion") == "placement" else ""
         rows.append([(f"💰 {mark}{title} · {p.get('amount')} ₽"[:60], f"admin_pay:{p['payment_id']}")])
+    rows.append([("🧾 Все оплаты", "admin_paylog")])
     rows.append([("⬅️  В меню", "admin_menu")])
     return inline_kb(rows)
+
+
+def payment_log_line(row: dict) -> str:
+    """Одна строка таблицы оплат: когда, сколько, за что, статус и почта."""
+    created = row.get("paid_at") or row.get("created_at")
+    when = created.strftime("%d.%m %H:%M") if hasattr(created, "strftime") else "—"
+    kind = row.get("kind") or "promotion"
+    if kind == "pin":
+        what = "📌 закреп"
+    elif kind == "placement":
+        what = "📢 размещение"
+    else:
+        what = "⭐ выделение"
+    status = row.get("status") or "pending"
+    mark = {"succeeded": "✅", "canceled": "⚪", "failed": "⚪"}.get(status, "⏳")
+    email = row.get("email") or "—"
+    return f"{when} · {row.get('amount') or 0} ₽ · {what} · {mark} {status} · 📧 {email}"
+
+
+def kb_payments_log(rows: list[dict], offset: int = 0, page_size: int = 8) -> dict:
+    """Таблица оплат: строка — заявка, плюс листание и возврат к заявкам."""
+    buttons: list[list[tuple[str, str]]] = []
+    for row in rows:
+        label = payment_log_line(row)
+        buttons.append([(f"{label}"[:64], f"admin_pay:{row['payment_id']}")])
+    nav: list[tuple[str, str]] = []
+    if offset > 0:
+        nav.append(("⬅️  Новее", f"admin_paylog:{max(0, offset - page_size)}"))
+    if len(rows) == page_size:
+        nav.append(("Старее ➡️", f"admin_paylog:{offset + page_size}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([("⬅️  К заявкам", "admin_payments")])
+    return inline_kb(buttons)
 
 
 def kb_payment_card(payment_id: int) -> dict:

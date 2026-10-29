@@ -22,6 +22,8 @@ import aiohttp
 
 from config import (
     PAYMENT_PROVIDER,
+    PAYMENT_RETURN_URL,
+    WEBHOOK_SECRET,
     WEBHOOK_URL,
     YOOKASSA_PAYMENT_PASSWORD,
     YOOKASSA_SECRET_KEY,
@@ -82,6 +84,34 @@ def yookassa_notification_url() -> str:
     """
     base = (WEBHOOK_URL or "").rstrip("/")
     return f"{base}/payments/yookassa"
+
+
+def pay_return_token(payment_id: int) -> str:
+    """Подпись платежа для ссылки возврата — чтобы страница знала, о чём она."""
+    secret = (WEBHOOK_SECRET or "pay-return").encode()
+    digest = hmac.new(secret, f"pay:{int(payment_id)}".encode(), hashlib.sha256).hexdigest()
+    return digest[:24]
+
+
+def pay_return_url(payment_id: int) -> str:
+    """Ссылка возврата после оплаты: с номером платежа и подписью.
+
+    ЮKassa возвращает человека ровно на тот `return_url`, который мы дали при
+    создании платежа. Дописав номер и подпись, страница успеха может предложить
+    оставить почту для чека — и не даст подставить чужой платёж.
+    """
+    base = PAYMENT_RETURN_URL or f"{(WEBHOOK_URL or '').rstrip('/')}/pay/success"
+    separator = "&" if "?" in base else "?"
+    return f"{base}{separator}p={int(payment_id)}&t={pay_return_token(payment_id)}"
+
+
+def check_pay_return_token(payment_id, token) -> bool:
+    """Проверяет подпись из ссылки возврата (сравнение без утечки времени)."""
+    try:
+        payment_id = int(payment_id)
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(pay_return_token(payment_id), str(token or ""))
 
 
 def describe_yookassa_account(me: dict) -> str:

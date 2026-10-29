@@ -56,6 +56,8 @@ from models import (
     list_recent_users,
     count_users,
     list_pending_payments,
+    get_payments_log,
+    count_payments,
     get_payment,
     mark_payment_succeeded,
     mark_payment_cancelled,
@@ -972,6 +974,10 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
         await _render_payments(user_id, api, msg_id)
         return
 
+    if payload == "admin_paylog" or payload.startswith("admin_paylog:"):
+        await _render_payments_log(user_id, api, msg_id, _int_tail(payload) or 0)
+        return
+
     if payload.startswith("admin_pay:"):
         payment_id = _int_tail(payload)
         if payment_id is not None:
@@ -1365,6 +1371,38 @@ async def _render_payments(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> 
     )
 
 
+async def _render_payments_log(
+    user_id: int, api: MaxAPI, msg_id: Optional[str], offset: int = 0
+) -> None:
+    """Таблица оплат для админа: суммы, статусы и почта для чека.
+
+    Нужна, чтобы раз в месяц формировать чеки в «Мой налог» по списку и не
+    выискивать адреса в переписке.
+    """
+    from keyboards import kb_payments_log
+
+    page_size = 8
+    offset = max(0, int(offset or 0))
+    rows = get_payments_log(limit=page_size, offset=offset)
+    total = count_payments()
+    if not rows:
+        await _warn_and_panel(
+            user_id, api, msg_id, "🧾 Оплаты\n\nЗаписей нет."
+        )
+        return
+    shown = f"{offset + 1}–{offset + len(rows)} из {total}"
+    emails = sum(1 for row in rows if row.get("email"))
+    await edit(
+        msg_id, api,
+        (
+            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} → 🧾 Все оплаты ({shown})\n\n"
+            f"📧 С почтой для чека на этой странице: {emails} из {len(rows)}\n"
+            "Нажми на строку — откроется заявка."
+        ),
+        kb_payments_log(rows, offset, page_size),
+    )
+
+
 async def _render_payment_card(
     user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
 ) -> None:
@@ -1394,6 +1432,7 @@ async def _render_payment_card(
         f"💵 Сумма: {payment.get('amount')} ₽\n"
         f"👤 Продавец: {payment.get('user_id')}\n"
         f"📊  Статус: {payment.get('status')}\n"
+        f"📧 Почта для чека: {payment.get('email') or 'не указана'}\n"
         f"🆔 Идентификатор: {payment.get('external_id')}"
     )
     await edit(msg_id, api, text, kb_payment_card(payment_id))

@@ -194,6 +194,9 @@ async def handle_pay_result(request: web.Request) -> web.Response:
     покупается из «Моих объявлений», и человек ждёт увидеть её там же — выделенную
     карточку. Ссылка на бота остаётся запасным путём: мини-приложение может быть
     недоступно, а бот открывается всегда.
+
+    В ссылке приходит номер платежа и подпись (`p` и `t`): по ним страница
+    предлагает оставить почту для чека и не даёт подставить чужой платёж.
     """
     ok = request.match_info.get("result") == "success"
     from utils.common import mini_app_link
@@ -210,7 +213,94 @@ async def handle_pay_result(request: web.Request) -> web.Response:
     except Exception:
         logger.exception("Не удалось получить username бота для страницы оплаты")
 
-    html = render_pay_page(ok=ok, app_link=app_link, bot_link=bot_link)
+    payment_id = 0
+    token = ""
+    email = ""
+    try:
+        from utils import payments
+
+        raw_id = request.query.get("p") or ""
+        token = request.query.get("t") or ""
+        if raw_id and payments.check_pay_return_token(raw_id, token):
+            payment_id = int(raw_id)
+    except Exception:
+        logger.exception("Не удалось проверить подпись платежа на странице оплаты")
+        payment_id, token = 0, ""
+
+    if payment_id:
+        # Почта — необязательное украшение страницы: сбой базы не должен её ронять
+        try:
+            from models import get_payment
+
+            email = str((get_payment(payment_id) or {}).get("email") or "")
+        except Exception:
+            logger.exception("Не удалось прочитать почту заявки #%s", payment_id)
+
+    html = render_pay_page(
+        ok=ok, app_link=app_link, bot_link=bot_link,
+        payment_id=payment_id, payment_token=token, email=email,
+    )
+    return web.Response(text=html, content_type="text/html")
+
+
+async def handle_pay_email(request: web.Request) -> web.Response:
+    """Почта для чека со страницы успешной оплаты.
+
+    Поле необязательное: платёж уже прошёл, и человек ничего не должен. Но чек НПД
+    формируется в «Мой налог» вручную, и без адреса его некуда отправить — поэтому
+    спрашиваем и складываем в заявку (`payments.email`). Подпись из ссылки не даёт
+    поставить почту на чужой платёж.
+    """
+    from utils import payments
+    from utils.pay_page import render_bad_link, render_email_saved, render_pay_page
+    from utils.validation import valid_email
+
+    try:
+        form = await request.post()
+    except Exception:
+        form = {}
+
+    raw_id = str(form.get("p") or "")
+    token = str(form.get("t") or "")
+
+    app_link = ""
+    bot_link = ""
+    try:
+        api = request.app.get("max_api")
+        username = await api.get_username() if api else ""
+        if username:
+            bot_link = f"https://max.ru/{username}"
+            from utils.common import mini_app_link
+
+            app_link = mini_app_link(username, "mine")
+    except Exception:
+        logger.exception("Не удалось получить username бота для страницы почты")
+
+    if not payments.check_pay_return_token(raw_id, token):
+        logger.warning("Страница оплаты: неверная подпись платежа %r", raw_id)
+        html = render_bad_link(app_link=app_link, bot_link=bot_link)
+        return web.Response(text=html, content_type="text/html", status=400)
+
+    payment_id = int(raw_id)
+    email, error = valid_email(form.get("email"))
+    if error:
+        html = render_pay_page(
+            ok=True, app_link=app_link, bot_link=bot_link,
+            payment_id=payment_id, payment_token=token,
+            email=str(form.get("email") or ""), email_error=error,
+        )
+        return web.Response(text=html, content_type="text/html", status=400)
+
+    from models import set_payment_email
+
+    saved = set_payment_email(payment_id, email)
+    if not saved:
+        logger.warning("Страница оплаты: заявка #%s не найдена", payment_id)
+        html = render_bad_link(app_link=app_link, bot_link=bot_link)
+        return web.Response(text=html, content_type="text/html", status=404)
+
+    logger.info("Почта для чека сохранена: заявка #%s, %s", payment_id, email)
+    html = render_email_saved(email=email, app_link=app_link, bot_link=bot_link)
     return web.Response(text=html, content_type="text/html")
 
 
@@ -1143,6 +1233,7 @@ def create_app() -> web.Application:
     app.router.add_post("/payments/{provider}", handle_payment_notification)
     app.router.add_post("/", handle_root_post)
     app.router.add_get("/pay/{result}", handle_pay_result)
+    app.router.add_post("/pay/email", handle_pay_email)
     app.router.add_get("/legal", handle_legal_doc)
     app.router.add_get("/legal/", handle_legal_doc)
     app.router.add_get("/legal/{doc}", handle_legal_doc)

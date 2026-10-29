@@ -1,0 +1,108 @@
+"""Таблица оплат в админке: суммы, статусы и почта для чека."""
+import asyncio
+import datetime
+from unittest.mock import AsyncMock
+
+import handlers.admin as admin
+from config import ADMIN_USER_ID
+from utils import fsm
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _setup(monkeypatch):
+    monkeypatch.setattr(admin, "is_admin", lambda uid: False)
+    monkeypatch.setattr(admin, "log_action", lambda *a, **k: None)
+
+
+def test_payment_log_line_has_amount_kind_status_and_email():
+    from keyboards import payment_log_line
+
+    line = payment_log_line({
+        "payment_id": 42, "amount": 99, "kind": "promotion",
+        "status": "succeeded", "email": "buyer@mail.ru",
+        "created_at": datetime.datetime(2026, 10, 29, 12, 34),
+    })
+
+    assert "29.10 12:34" in line
+    assert "99 ₽" in line
+    assert "выделение" in line
+    assert "✅" in line, "оплаченная заявка отмечена"
+    assert "buyer@mail.ru" in line
+
+
+def test_payment_log_line_marks_missing_email_as_dash():
+    from keyboards import payment_log_line
+
+    line = payment_log_line({
+        "payment_id": 41, "amount": 299, "kind": "pin",
+        "status": "pending", "email": None,
+    })
+
+    assert "📧 —" in line, "почты нет — сразу видно, что чек отправить некуда"
+    assert "закреп" in line
+
+
+def test_admin_payments_log_shows_rows(monkeypatch, fake_redis):
+    _setup(monkeypatch)
+    rows = [
+        {"payment_id": 42, "amount": 99, "kind": "promotion", "status": "succeeded",
+         "email": "buyer@mail.ru",
+         "created_at": datetime.datetime(2026, 10, 29, 12, 34)},
+        {"payment_id": 41, "amount": 299, "kind": "pin", "status": "pending",
+         "email": None,
+         "created_at": datetime.datetime(2026, 10, 28, 9, 5)},
+    ]
+    monkeypatch.setattr(admin, "get_payments_log", lambda limit=8, offset=0: rows)
+    monkeypatch.setattr(admin, "count_payments", lambda: 2)
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-9")
+
+    _run(admin.on_callback(
+        {"payload": "admin_paylog", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
+    text = api.update_message.await_args.args[1]
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    labels = " ".join(b["text"] for row in kb["payload"]["buttons"] for b in row)
+    assert "buyer@mail.ru" in labels, "почта видна прямо в таблице"
+    assert "99 ₽" in labels and "299 ₽" in labels
+    assert "из 2" in text
+
+
+def test_admin_payments_log_pages_older_records(monkeypatch, fake_redis):
+    _setup(monkeypatch)
+    seen = {}
+
+    def fake_log(limit=8, offset=0):
+        seen["offset"] = offset
+        return [
+            {"payment_id": 10, "amount": 99, "kind": "promotion",
+             "status": "succeeded", "email": "a@b.ru", "created_at": None}
+            for _ in range(8)
+        ]
+
+    monkeypatch.setattr(admin, "get_payments_log", fake_log)
+    monkeypatch.setattr(admin, "count_payments", lambda: 40)
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-10")
+
+    _run(admin.on_callback(
+        {"payload": "admin_paylog:8", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
+    assert seen["offset"] == 8, "кнопка «Старее» листает дальше"
+
+
+def test_payments_screen_has_a_way_into_the_log(monkeypatch, fake_redis):
+    from keyboards import kb_payments
+
+    payloads = {
+        b["payload"] for row in kb_payments([])["payload"]["buttons"] for b in row
+    }
+
+    assert "admin_paylog" in payloads

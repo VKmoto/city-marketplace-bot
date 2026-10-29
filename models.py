@@ -2360,6 +2360,43 @@ def get_payment_by_external_id(external_id: str) -> Optional[dict]:
         return cur.fetchone()
 
 
+def get_payments_log(limit: int = 10, offset: int = 0) -> list[dict]:
+    """Оплаты для админской таблицы: свежие сверху, с суммой и почтой для чека."""
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.*, l.title AS listing_title, u.username,
+                   c.title AS channel_title, c.city AS channel_city
+            FROM payments p
+            LEFT JOIN listings l ON l.listing_id = p.listing_id
+            LEFT JOIN users u ON u.user_id = p.user_id
+            LEFT JOIN channels c ON c.channel_id = p.channel_id
+            ORDER BY p.payment_id DESC
+            LIMIT %s OFFSET %s
+            """,
+            (limit, max(0, offset)),
+        )
+        return cur.fetchall()
+
+
+def count_payments() -> int:
+    """Сколько всего заявок на оплату — для постраничного списка в админке."""
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS total FROM payments")
+        row = cur.fetchone() or {}
+    return int(row.get("total") or 0)
+
+
+def set_payment_email(payment_id: int, email: str) -> bool:
+    """Сохраняет почту для чека, оставленную на странице после оплаты."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE payments SET email = %s WHERE payment_id = %s",
+            (email, payment_id),
+        )
+        return cur.rowcount > 0
+
+
 def list_pending_payments(limit: int = 10) -> list[dict]:
     with db_cursor() as cur:
         cur.execute(

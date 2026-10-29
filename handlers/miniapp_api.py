@@ -22,7 +22,6 @@ from config import (
     LEGAL_VERSION,
     MAX_CITIES_PER_LISTING,
     MAX_PHOTOS_PER_LISTING,
-    PAYMENT_RETURN_URL,
     PIN_PRICES,
     PROMOTION_ENABLED,
     PROMOTION_PRICES,
@@ -1060,9 +1059,12 @@ async def handle_promote(request: web.Request) -> web.Response:
             "amount": amount, "days": days,
         }
 
+    # Ссылка возврата — на конкретную заявку: страница успеха предложит оставить
+    # почту для чека и не даст подставить чужой платёж
+    return_url = payment_api.pay_return_url(payment_id)
     created = await payment_api.create_yookassa_payment(
         payment,
-        return_url=PAYMENT_RETURN_URL,
+        return_url=return_url,
         description=_payment_description(option, listing, days, channel_id),
     )
     url = ((created or {}).get("confirmation") or {}).get("confirmation_url")
@@ -1074,7 +1076,7 @@ async def handle_promote(request: web.Request) -> web.Response:
         logger.warning(
             "ЮKassa не дала ссылку на оплату: заявка #%s, %s, %s дн., сумма %s ₽, "
             "return_url=%r, провайдер включён=%s",
-            payment_id, kind, days, amount, PAYMENT_RETURN_URL,
+            payment_id, kind, days, amount, return_url,
             payment_api.yookassa_enabled(),
         )
         return _error(

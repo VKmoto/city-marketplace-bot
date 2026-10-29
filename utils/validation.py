@@ -21,12 +21,17 @@ PRICE_MAX = 999_999_999.99      # верхняя граница цены тов�
 TITLE_MIN, TITLE_MAX = 3, 100
 DESCRIPTION_MAX = 1000
 CONTACT_MIN, CONTACT_MAX = 3, 255
+EMAIL_MAX = 100                  # длина колонки payments.email
 QUERY_MAX = 100                  # длина поискового запроса
 QUERY_WORDS_MAX = 10             # слов в запросе
 QUERY_WORD_MAX = 32              # длина одного слова
 
 # Контакт, который состоит только из номера: цифры, пробелы и обычные разделители
 _PHONE_ONLY = re.compile(r"^\+?[\d\s()\-]{7,25}$")
+
+# Почта для чека: намеренно простой шаблон — цель не «идеальный RFC», а отсечь
+# опечатки вроде двух «@», пробела или домена без точки.
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
 
 def clean_text(value: Optional[str], limit: Optional[int] = None) -> str:
@@ -121,6 +126,29 @@ def valid_contact(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     if len(text) > CONTACT_MAX:
         return None, f"Контакт слишком длинный: максимум {CONTACT_MAX} символов."
     return text, None
+
+
+def valid_email(raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Почта для чека: необязательное поле, но если заполнено — проверяем формат.
+
+    Возвращает `(адрес, ошибка)`. Пустая строка ошибкой не считается — вызывающая
+    сторона решает, обязательно ли поле (у нас — нет).
+    """
+    text = clean_text(raw, EMAIL_MAX + 20).strip()
+    if not text:
+        return "", None
+    if len(text) > EMAIL_MAX:
+        return None, f"Адрес слишком длинный: максимум {EMAIL_MAX} символов."
+    if " " in text or text.count("@") != 1:
+        return None, "Похоже, в адресе опечатка. Пример: name@mail.ru"
+    local, domain = text.split("@")
+    if not local or not domain or "." not in domain:
+        return None, "Похоже, в адресе опечатка. Пример: name@mail.ru"
+    if domain.startswith(".") or domain.endswith(".") or ".." in text:
+        return None, "Похоже, в адресе опечатка. Пример: name@mail.ru"
+    if not _EMAIL_RE.match(text):
+        return None, "Похоже, в адресе опечатка. Пример: name@mail.ru"
+    return text.lower(), None
 
 
 def clean_query(raw: Optional[str]) -> str:
