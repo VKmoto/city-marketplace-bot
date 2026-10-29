@@ -26,14 +26,15 @@ def test_payment_log_line_has_amount_kind_status_and_email():
         "created_at": datetime.datetime(2026, 10, 29, 12, 34),
     })
 
-    assert "29.10 12:34" in line
+    assert "29.10" in line
+    assert "12:34" not in line, "время не выводим — строка должна влезать в кнопку"
     assert "99 ₽" in line
     assert "выделение" in line
     assert "✅" in line, "оплаченная заявка отмечена"
     assert "buyer@mail.ru" in line
 
 
-def test_payment_log_line_marks_missing_email_as_dash():
+def test_payment_log_line_marks_missing_email():
     from keyboards import payment_log_line
 
     line = payment_log_line({
@@ -41,8 +42,34 @@ def test_payment_log_line_marks_missing_email_as_dash():
         "status": "pending", "email": None,
     })
 
-    assert "📧 —" in line, "почты нет — сразу видно, что чек отправить некуда"
+    assert "📭" in line, "адреса нет — сразу видно, что чек отправить некуда"
     assert "закреп" in line
+    assert "⏳" in line
+
+
+def test_payment_log_button_is_short():
+    from keyboards import payment_log_button
+
+    label = payment_log_button({
+        "payment_id": 42, "amount": 1990, "kind": "placement",
+        "status": "succeeded", "email": "buyer@mail.ru",
+        "created_at": datetime.datetime(2026, 10, 29, 12, 34),
+    })
+
+    assert "12:34" not in label, "время убрано"
+    assert label.startswith("29.10 📧"), "после даты — признак почты"
+    assert len(label) <= 32, f"подпись должна влезать целиком: {label!r}"
+
+
+def test_payment_log_button_marks_missing_email():
+    from keyboards import payment_log_button
+
+    label = payment_log_button({
+        "payment_id": 41, "amount": 299, "kind": "pin",
+        "status": "pending", "email": None,
+    })
+
+    assert "📭" in label
 
 
 def test_admin_payments_log_shows_rows(monkeypatch, fake_redis):
@@ -68,7 +95,8 @@ def test_admin_payments_log_shows_rows(monkeypatch, fake_redis):
     text = api.update_message.await_args.args[1]
     kb = api.update_message.await_args.kwargs["attachments"][0]
     labels = " ".join(b["text"] for row in kb["payload"]["buttons"] for b in row)
-    assert "buyer@mail.ru" in labels, "почта видна прямо в таблице"
+    assert "buyer@mail.ru" in text, "адрес есть в тексте таблицы"
+    assert "📧" in labels, "а в кнопке — только признак почты"
     assert "99 ₽" in labels and "299 ₽" in labels
     assert "из 2" in text
 

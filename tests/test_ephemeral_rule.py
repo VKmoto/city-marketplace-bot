@@ -48,24 +48,30 @@ def test_service_message_keeps_the_previous_warning(fake_redis):
 
 
 def test_payment_notice_is_ephemeral(monkeypatch, fake_redis):
-    """«Оплата подтверждена» — плашка, а не вечное сообщение: её уберёт действие."""
-    import handlers.admin as admin
+    """«Оплата получена» — плашка, а не вечное сообщение: её уберёт действие."""
+    import utils.billing as billing
 
     warnings = []
 
-    async def fake_warning(api, uid, text):
+    async def fake_service(api, uid, text, keyboard=None):
         warnings.append((uid, text))
         fsm.add_service_msg(uid, "promo-toast")
         return True
 
-    monkeypatch.setattr(admin.notify, "send_warning", fake_warning)
-    monkeypatch.setattr(admin, "get_listing", lambda _id: {"title": "Уборка снега"})
+    monkeypatch.setattr(notify, "send_service", fake_service)
+    monkeypatch.setattr(billing.models, "mark_payment_succeeded", lambda pid: True)
 
-    _run(admin._notify_seller_promotion(
-        _api(), {"user_id": UID, "listing_id": 7, "days": 3}, activated=True
+    async def fake_apply(api, payment):
+        return "⭐ Оплата получена: объявление поднято в каталоге на 3 дн."
+
+    monkeypatch.setattr(billing, "apply_successful_payment", fake_apply)
+
+    _run(billing.activate_paid_payment(
+        _api(), {"payment_id": 5, "user_id": UID, "listing_id": 7, "days": 3}
     ))
 
-    assert warnings and "Оплата подтверждена" in warnings[0][1]
+    assert warnings and "Оплата получена" in warnings[0][1]
+    assert warnings[0][0] == UID
     api = _api()
     _run(menu.cleanup_service_messages(api, UID))
     api.delete_message.assert_awaited_once_with("promo-toast")

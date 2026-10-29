@@ -147,29 +147,64 @@ def kb_payments(payments: list[dict]) -> dict:
     return inline_kb(rows)
 
 
-def payment_log_line(row: dict) -> str:
-    """Одна строка таблицы оплат: когда, сколько, за что, статус и почта."""
+def _log_amount(value) -> str:
+    """Сумма без лишних нулей: 792.00 → 792, 12.50 → 12.50."""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return "0"
+    return f"{number:.0f}" if number == int(number) else f"{number:.2f}"
+
+
+def _log_when(row: dict) -> str:
     created = row.get("paid_at") or row.get("created_at")
-    when = created.strftime("%d.%m %H:%M") if hasattr(created, "strftime") else "—"
+    return created.strftime("%d.%m") if hasattr(created, "strftime") else "—"
+
+
+def _log_what(row: dict) -> str:
     kind = row.get("kind") or "promotion"
     if kind == "pin":
-        what = "📌 закреп"
-    elif kind == "placement":
-        what = "📢 размещение"
-    else:
-        what = "⭐ выделение"
+        return "закреп в канале"
+    if kind == "placement":
+        return "размещение"
+    return "выделение"
+
+
+def _log_status(row: dict) -> str:
     status = row.get("status") or "pending"
-    mark = {"succeeded": "✅", "canceled": "⚪", "failed": "⚪"}.get(status, "⏳")
-    email = row.get("email") or "—"
-    return f"{when} · {row.get('amount') or 0} ₽ · {what} · {mark} {status} · 📧 {email}"
+    if status == "succeeded":
+        return "✅ оплачено"
+    if status in ("canceled", "failed"):
+        return "⚪ отменено"
+    return "⏳ ждёт оплаты"
+
+
+def payment_log_line(row: dict) -> str:
+    """Строка таблицы оплат для текста сообщения: дата, сумма, услуга, статус, почта.
+
+    Время не выводим: для чеков оно не нужно, а без него строка заметно короче и
+    целиком влезает в кнопку — раньше MAX обрезал подписи на «выделени…».
+    После даты стоит 📧 (адрес есть) или 📭 (адреса нет) — видно с одного взгляда.
+    """
+    mail = "📧" if row.get("email") else "📭"
+    return (
+        f"{_log_when(row)} {mail} · {_log_amount(row.get('amount'))} ₽ · "
+        f"{_log_what(row)} · {_log_status(row)} · {row.get('email') or '—'}"
+    )
+
+
+def payment_log_button(row: dict) -> str:
+    """Короткая подпись кнопки-строки: дата с признаком почты и сумма."""
+    mail = "📧" if row.get("email") else "📭"
+    return f"{_log_when(row)} {mail} · {_log_amount(row.get('amount'))} ₽ · {_log_what(row)}"
 
 
 def kb_payments_log(rows: list[dict], offset: int = 0, page_size: int = 8) -> dict:
     """Таблица оплат: строка — заявка, плюс листание и возврат к заявкам."""
     buttons: list[list[tuple[str, str]]] = []
     for row in rows:
-        label = payment_log_line(row)
-        buttons.append([(f"{label}"[:64], f"admin_pay:{row['payment_id']}")])
+        label = payment_log_button(row)
+        buttons.append([(label[:64], f"admin_pay:{row['payment_id']}")])
     nav: list[tuple[str, str]] = []
     if offset > 0:
         nav.append(("⬅️  Новее", f"admin_paylog:{max(0, offset - page_size)}"))
@@ -182,10 +217,15 @@ def kb_payments_log(rows: list[dict], offset: int = 0, page_size: int = 8) -> di
 
 
 def kb_payment_card(payment_id: int) -> dict:
+    """Карточка оплаты: только просмотр.
+
+    Кнопки «Подтвердить» и «Отклонить» убраны: пока интеграции с ЮKassa не было,
+    админ включал услугу руками, теперь статус приходит от провайдера — ручное
+    подтверждение только путало (можно было «подтвердить» неоплаченную заявку).
+    """
     return inline_kb([
-        [("✅ Подтвердить оплату", f"admin_pay_ok:{payment_id}")],
-        [("❌ Отклонить заявку", f"admin_pay_no:{payment_id}")],
-        [("⬅️  К платежам", "admin_payments")],
+        [("⬅️  К заявкам", "admin_payments")],
+        [("🧾 Все оплаты", "admin_paylog")],
     ])
 
 

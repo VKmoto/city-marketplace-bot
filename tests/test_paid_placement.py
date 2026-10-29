@@ -397,4 +397,9 @@ def test_payment_card_shows_placement(monkeypatch, fake_redis):
 
 
 def test_payment_card_keyboard():
-    assert {"admin_pay_ok:42", "admin_pay_no:42"} <= _payloads(kb_payment_card(42))
+    """В карточке оплаты остались только переходы: подтверждает её ЮKassa."""
+    payloads = _payloads(kb_payment_card(42))
+
+    assert not any(p.startswith("admin_pay_ok") for p in payloads)
+    assert not any(p.startswith("admin_pay_no") for p in payloads)
+    assert {"admin_payments", "admin_paylog"} <= payloads

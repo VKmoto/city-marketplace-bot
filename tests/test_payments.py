@@ -236,10 +236,19 @@ def test_admin_sees_payment_card(monkeypatch, fake_redis):
     assert "199" in text and "7 дн" in text and "p-abc" in text
 
 
-def test_admin_confirms_payment_and_activates_promotion(monkeypatch, fake_redis):
+def test_payment_card_has_no_manual_confirm_or_reject():
+    """Ручное подтверждение убрано: статус приходит от ЮKassa."""
+    payloads = _payloads(kb_payment_card(42))
+
+    assert not any(p.startswith("admin_pay_ok") for p in payloads)
+    assert not any(p.startswith("admin_pay_no") for p in payloads)
+    assert "admin_payments" in payloads
+
+
+def test_old_confirm_button_does_not_change_anything(monkeypatch, fake_redis):
+    """Старая кнопка из переписки не должна включать услугу."""
     logged = _admin_setup(monkeypatch)
     monkeypatch.setattr(admin, "get_payment", lambda pid: _payment())
-    monkeypatch.setattr(admin, "mark_payment_succeeded", lambda pid: True)
     activated = []
     monkeypatch.setattr(models, "activate_promotion",
                         lambda lid, days: activated.append((lid, days)))
@@ -249,44 +258,22 @@ def test_admin_confirms_payment_and_activates_promotion(monkeypatch, fake_redis)
 
     _run(admin.on_callback({"payload": "admin_pay_ok:42", "user": {"user_id": ADMIN_USER_ID}}, api))
 
-    assert activated == [(LISTING_ID, 7)]
-    assert audit.ACTION_PROMO_ACTIVATED in [a[1] for a in logged]
-    assert SELLER_ID in [c.kwargs.get("user_id") for c in api.send_message.await_args_list]
+    assert activated == [], "услуга включается только по уведомлению провайдера"
+    assert audit.ACTION_PROMO_ACTIVATED not in [a[1] for a in logged]
+    assert not hasattr(admin, "mark_payment_succeeded"), "ручного пути больше нет"
 
 
-def test_confirm_is_idempotent(monkeypatch, fake_redis):
+def test_payment_card_shows_the_email(monkeypatch, fake_redis):
     _admin_setup(monkeypatch)
-    monkeypatch.setattr(admin, "get_payment", lambda pid: _payment(status="succeeded"))
-    monkeypatch.setattr(admin, "mark_payment_succeeded", lambda pid: False)
-    activated = []
-    monkeypatch.setattr(models, "activate_promotion", lambda lid, days: activated.append(lid))
+    monkeypatch.setattr(admin, "get_payment", lambda pid: _payment(email="buyer@mail.ru"))
     api = AsyncMock()
     fsm.clear(ADMIN_USER_ID)
-    fsm.set_msg_id(ADMIN_USER_ID, "a-3")
+    fsm.set_msg_id(ADMIN_USER_ID, "a-5")
 
-    _run(admin.on_callback({"payload": "admin_pay_ok:42", "user": {"user_id": ADMIN_USER_ID}}, api))
+    _run(admin.on_callback({"payload": "admin_pay:42", "user": {"user_id": ADMIN_USER_ID}}, api))
 
-    assert activated == []
-    assert "уже обработана" in api.send_message.await_args.kwargs["text"]
-
-
-def test_admin_rejects_payment(monkeypatch, fake_redis):
-    logged = _admin_setup(monkeypatch)
-    monkeypatch.setattr(admin, "get_payment", lambda pid: _payment())
-    monkeypatch.setattr(admin, "mark_payment_cancelled", lambda pid: True)
-    api = AsyncMock()
-    fsm.clear(ADMIN_USER_ID)
-    fsm.set_msg_id(ADMIN_USER_ID, "a-4")
-
-    _run(admin.on_callback({"payload": "admin_pay_no:42", "user": {"user_id": ADMIN_USER_ID}}, api))
-
-    assert audit.ACTION_PAYMENT_CANCELLED in [a[1] for a in logged]
-    assert SELLER_ID in [c.kwargs.get("user_id") for c in api.send_message.await_args_list]
-
-
-def test_payment_card_keyboard():
-    payloads = _payloads(kb_payment_card(42))
-    assert {"admin_pay_ok:42", "admin_pay_no:42"} <= payloads
+    text = api.update_message.await_args.args[1]
+    assert "buyer@mail.ru" in text
 
 
 # ==================== Уведомление провайдера ====================

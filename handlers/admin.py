@@ -59,8 +59,6 @@ from models import (
     get_payments_log,
     count_payments,
     get_payment,
-    mark_payment_succeeded,
-    mark_payment_cancelled,
     activate_promotion,
     list_channel_accruals,
     get_channel_accrual,
@@ -984,16 +982,14 @@ async def on_callback(callback: dict, api: MaxAPI) -> None:
             await _render_payment_card(user_id, api, msg_id, payment_id)
         return
 
-    if payload.startswith("admin_pay_ok:"):
-        payment_id = _int_tail(payload)
-        if payment_id is not None:
-            await _confirm_payment(user_id, api, msg_id, payment_id)
-        return
-
-    if payload.startswith("admin_pay_no:"):
-        payment_id = _int_tail(payload)
-        if payment_id is not None:
-            await _cancel_payment(user_id, api, msg_id, payment_id)
+    if payload.startswith("admin_pay_ok:") or payload.startswith("admin_pay_no:"):
+        # Ручное подтверждение убрано: оплаты приходят из ЮKassa и подтверждаются сами.
+        # Здесь только объяснение — до перезапуска в чате могли остаться старые кнопки.
+        await _warn_and_panel(
+            user_id, api, msg_id,
+            "Оплаты подтверждаются автоматически по уведомлению ЮKassa — "
+            "подтверждать или отклонять их вручную не нужно.",
+        )
         return
 
     # === ВЫПЛАТЫ КАНАЛАМ ===
@@ -1386,7 +1382,7 @@ async def _render_payments_log(
     Нужна, чтобы раз в месяц формировать чеки в «Мой налог» по списку и не
     выискивать адреса в переписке.
     """
-    from keyboards import kb_payments_log
+    from keyboards import kb_payments_log, payment_log_line
 
     page_size = 8
     offset = max(0, int(offset or 0))
@@ -1405,12 +1401,14 @@ async def _render_payments_log(
         return
     shown = f"{offset + 1}–{offset + len(rows)} из {total}"
     emails = sum(1 for row in rows if row.get("email"))
+    table = "\n".join(payment_log_line(row) for row in rows)
     await edit(
         msg_id, api,
         (
             f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} → 🧾 Все оплаты ({shown})\n\n"
-            f"📧 С почтой для чека на этой странице: {emails} из {len(rows)}\n"
-            "Нажми на строку — откроется заявка."
+            f"{table}\n\n"
+            f"📧 С почтой для чека: {emails} из {len(rows)}\n"
+            "Нажми на строку внизу, чтобы открыть заявку."
         ),
         kb_payments_log(rows, offset, page_size),
     )
@@ -1449,111 +1447,6 @@ async def _render_payment_card(
         f"🆔 Идентификатор: {payment.get('external_id')}"
     )
     await edit(msg_id, api, text, kb_payment_card(payment_id))
-
-
-async def _notify_seller_promotion(api: MaxAPI, payment: dict, activated: bool) -> None:
-    """Информационная плашка продавцу по заявке — эфемерная, как и все остальные.
-
-    Раньше это было обычное сообщение: оно не удалялось никогда и висело в чате
-    рядом с меню. Теперь живёт по общему правилу — до следующего действия продавца.
-    """
-    seller_id = payment.get("user_id")
-    if not seller_id:
-        return
-    listing = get_listing(payment["listing_id"]) if payment.get("listing_id") else None
-    title = listing["title"] if listing else "объявление"
-    is_placement = (payment.get("kind") or "promotion") == "placement"
-    if activated:
-        text = (
-            f"⭐ Оплата подтверждена: объявление «{title}» поднято в каталоге "
-            f"на {payment.get('days')} дн."
-        )
-    elif is_placement:
-        text = (
-            f"❌ Оплата размещения не подтверждена: объявление «{title}» не "
-            "опубликовано.\nЕсли это ошибка — напиши администратору."
-        )
-    else:
-        text = (
-            f"❌ Заявка на продвижение объявления «{title}» отклонена.\n"
-            "Если это ошибка — напиши администратору."
-        )
-    try:
-        await notify.send_warning(api, seller_id, text)
-    except Exception:
-        logger.exception("Не удалось уведомить продавца %s о продвижении", seller_id)
-
-
-async def _confirm_payment(
-    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
-) -> None:
-    """Подтверждает оплату: включает продвижение или публикует размещение."""
-    from utils.billing import apply_successful_payment
-
-    payment = get_payment(payment_id)
-    if not payment:
-        await _render_payments(user_id, api, msg_id)
-        return
-    if not mark_payment_succeeded(payment_id):
-        from handlers import menu as menu_handler
-
-        await menu_handler.notify_and_render(
-            user_id, api, msg_id,
-            "Эта заявка уже обработана.",
-            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}",
-            kb_payments(list_pending_payments(limit=10)),
-        )
-        return
-
-    # Одна точка для обоих видов оплаты: продвижение и размещение в канале
-    seller_text = await apply_successful_payment(api, payment)
-    if (payment.get("kind") or "promotion") == "placement":
-        log_action(
-            user_id, audit.ACTION_PLACEMENT_PAID, "listing", payment["listing_id"],
-            payment.get("channel_id"),
-            details=f"заявка #{payment_id}, {payment.get('amount')} ₽",
-        )
-        try:
-            await notify.send_warning(api, payment["user_id"], seller_text)
-        except Exception:
-            logger.exception("Не удалось уведомить продавца об оплате размещения")
-    else:
-        log_action(
-            user_id, audit.ACTION_PROMO_ACTIVATED, "listing", payment["listing_id"],
-            details=f"заявка #{payment_id}, {payment.get('days')} дн.",
-        )
-        await _notify_seller_promotion(api, payment, activated=True)
-    await _render_payments(user_id, api, msg_id)
-
-
-async def _cancel_payment(
-    user_id: int, api: MaxAPI, msg_id: Optional[str], payment_id: int
-) -> None:
-    if not mark_payment_cancelled(payment_id):
-        from handlers import menu as menu_handler
-
-        await menu_handler.notify_and_render(
-            user_id, api, msg_id,
-            "Эта заявка уже обработана.",
-            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}",
-            kb_payments(list_pending_payments(limit=10)),
-        )
-        return
-    payment = get_payment(payment_id) or {}
-    log_action(
-        user_id, audit.ACTION_PAYMENT_CANCELLED, "listing", payment.get("listing_id"),
-        details=f"заявка #{payment_id}",
-    )
-    if (payment.get("kind") or "promotion") == "placement" and payment.get("channel_id"):
-        # Иначе объявление навсегда осталось бы «ждущим оплаты» и выпало из очереди
-        try:
-            set_listing_channel_status(
-                payment["listing_id"], payment["channel_id"], "pending",
-            )
-        except Exception:
-            logger.exception("Не удалось вернуть объявление в очередь модерации")
-    await _notify_seller_promotion(api, payment, activated=False)
-    await _render_payments(user_id, api, msg_id)
 
 
 async def _render_payouts(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
