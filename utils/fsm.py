@@ -308,12 +308,46 @@ def _service_key(user_id: int) -> str:
     return f"svc:{user_id}"
 
 
+def _remember_service_msg_in_db(user_id: int, value: str) -> None:
+    """Дублирует плашку в базу: Redis может быть недоступен, память — потеряться."""
+    try:
+        from utils import db_guard
+
+        if not db_guard.db_ready():
+            return
+        from models import add_service_message
+
+        add_service_message(user_id, value)
+    except Exception:
+        logger.debug("Не удалось сохранить плашку в базе", exc_info=True)
+
+
+def _load_service_msgs_from_db(user_id: int) -> list[str]:
+    try:
+        from utils import db_guard
+
+        if not db_guard.db_ready():
+            return []
+        from models import pop_service_messages
+
+        return pop_service_messages(user_id)
+    except Exception:
+        logger.debug("Не удалось прочитать плашки из базы", exc_info=True)
+        return []
+
+
 def add_service_msg(user_id: int, msg_id) -> None:
-    """Запоминает id сервисного сообщения — его удалим при следующем действии."""
+    """Запоминает id сервисного сообщения — его удалим при следующем действии.
+
+    Пишем в два места: Redis/память быстро, база — надёжно. Без базы плашки
+    оставались в чате навсегда после перезапуска контейнера (деплоя): список id
+    лежал в памяти, а Redis на Amvera часто недоступен.
+    """
     if not msg_id:
         return
     key = _service_key(user_id)
     value = str(msg_id)
+    _remember_service_msg_in_db(user_id, value)
     if redis_guard.ready():
         try:
             client = get_client()
@@ -329,19 +363,32 @@ def add_service_msg(user_id: int, msg_id) -> None:
 
 
 def pop_service_msgs(user_id: int) -> list[str]:
-    """Возвращает и очищает список сервисных сообщений пользователя."""
+    """Возвращает и очищает список сервисных сообщений пользователя.
+
+    Складываем оба источника (Redis/память и база) и убираем дубликаты: плашка,
+    записанная в оба места, должна удаляться один раз.
+    """
     key = _service_key(user_id)
+    ids: list[str] = []
     if redis_guard.ready():
         try:
             client = get_client()
             ids = [str(x) for x in client.lrange(key, 0, -1) or []]
             client.delete(key)
-            return ids
         except (redis.RedisError, OSError) as exc:
             redis_guard.mark_broken(exc)
-    with _memory_lock:
-        data = _memory.pop(key, {}) or {}
-    return [str(x) for x in (data.get("service_ids") or [])]
+    else:
+        with _memory_lock:
+            data = _memory.pop(key, {}) or {}
+        ids = [str(x) for x in (data.get("service_ids") or [])]
+
+    ids.extend(_load_service_msgs_from_db(user_id))
+
+    unique: list[str] = []
+    for item in ids:
+        if item not in unique:
+            unique.append(item)
+    return unique
 
 
 # Данные, которые переживают сброс состояния: канал, из которого пришёл человек,

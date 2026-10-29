@@ -280,6 +280,17 @@ CREATE TABLE IF NOT EXISTS channel_pins (
 CREATE INDEX IF NOT EXISTS idx_channel_pins_until ON channel_pins(pinned_until);
 CREATE INDEX IF NOT EXISTS idx_channel_pins_listing ON channel_pins(listing_id);
 
+-- Эфемерные плашки: id сообщений, которые надо удалить при следующем действии
+-- пользователя. Живут в базе, потому что Redis на Amvera часто недоступен, а при
+-- перезапуске контейнера память пустеет — и плашки оставались в чате навсегда.
+CREATE TABLE IF NOT EXISTS service_messages (
+    user_id BIGINT NOT NULL,
+    mid TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    PRIMARY KEY (user_id, mid)
+);
+CREATE INDEX IF NOT EXISTS idx_service_messages_user ON service_messages(user_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);CREATE INDEX IF NOT EXISTS idx_listings_category ON listings(category_id);
 CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings(seller_id);
 CREATE INDEX IF NOT EXISTS idx_listing_channels_status ON listing_channels(status, channel_id);

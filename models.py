@@ -2397,6 +2397,41 @@ def set_payment_email(payment_id: int, email: str) -> bool:
         return cur.rowcount > 0
 
 
+def add_service_message(user_id: int, mid: str, keep: int = 20) -> None:
+    """Запоминает эфемерную плашку — при следующем действии её удалят.
+
+    Живёт в базе, а не только в Redis: Redis на Amvera часто недоступен, а при
+    перезапуске контейнера память пустеет, и плашки оставались в чате навсегда.
+    """
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO service_messages (user_id, mid) VALUES (%s, %s) "
+            "ON CONFLICT (user_id, mid) DO NOTHING",
+            (user_id, str(mid)),
+        )
+        # Старые плашки не копим: держим только последние
+        cur.execute(
+            """
+            DELETE FROM service_messages
+            WHERE user_id = %s AND mid NOT IN (
+                SELECT mid FROM service_messages
+                WHERE user_id = %s ORDER BY created_at DESC LIMIT %s
+            )
+            """,
+            (user_id, user_id, max(1, int(keep))),
+        )
+
+
+def pop_service_messages(user_id: int) -> list[str]:
+    """Забирает и удаляет запомненные плашки пользователя (из базы)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM service_messages WHERE user_id = %s RETURNING mid",
+            (user_id,),
+        )
+        return [str(row["mid"]) for row in cur.fetchall()]
+
+
 def list_pending_payments(limit: int = 10) -> list[dict]:
     with db_cursor() as cur:
         cur.execute(
