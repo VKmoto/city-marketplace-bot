@@ -448,6 +448,26 @@ def test_listing_detail_returns_own_listing():
     assert data["can_repeat"] is False, "активное объявление заново не подают"
 
 
+def test_detail_payload_keeps_the_form_contract(monkeypatch):
+    """Контракт формы правки: города выбираются числами, названия — только для показа.
+
+    Именно этой связки не хватало. В `3cfd658` карточка получила `city_ids` и
+    названия в `cities`, а форма продолжала брать `cities` — город переставал
+    сниматься, а сохранение падало на `int('Варениковская')`.
+    """
+    monkeypatch.setattr(miniapp_api, "get_listing_cities",
+                        lambda ids: {42: ["Варениковская"]})
+
+    status, data = request(
+        "GET", "/api/miniapp/listing/42", headers={"X-Init-Data": make_init_data()}
+    )
+
+    assert status == 200
+    assert data["city_ids"] == [-100], "выбор — по id канала"
+    assert data["cities"] == ["Варениковская"], "названия — для показа"
+    assert len(data["cities"]) == len(data["city_ids"]), "по одному названию на канал"
+
+
 def test_listing_detail_opens_published_listing_of_another_seller(monkeypatch):
     """Чужое опубликованное объявление в каталоге должно открываться."""
     monkeypatch.setattr(miniapp_api, "get_listing", lambda lid: {
