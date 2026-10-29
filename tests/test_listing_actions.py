@@ -180,7 +180,7 @@ def test_edit_menu_has_cities_button():
 
 
 def test_seller_edit_cities_applies_the_new_set(monkeypatch, fake_redis):
-    """Смена городов из бота: добавленный уходит на модерацию, прежние посты сняты."""
+    """Смена городов из бота: новый город ждёт проверки, прежние посты не трогаем."""
     import handlers.seller as seller
 
     monkeypatch.setattr(seller, "_own_listing",
@@ -202,6 +202,12 @@ def test_seller_edit_cities_applies_the_new_set(monkeypatch, fake_redis):
                         lambda api, lid: asyncio.sleep(0, result=hidden.append(lid)))
     monkeypatch.setattr(seller, "_notify_moderators_about_edit",
                         lambda api, lid, title: asyncio.sleep(0))
+    monkeypatch.setattr(seller, "get_listing_post_targets", lambda lid: [
+        {"channel_id": -100, "message_id": "m-100"},
+    ])
+    notified = []
+    monkeypatch.setattr(seller.notify, "notify_channel_staff",
+                        lambda api, cid, text, *a, **k: asyncio.sleep(0, result=notified.append(cid)))
     shown = {}
 
     async def fake_manage(user_id, api, msg_id, lid):
@@ -217,8 +223,9 @@ def test_seller_edit_cities_applies_the_new_set(monkeypatch, fake_redis):
 
     assert added == [-200], "новый город добавлен"
     assert removed == []
-    assert hidden == [7], "прежние посты снимаем"
-    assert moderated == [7], "объявление идёт на повторную проверку"
+    assert hidden == [], "посты в прежних городах остаются"
+    assert moderated == [], "всё объявление заново не проверяем"
+    assert notified == [-200], "модератор нового города узнал о проверке"
     assert shown == {"lid": 7}
 
 

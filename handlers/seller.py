@@ -863,18 +863,7 @@ async def _apply_edit_cities(
         return
 
     try:
-        await _hide_channel_posts(api, listing_id)
-        # Снятые города с платным закрепом: место в шапке возвращаем шапке канала
-        for channel_id in plan.get("pinned_removed", []):
-            await release_channel_pin(api, int(channel_id))
-        for channel_id in plan["removed"]:
-            remove_listing_channel(listing_id, channel_id)
-        for channel_id in plan["added"]:
-            add_listing_channel(listing_id, channel_id)
-        send_listing_to_moderation(listing_id)
-        await _notify_moderators_about_edit(
-            api, listing_id, listing.get("title") or ""
-        )
+        await apply_city_changes(api, listing_id, plan, listing.get("title") or "")
     except Exception:
         logger.exception("Не удалось применить смену городов для %s", listing_id)
         await notify.send_warning(api, user_id, "⚠️  Не получилось сохранить города.")
@@ -883,9 +872,9 @@ async def _apply_edit_cities(
     fsm.update_data(user_id, edit_cities=None)
     log_action(user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
                details="города")
-    parts = ["✅ Города обновлены, объявление отправлено на проверку"]
+    parts = ["✅ Города обновлены"]
     if plan["added"]:
-        parts.append(f"добавлено: {len(plan['added'])}")
+        parts.append(f"новые города ушли на проверку: {len(plan['added'])}")
     if plan["removed"]:
         parts.append(f"снято: {len(plan['removed'])}")
     await notify.send_warning(api, user_id, ", ".join(parts) + ".")
@@ -1030,6 +1019,62 @@ async def on_edit_message(message: dict, api: MaxAPI) -> None:
     if edit_note:
         note = f"{edit_note}\n\n{note}"
     await _render_listing_manage(user_id, api, msg_id, listing_id, note=note)
+
+
+async def apply_city_changes(
+    api: Optional[MaxAPI], listing_id: int, plan: dict, title: str = ""
+) -> None:
+    """Применяет смену городов, **не трогая уже одобренные посты**.
+
+    Правка одного только набора городов не должна снимать объявление с других
+    городов: добавленный город уходит на проверку (пост появится после одобрения),
+    снятый теряет только свой пост. Иначе выделенное объявление пропадало из всех
+    каналов на время повторной модерации — а за это время оплаченное выделение
+    просто сгорало.
+    """
+    from utils.billing import release_channel_pin
+
+    targets: dict[int, str] = {}
+    if api is not None:
+        try:
+            targets = {
+                int(target["channel_id"]): str(target.get("message_id") or "")
+                for target in get_listing_post_targets(listing_id)
+            }
+        except Exception:
+            logger.exception("Не удалось прочитать посты объявления %s", listing_id)
+
+    for channel_id in plan.get("pinned_removed", []):
+        if api is None:
+            break
+        try:
+            await release_channel_pin(api, int(channel_id))
+        except Exception:
+            logger.exception("Не удалось вернуть шапку канала %s", channel_id)
+
+    for channel_id in plan["removed"]:
+        mid = targets.get(int(channel_id))
+        if api is not None and mid:
+            try:
+                await api.delete_message(mid)
+            except Exception:
+                logger.warning("Не удалось снять пост %s в канале %s", mid, channel_id)
+        remove_listing_channel(listing_id, channel_id)
+
+    for channel_id in plan["added"]:
+        add_listing_channel(listing_id, channel_id)
+
+    if api is None:
+        return
+    for channel_id in plan["added"]:
+        text = (
+            f"✏️ Продавец добавил объявление «{title or 'объявление'}» в твой город.\n"
+            "Проверь его, как новое: пост выйдет после одобрения."
+        )
+        try:
+            await notify.notify_channel_staff(api, channel_id, text)
+        except Exception:
+            logger.exception("Не удалось уведомить модераторов канала %s", channel_id)
 
 
 async def _release_listing_pins(api: MaxAPI, listing_id: int) -> None:

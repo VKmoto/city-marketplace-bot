@@ -14,6 +14,7 @@ from urllib.parse import quote
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from unittest.mock import AsyncMock
 
 import handlers.miniapp_api as miniapp_api
 from config import BOT_TOKEN
@@ -516,21 +517,31 @@ def test_update_changes_fields_and_resends_for_moderation(monkeypatch):
 # ==================== Правка: города можно менять ====================
 
 def _patch_city_edit(monkeypatch, current, channels, pins=None):
+    """Готовит правку городов: и мини-приложение, и общий помощник бота."""
+    from handlers import seller
+
     added, removed, moderated = [], [], []
     monkeypatch.setattr(miniapp_api, "get_listing_channel_ids", lambda lid: list(current))
     monkeypatch.setattr(miniapp_api, "get_active_channels", lambda: channels)
     monkeypatch.setattr(miniapp_api, "get_pins_for_listings", lambda ids: pins or {})
-    monkeypatch.setattr(miniapp_api, "add_listing_channel",
-                        lambda lid, cid: added.append(cid))
-    monkeypatch.setattr(miniapp_api, "remove_listing_channel",
-                        lambda lid, cid: removed.append(cid))
-    monkeypatch.setattr(miniapp_api, "send_listing_to_moderation",
-                        lambda lid: moderated.append(lid))
+    for module in (miniapp_api, seller):
+        monkeypatch.setattr(module, "add_listing_channel",
+                            lambda lid, cid: added.append(cid))
+        monkeypatch.setattr(module, "remove_listing_channel",
+                            lambda lid, cid: removed.append(cid))
+        monkeypatch.setattr(module, "send_listing_to_moderation",
+                            lambda lid: moderated.append(lid))
     monkeypatch.setattr(miniapp_api, "update_listing_field", lambda *a, **k: None)
+    monkeypatch.setattr("handlers.seller.get_listing_post_targets", lambda lid: [
+        {"channel_id": -100, "message_id": "m-100"},
+        {"channel_id": -200, "message_id": "m-200"},
+    ])
     monkeypatch.setattr("handlers.seller._hide_channel_posts",
                         lambda api, lid: asyncio.sleep(0))
     monkeypatch.setattr("handlers.seller._notify_moderators_about_edit",
                         lambda api, lid, title: asyncio.sleep(0))
+    monkeypatch.setattr("handlers.seller.notify.notify_channel_staff",
+                        lambda api, channel_id, text, *a, **k: asyncio.sleep(0))
     return added, removed, moderated
 
 
@@ -543,9 +554,12 @@ def _channels(*ids):
 
 
 def _update_body(**overrides):
+    # Значения совпадают с текущим объявлением из _no_db: так правка «только города»
+    # не выглядит как правка текста
     body = {
         "listing_id": 42, "category_id": 11, "title": "Велосипед",
-        "price": "2000", "description": "Описание", "contact": "+7 900 111-11-11",
+        "price": "1500", "description": "Почти новый",
+        "contact": "+7 900 000-00-00",
         "photos": [],
     }
     body.update(overrides)
@@ -579,10 +593,20 @@ def test_delete_releases_the_channel_pin(monkeypatch):
 
 
 def test_update_adds_a_new_city(monkeypatch):
-    """Правка может расширить географию: новый город уходит на модерацию."""
+    """Добавление города не трогает посты в уже одобренных городах."""
     added, removed, moderated = _patch_city_edit(
         monkeypatch, [-100], _channels(-100, -200)
     )
+    hidden, notified = [], []
+
+    async def fake_hide(api, lid):
+        hidden.append(lid)
+
+    async def fake_notify(api, channel_id, text, *args, **kwargs):
+        notified.append(channel_id)
+
+    monkeypatch.setattr("handlers.seller._hide_channel_posts", fake_hide)
+    monkeypatch.setattr("handlers.seller.notify.notify_channel_staff", fake_notify)
 
     status, data = request(
         "POST", "/api/miniapp/update",
@@ -594,8 +618,35 @@ def test_update_adds_a_new_city(monkeypatch):
     assert status == 200, data
     assert added == [-200], "новый канал добавлен"
     assert removed == []
-    assert moderated == [42], "правка идёт на повторную модерацию"
+    assert hidden == [], "прежние посты остаются на месте"
+    assert moderated == [], "всё объявление заново не проверяем"
+    assert notified == [-200], "модератор нового города узнал о проверке"
     assert data["remoderated"] is True
+
+
+def test_update_text_takes_posts_down_everywhere(monkeypatch):
+    """Правка текста — общая: посты снимаем во всех городах, проверяем заново."""
+    added, removed, moderated = _patch_city_edit(
+        monkeypatch, [-100], _channels(-100, -200)
+    )
+    hidden = []
+
+    async def fake_hide(api, lid):
+        hidden.append(lid)
+
+    monkeypatch.setattr("handlers.seller._hide_channel_posts", fake_hide)
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(title="Велосипед новый", city_ids=[-100, -200]),
+    )
+
+    assert status == 200, data
+    assert hidden == [42], "посты снимаем: текст изменился"
+    assert moderated == [42]
+    assert added == [-200]
 
 
 def test_update_removes_a_city(monkeypatch):
@@ -603,18 +654,27 @@ def test_update_removes_a_city(monkeypatch):
     added, removed, moderated = _patch_city_edit(
         monkeypatch, [-100, -200], _channels(-100, -200)
     )
+    deleted = []
+
+    async def fake_delete(mid):
+        deleted.append(mid)
+        return True
+
+    api = AsyncMock()
+    api.delete_message = fake_delete
 
     status, data = request(
         "POST", "/api/miniapp/update",
         headers={"X-Init-Data": make_init_data()},
-        setup=lambda app: app.update({"max_api": object()}),
+        setup=lambda app: app.update({"max_api": api}),
         json_body=_update_body(city_ids=[-100]),
     )
 
     assert status == 200, data
     assert removed == [-200]
     assert added == []
-    assert moderated == [42]
+    assert deleted == ["m-200"], "пост снятого города удалён"
+    assert moderated == [], "остальные города не трогаем"
 
 
 def test_update_keeps_at_least_one_city(monkeypatch):

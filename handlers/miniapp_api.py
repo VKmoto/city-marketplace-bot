@@ -814,6 +814,13 @@ async def handle_update(request: web.Request) -> web.Response:
         if photos and not payloads:
             return _error("Не удалось прочитать фото — приложите их заново.")
 
+    # Меняются ли сами поля объявления. Если нет и правка только про города,
+    # существующие посты не трогаем: иначе выделенное объявление пропадает из всех
+    # каналов на время повторной проверки, а оплаченное время идёт.
+    fields_changed = _update_changes_fields(
+        listing_id, listing, title, price, description, contact, category_id, payloads
+    )
+
     update_listing_field(listing_id, "title", title)
     update_listing_field(listing_id, "price", price)
     update_listing_field(listing_id, "description", description)
@@ -824,28 +831,42 @@ async def handle_update(request: web.Request) -> web.Response:
 
     was_published = bool(get_listing_post_targets(listing_id))
     api = request.app.get("max_api")
-    try:
-        from handlers.seller import _hide_channel_posts, _notify_moderators_about_edit
+    if city_changes and not fields_changed:
+        # Только города: снятый теряет свой пост, добавленный ждёт проверки,
+        # остальные города продолжают показывать объявление
+        from handlers.seller import apply_city_changes
 
-        if api is not None:
-            await _hide_channel_posts(api, listing_id)
-        if city_changes:
+        try:
+            await apply_city_changes(api, listing_id, city_changes, title)
+        except Exception:
+            logger.exception("Не удалось обновить города объявления %s", listing_id)
+            return _error("Не удалось обновить города — попробуйте ещё раз.",
+                          status=500, code="city_update")
+    else:
+        try:
+            from handlers.seller import _hide_channel_posts, _notify_moderators_about_edit
+
             if api is not None:
-                from utils.billing import release_channel_pin
+                await _hide_channel_posts(api, listing_id)
+            if city_changes:
+                if api is not None:
+                    from utils.billing import release_channel_pin
 
-                # Снятый город с платным закрепом: место в шапке возвращаем каналу
-                for cid in city_changes.get("pinned_removed", []):
-                    await release_channel_pin(api, int(cid))
-            for cid in city_changes["removed"]:
-                remove_listing_channel(listing_id, cid)
-            for cid in city_changes["added"]:
-                add_listing_channel(listing_id, cid)
-        if was_published or city_changes:
-            send_listing_to_moderation(listing_id)
-        if api is not None:
-            await _notify_moderators_about_edit(api, listing_id, title)
-    except Exception:
-        logger.exception("Не удалось отправить правку %s на повторную модерацию", listing_id)
+                    # Снятый город с платным закрепом: место в шапке возвращаем каналу
+                    for cid in city_changes.get("pinned_removed", []):
+                        await release_channel_pin(api, int(cid))
+                for cid in city_changes["removed"]:
+                    remove_listing_channel(listing_id, cid)
+                for cid in city_changes["added"]:
+                    add_listing_channel(listing_id, cid)
+            if was_published or city_changes:
+                send_listing_to_moderation(listing_id)
+            if api is not None:
+                await _notify_moderators_about_edit(api, listing_id, title)
+        except Exception:
+            logger.exception(
+                "Не удалось отправить правку %s на повторную модерацию", listing_id
+            )
 
     log_action(user_id, audit.ACTION_LISTING_EDIT, "listing", listing_id,
                      details="мини-приложение")
@@ -1180,6 +1201,44 @@ async def handle_submit(request: web.Request) -> web.Response:
     await _notify_staff(request, listing_id, title, price, channel_ids)
     logger.info("Мини-приложение: объявление %s создано пользователем %s", listing_id, user_id)
     return _json({"ok": True, "listing_id": listing_id})
+
+
+def _update_changes_fields(
+    listing_id: int,
+    listing: dict,
+    title: str,
+    price,
+    description: str,
+    contact: str,
+    category_id: int,
+    payloads,
+) -> bool:
+    """Меняются ли поля объявления (фото сравниваем по токенам, а не по ссылкам).
+
+    Нужно, чтобы отличить правку текста (повторная проверка во всех городах) от
+    правки только городов (существующие посты не трогаем).
+    """
+    if title != (listing.get("title") or ""):
+        return True
+    try:
+        if float(price or 0) != float(listing.get("price") or 0):
+            return True
+    except (TypeError, ValueError):
+        return True
+    if description != (listing.get("description") or ""):
+        return True
+    if contact != (listing.get("contact_info") or ""):
+        return True
+    try:
+        if int(category_id) != int(listing.get("category_id") or 0):
+            return True
+    except (TypeError, ValueError):
+        return True
+    if payloads is not None:
+        stored = [photo_token(photo) for photo in get_listing_photos(listing_id)]
+        if [photo_token(photo) for photo in payloads] != stored:
+            return True
+    return False
 
 
 @api_view
