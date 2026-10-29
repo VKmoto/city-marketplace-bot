@@ -106,3 +106,41 @@ def test_payments_screen_has_a_way_into_the_log(monkeypatch, fake_redis):
     }
 
     assert "admin_paylog" in payloads
+
+
+def test_empty_payments_screen_still_offers_the_table(monkeypatch, fake_redis):
+    """Нет заявок — экран всё равно остаётся: иначе в таблицу оплат не попасть."""
+    _setup(monkeypatch)
+    monkeypatch.setattr(admin, "list_pending_payments", lambda limit=10: [])
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-11")
+
+    _run(admin.on_callback(
+        {"payload": "admin_payments", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
+    text = api.update_message.await_args.args[1]
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    payloads = {b["payload"] for row in kb["payload"]["buttons"] for b in row}
+    assert "Заявок на оплату нет" in text
+    assert "admin_paylog" in payloads, "кнопка «Все оплаты» на месте"
+
+
+def test_empty_log_screen_stays_on_the_screen(monkeypatch, fake_redis):
+    _setup(monkeypatch)
+    monkeypatch.setattr(admin, "get_payments_log", lambda limit=8, offset=0: [])
+    monkeypatch.setattr(admin, "count_payments", lambda: 0)
+    api = AsyncMock()
+    fsm.clear(ADMIN_USER_ID)
+    fsm.set_msg_id(ADMIN_USER_ID, "a-12")
+
+    _run(admin.on_callback(
+        {"payload": "admin_paylog", "user": {"user_id": ADMIN_USER_ID}}, api
+    ))
+
+    text = api.update_message.await_args.args[1]
+    kb = api.update_message.await_args.kwargs["attachments"][0]
+    payloads = {b["payload"] for row in kb["payload"]["buttons"] for b in row}
+    assert "Записей нет" in text
+    assert "admin_payments" in payloads, "есть куда вернуться"

@@ -1360,15 +1360,22 @@ async def _notify_seller_about_listing(api: MaxAPI, listing_id: int, text: str) 
 
 
 async def _render_payments(user_id: int, api: MaxAPI, msg_id: Optional[str]) -> None:
+    """Экран «Платежи»: заявки на подтверждение и вход в таблицу всех оплат.
+
+    Пустой список — **не** повод уводить человека в админ-панель: кнопка «🧾 Все
+    оплаты» живёт на этом экране, и без неё в таблицу было не попасть (так и вышло
+    на первой версии).
+    """
     rows = list_pending_payments(limit=10)
-    if not rows:
-        await _warn_and_panel(user_id, api, msg_id, "💰 Платежи\n\nЗаявок на оплату нет.")
-        return
-    await edit(
-        msg_id, api,
-        f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} ({len(rows)}):",
-        kb_payments(rows),
-    )
+    if rows:
+        text = f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} ({len(rows)}):"
+    else:
+        text = (
+            f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')}\n\n"
+            "Заявок на оплату нет.\n"
+            "Проведённые оплаты и почта для чеков — в «🧾 Все оплаты»."
+        )
+    await edit(msg_id, api, text, kb_payments(rows))
 
 
 async def _render_payments_log(
@@ -1386,8 +1393,14 @@ async def _render_payments_log(
     rows = get_payments_log(limit=page_size, offset=offset)
     total = count_payments()
     if not rows:
-        await _warn_and_panel(
-            user_id, api, msg_id, "🧾 Оплаты\n\nЗаписей нет."
+        # Не уводим в админ-панель: экран остаётся, чтобы можно было вернуться к заявкам
+        await edit(
+            msg_id, api,
+            (
+                f"{breadcrumb(ADMIN_CRUMB, '💰 Платежи')} → 🧾 Все оплаты\n\n"
+                "Записей нет — оплат пока не было."
+            ),
+            kb_payments_log([], offset, page_size),
         )
         return
     shown = f"{offset + 1}–{offset + len(rows)} из {total}"
