@@ -58,6 +58,15 @@ def test_paused_city_can_stay():
     assert plan["removed"] == [-100]
 
 
+def test_city_name_instead_of_id_is_a_clear_error():
+    """Приложение однажды прислало названия городов — это ошибка клиента, не 500."""
+    with pytest.raises(CityChangeError) as error:
+        plan_city_change(["Варениковская"], [-100], CHANNELS)
+
+    assert error.value.code == "bad_city"
+    assert "обновите страницу" in error.value.message
+
+
 def test_pinned_city_can_be_removed():
     """Объявление можно убрать из города с платным закрепом: шапка вернётся сама."""
     plan = plan_city_change([-100], [-100, -200], CHANNELS, pinned_channel=-200)

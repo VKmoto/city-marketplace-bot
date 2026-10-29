@@ -616,7 +616,12 @@
       .then(function (data) {
         resetForm();
         state.editId = listingId;
-        state.selectedCities = (data.cities || []).slice();
+        // В ответе есть и `cities` (названия — для показа), и `city_ids` (каналы — для
+        // выбора). Раньше брали `cities`: в состоянии оказывались строки, чипы не
+        // совпадали с id, город не снимался, а сохранение падало на разборе id.
+        state.selectedCities = (data.city_ids || []).map(Number).filter(function (id) {
+          return !isNaN(id);
+        });
         state.categoryPath = pathToCategory(data.listing.category_id, state.dicts.categories) || [];
         $("title").value = data.listing.title || "";
         $("price").value = data.listing.price == null ? "" : String(data.listing.price);

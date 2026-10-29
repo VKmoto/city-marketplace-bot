@@ -649,6 +649,30 @@ def test_update_text_takes_posts_down_everywhere(monkeypatch):
     assert added == [-200]
 
 
+def test_update_with_city_names_returns_400_not_500(monkeypatch):
+    """Регрессия: приложение присылало названия городов — сервер падал с 500."""
+    _patch_city_edit(monkeypatch, [-100], _channels(-100, -200))
+
+    status, data = request(
+        "POST", "/api/miniapp/update",
+        headers={"X-Init-Data": make_init_data()},
+        setup=lambda app: app.update({"max_api": object()}),
+        json_body=_update_body(city_ids=["Варениковская"]),
+    )
+
+    assert status == 400, data
+    assert data["error"] == "bad_city"
+
+
+def test_edit_sends_city_ids_not_names():
+    """Форма правки берёт идентификаторы каналов, а не названия городов."""
+    root = pathlib.Path(__file__).resolve().parent.parent
+    script = (root / "miniapp" / "app.js").read_text(encoding="utf-8")
+
+    assert "state.selectedCities = (data.city_ids || [])" in script
+    assert "state.selectedCities = (data.cities || [])" not in script
+
+
 def test_update_removes_a_city(monkeypatch):
     """Снятый город теряет пост, объявление остаётся в остальных."""
     added, removed, moderated = _patch_city_edit(

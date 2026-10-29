@@ -113,7 +113,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-29-a"
+BUILD = "2026-10-29-b"
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -799,7 +799,9 @@ async def handle_update(request: web.Request) -> web.Response:
                 pinned_channel=pinned, limit=MAX_CITIES_PER_LISTING,
             )
         except CityChangeError as error:
-            status = 400 if error.code in ("empty", "limit", "new_only") else 409
+            # Клиентские ошибки (пустой набор, лимит, мусор во входных данных) — 400;
+            # отказы по состоянию (город на паузе) — 409
+            status = 400 if error.code in ("empty", "limit", "new_only", "bad_city") else 409
             return _error(error.message, status=status, code=error.code)
 
     # Все проверки — до первой записи: иначе отказ (например, из-за числа фото)

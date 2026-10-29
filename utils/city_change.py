@@ -10,6 +10,10 @@
 """
 from typing import Iterable, Optional
 
+import logging
+
+logger = logging.getLogger("bot.city_change")
+
 
 class CityChangeError(Exception):
     """Отказ с текстом для человека: его показываем как есть."""
@@ -37,7 +41,15 @@ def plan_city_change(
     """
     wanted_list: list[int] = []
     for raw in wanted:
-        cid = int(raw)
+        try:
+            cid = int(raw)
+        except (TypeError, ValueError):
+            # Пришло не число (например, название города) — это ошибка клиента, а не
+            # повод падать с 500: отвечаем понятной ошибкой и просим обновить страницу
+            raise CityChangeError(
+                "Не удалось прочитать выбранные города — обновите страницу.",
+                "bad_city",
+            )
         if cid not in wanted_list:
             wanted_list.append(cid)
     if not wanted_list:
@@ -45,7 +57,12 @@ def plan_city_change(
     if len(wanted_list) > limit:
         raise CityChangeError(f"Городов может быть не больше {limit}.", "limit")
 
-    current_list = [int(cid) for cid in current]
+    current_list: list[int] = []
+    for cid in current:
+        try:
+            current_list.append(int(cid))
+        except (TypeError, ValueError):
+            logger.warning("В текущих городах объявления не число: %r", cid)
     if not set(wanted_list) & set(current_list):
         raise CityChangeError(
             "Оставьте город, где объявление уже опубликовано.", "new_only"
