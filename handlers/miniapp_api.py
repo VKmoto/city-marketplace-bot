@@ -114,7 +114,7 @@ REPEATABLE_STATUSES = ("sold", "rejected")
 # вместо номера стоит `__BUILD__`, и handle_index подставляет его в ссылки на
 # CSS/JS. Раньше номер правили руками в двух файлах, и они разъезжались — тогда
 # /api/miniapp/build показывал не ту сборку, которая реально отдаётся.
-BUILD = "2026-10-28-u"
+BUILD = "2026-10-29-a"
 
 
 def _json(data, status: int = 200) -> web.Response:

@@ -1192,6 +1192,13 @@
         promoBadge.className = "badge badge--promo";
         promoBadge.textContent = promoNote;
         body.appendChild(promoBadge);
+
+        // Выделение принадлежит объявлению, а не городу: подсветка действует во всех
+        // городах, где оно показано. Подпись снимает вопрос «а в новом городе тоже?»
+        var promoHint = document.createElement("p");
+        promoHint.className = "hint";
+        promoHint.textContent = "Выделено во всех городах объявления";
+        body.appendChild(promoHint);
       }
 
       var actions = document.createElement("div");
