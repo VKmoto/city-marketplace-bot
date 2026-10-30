@@ -17,7 +17,26 @@ def test_header_buttons_are_links_to_bot():
     buttons = _buttons(kb)
     assert buttons[0][0]["type"] == "link"
     assert buttons[0][0]["url"] == "https://max.ru/se13998976_bot"
-    assert buttons[1][0]["url"] == "https://max.ru/se13998976_bot"
+    assert buttons[0][0]["text"] == "📝  Подать объявление"
+
+
+def test_header_second_button_writes_to_admin():
+    """Вторая кнопка шапки — «Написать админу» со ссылкой на профиль в MAX."""
+    from config import ADMIN_CONTACT_URL
+
+    buttons = _buttons(kb_channel_header("https://max.ru/se13998976_bot"))
+    admin_button = buttons[1][0]
+
+    assert admin_button["type"] == "link"
+    assert admin_button["text"] == "✉️  Написать админу"
+    assert admin_button["url"] == ADMIN_CONTACT_URL
+    assert ADMIN_CONTACT_URL.startswith("https://max.ru/u/")
+
+
+def test_admin_url_can_be_overridden():
+    buttons = _buttons(kb_channel_header("https://max.ru/bot", admin_url="https://max.ru/u/other"))
+
+    assert buttons[1][0]["url"] == "https://max.ru/u/other"
 
 
 def test_header_falls_back_to_callbacks_without_link():
@@ -25,6 +44,9 @@ def test_header_falls_back_to_callbacks_without_link():
     buttons = _buttons(kb)
     assert buttons[0][0]["type"] == "callback"
     assert buttons[0][0]["payload"] == "seller_start"
+    # Даже без ссылки на бота «Написать админу» остаётся рабочей ссылкой
+    assert buttons[1][0]["type"] == "link"
+    assert buttons[1][0]["url"].startswith("https://max.ru/u/")
 
 
 # ==================== Карточка канала ====================

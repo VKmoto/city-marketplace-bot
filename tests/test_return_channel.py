@@ -126,7 +126,9 @@ def test_startup_refreshes_the_pinned_header(monkeypatch, fake_redis):
     kb = api.update_message.await_args.kwargs["attachments"][0]
     assert mid == "h-1"
     urls = [b.get("url", "") for row in kb["payload"]["buttons"] for b in row]
-    assert all("start=ch_10" in u for u in urls if u)
+    # Первая кнопка ведёт в бота с меткой канала, вторая — админу (внешний профиль)
+    assert "start=ch_10" in urls[0]
+    assert urls[1].startswith("https://max.ru/u/")
 
 
 def test_startup_skips_foreign_pinned_post(monkeypatch, fake_redis):

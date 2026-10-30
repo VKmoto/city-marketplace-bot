@@ -202,6 +202,13 @@ LISTINGS_PER_PAGE = 5                # объявлений на страниц�
 MODERATION_QUEUE_ALERT = 5           # напоминание модератору, если очередь > 5
 ADMIN_HOURLY_SUMMARY = True          # присылать админу сводку раз в час
 
+# Куда ведёт кнопка «Написать админу» в шапке каналов. По умолчанию — личный профиль
+# владельца сервиса в MAX; можно поменять переменной, не трогая код.
+ADMIN_CONTACT_URL = (
+    os.getenv("ADMIN_CONTACT_URL", "").strip()
+    or "https://max.ru/u/f9LHodD0cOI5wdE0usZY6YgTwomIz7ETX-pYAKZyuP6oQKe-14i9eifHiac"
+)
+
 # === Логирование ===
 logging.basicConfig(
     level=LOG_LEVEL,

@@ -153,6 +153,7 @@ python tools\check_connections.py   # диагностика PostgreSQL и Redis
 | `YOOKASSA_PAYMENT_PASSWORD` | нет | Пароль старого протокола ЮKassa (md5-подпись) |
 | `YOOMONEY_NOTIFICATION_SECRET` | нет | Секрет уведомлений ЮMoney (sha1-подпись) |
 | `PAYMENT_RETURN_URL` | нет | Куда вернуть человека после оплаты (`<WEBHOOK_URL>/pay/success`) |
+| `ADMIN_CONTACT_URL` | нет | Куда ведёт кнопка «✉️ Написать админу» в шапке каналов (по умолчанию профиль владельца в MAX) |
 | `LEGAL_VERSION` | нет | Редакция документов (`2026-10-25`); изменение заставляет всех пройти согласие заново |
 | `MAX_API_BASE` | нет | База MAX Bot API (`https://platform-api2.max.ru`) — меняют только для отладки |
 
@@ -248,7 +249,7 @@ python -c "import redis; redis.from_url('ВАША_СТРОКА').ping(); print('
 ## Тесты
 
 ```powershell
-python -m pytest        # 935 тестов
+python -m pytest        # 937 тестов
 python tools/check_names.py  # имена без импорта/опечатки (ловля NameError)
 python tools/check_docs.py   # документация ↔ код (env, маршруты, сроки, редакции)
 node --check miniapp/app.js  # синтаксис клиента

@@ -797,14 +797,24 @@ def link_kb(rows: list[list[tuple[str, str]]]) -> dict:
     return {"type": "inline_keyboard", "payload": {"buttons": buttons}}
 
 
-def kb_channel_header(bot_url: str = "") -> dict:
-    """Меню шапки канала. Если известна ссылка на бота — кнопки ведут прямо в бота."""
+def kb_channel_header(bot_url: str = "", admin_url: str = "") -> dict:
+    """Меню шапки канала: подать объявление и написать админу.
+
+    Вторая кнопка ведёт в личный профиль владельца сервиса (MAX), а не в каталог:
+    каталог человек и так видит в мини-приложении, а вопрос «куда написать» —
+    самый частый. Адрес берётся из `config.ADMIN_CONTACT_URL`.
+    """
+    from config import ADMIN_CONTACT_URL
+
+    admin_url = admin_url or ADMIN_CONTACT_URL
     if bot_url:
         return link_kb([
             [("📝  Подать объявление", bot_url)],
-            [("📂  Каталог", bot_url)],
+            [("✉️  Написать админу", admin_url)],
         ])
-    # Ссылку получить не удалось — оставляем колбэки, чтобы шапка не была пустой
+    # Ссылку на бота получить не удалось — оставляем колбэк, чтобы шапка не была пустой.
+    # Второй кнопке колбэк не нужен: у неё всегда есть внешний адрес.
     return inline_kb([
-        [("📝  Подать объявление", "seller_start"), ("📂  Каталог", "buyer_start")],
+        [("📝  Подать объявление", "seller_start")],
+        [{"type": "link", "text": "✉️  Написать админу", "url": admin_url}],
     ])
